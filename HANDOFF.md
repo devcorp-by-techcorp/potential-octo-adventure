@@ -4,9 +4,10 @@ Use this file to set up or check the Claude Code cloud environment for this repo
 brief a new session that runs in it. Part 1 is for the owner. Part 2 is the brief for the new
 session: paste it as the first message, or tell the session to read this file.
 
-State as of 18 November 2026: `main` at `1063c5c` (PRs #1–#9 merged). One open PR: #11, the
-draft working PR for step 2. It recovered PR #10's plan corrections and assessment, which had
-merged into PR #8's branch after PR #8 itself merged. The step 2 build runs on #11.
+State as of 4 December 2026: `main` at `d42049f` (PRs #1–#12 merged or closed; CI green).
+Step 2 Tasks 1–2 merged with PR #11. Tasks 3–11 continue on branch `ccr-0e928c56-rva31i` and
+its draft PR. Read `docs/development/workplan-2026-12-04.md` first; it supersedes the state
+notes below where they differ.
 
 **CI on `main` was red; the fix is in PR #9.** The web job failed one check on the merge of PR
 #7: `auth.js` [desktop] "double-clicking sign-in creates exactly one staff session" (staff 7 → 4,
