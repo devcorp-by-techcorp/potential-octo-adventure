@@ -37,6 +37,10 @@ match, with five corrections, now folded into the tasks below:
 
 See `docs/development/assessment-2026-11-18.md` for the full review.
 
+**Status (4 December 2026):** Tasks 1 and 2 are done and merged with PR #11. PR #11 is merged,
+so Tasks 3–11 continue on branch `ccr-0e928c56-rva31i` and its draft PR. Below, "PR #11" means
+that PR. See `docs/development/workplan-2026-12-04.md`.
+
 ## Global Constraints
 
 - **Design system.** `_ds/apps/mobile` is the reference for every step-2 screen. Build new

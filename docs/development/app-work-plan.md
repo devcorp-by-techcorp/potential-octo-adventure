@@ -38,7 +38,7 @@ keep running until the Expo app matches them, and are then retired.
 | Step | Scope | Status |
 | --- | --- | --- |
 | 1. Foundation | API client, hybrid sign-in, sessions that survive restarts, route guards, browser tests against a real backend | **Merged** in [PR #7](https://github.com/devcorp-by-techcorp/potential-octo-adventure/pull/7); the sign-out follow-up merged in PR #8. Native is not yet run on a device. |
-| 2. Enquiries, bookings and contacts | Public enquiry form, inquiry triage, bookings, shoot tracker, contacts and dashboard, all on endpoints that already exist | **In progress** in draft PR #11 |
+| 2. Enquiries, bookings and contacts | Public enquiry form, inquiry triage, bookings, shoot tracker, contacts and dashboard, all on endpoints that already exist | **In progress.** Tasks 1–2 merged in PR #11; Tasks 3–11 continue on branch `ccr-0e928c56-rva31i` (see `workplan-2026-12-04.md`) |
 | 3. Content, documents and client portal home | The backend partly supports these | Planned |
 | 4. New backend services | Inbox and e-signature, finance (invoices, expenses, GST/BAS, audit trail), Illuminate Kids, staff management | Planned |
 | 5. Galleries and prints | Depends on the media Worker being deployed | Planned |
@@ -62,18 +62,22 @@ Done since 16 November:
 
 - the owner approved the amended plan and started the build on 18 November, in draft PR #11.
 
-Next: **continue the step 2 build** in PR #11, task by task
-(`docs/superpowers/plans/2026-11-18-enquiries-bookings-contacts.md`). The ticked boxes in
-PR #11's description show progress. Each task gets an independent review before the next starts.
+- step 2 Tasks 1 (bookings paging) and 2 (shared token model, bearer fence tests), merged with
+  PR #11 on 4 December.
+
+Next: **continue the step 2 build from Task 3** on branch `ccr-0e928c56-rva31i` and its draft
+PR, task by task (`docs/superpowers/plans/2026-11-18-enquiries-bookings-contacts.md`). The
+current review and order of work is in `docs/development/workplan-2026-12-04.md`. Each task gets
+an independent review before the next starts.
 
 ## Open items from step 1
 
 The final review triaged these as safe to wait.
 
 - **Before step 2 screens make authenticated calls:**
-  - a browser test of the in-session 401 redirect;
-  - bearer write tests through the `public_content` and `booking_drafts` fences;
-  - a shared response model for the two token endpoints.
+  - a browser test of the in-session 401 redirect (step 2 Task 10);
+  - ~~bearer write tests through the `public_content` and `booking_drafts` fences~~ (done, Task 2);
+  - ~~a shared response model for the two token endpoints~~ (done, Task 2).
 - **The phone "More" menu shown to clients uses staff wording:** the manager name, the "Studio
   Manager" fallback, and the "More studio surfaces" label. The compact-web client view has no
   account menu.
