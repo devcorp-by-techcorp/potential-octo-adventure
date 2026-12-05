@@ -37,9 +37,10 @@ match, with five corrections, now folded into the tasks below:
 
 See `docs/development/assessment-2026-11-18.md` for the full review.
 
-**Status (4 December 2026):** Tasks 1 and 2 are done and merged with PR #11. PR #11 is merged,
-so Tasks 3–11 continue on branch `ccr-0e928c56-rva31i` and its draft PR. Below, "PR #11" means
-that PR. See `docs/development/workplan-2026-12-04.md`.
+**Status (5 December 2026):** Tasks 1 and 2 are done and merged with PR #11. Tasks 3–11
+continue on branch `claude/step2-tasks-3-11` and its draft PR (PR #13, opened for them, merged
+with only a status review). Below, "PR #11" means the `claude/step2-tasks-3-11` PR. See
+`docs/development/workstream-2026-12-05-step2.md`.
 
 ## Global Constraints
 
