@@ -45,21 +45,24 @@ next task starts.
 | 9 | **Contacts** as read-only client identities; grant revoke | 3 | Partners tab and the "confirmed date" e2e section removed and recorded as trims |
 | 10 | **Dashboard**; the in-session 401 browser test; cache isolation across sign-outs | 5, 7, 8 | Nothing of staff A visible to staff B or a client, not even for one frame |
 | 11 | **Verification**, test report `test_reports/2026-11-18-enquiries-bookings-contacts.md`, docs | all | Every suite counted; no step-2 screen reads seeded data |
+| 12 | **Step-1 leftovers** (below), on this branch by owner decision, 5 December | 11 | Each item tested; the full verification re-run and the test report updated |
 
-After Task 11:
+After Task 12:
 - post the consolidated trimmed list on the PR;
 - run the final whole-branch review on the most capable model available, one fix wave, then a
   scoped re-review;
 - the PR stays a **draft** for the owner to review and merge.
 
-**Done means:** all six step-2 surfaces (public enquiry sheet, Inquiries, Bookings, Shoot
+**Done means:** the step-1 leftovers in Task 12 are closed, and all six step-2 surfaces (public enquiry sheet, Inquiries, Bookings, Shoot
 Tracker, Contacts, Dashboard) run on real backend data on desktop web and at phone width; every
 trim is recorded; backend, mobile e2e and web suites are green locally and in CI.
 
-### Also on this branch, if the owner agrees (owner decision 6)
+### Task 12: the step-1 leftovers (owner decision, 5 December)
 
-The step-1 leftovers (Workstream B in the 4 December workplan), as a final task after Task 11 or a
-separate small PR:
+The owner decided these go on this branch, after Task 11 and before the final whole-branch
+review. They are Workstream B in the 4 December workplan. Task 12 gets the same builder and
+independent review as the others, then re-runs the Task 11 verification and updates the test
+report:
 1. client wording in the phone "More" menu, and an account menu in the compact-web client view;
 2. test harness: resolve a bare `APP_TEST_PYTHON` through `PATH`; SIGTERM before SIGKILL in
    `run.js`; a request error handler in `serve.js`; condition waits instead of fixed
@@ -200,4 +203,5 @@ node scripts/check-design.mjs
 3. Whether to keep Prints in the client portal's phone "More" menu.
 4. The wage cash-flow patch, to be applied in the Claude Design project (`_ds/` is hash-verified).
 5. Where the evidence-checks step sits relative to steps 3 and 4.
-6. Whether the step-1 leftovers go on this branch after Task 11 or in a separate PR.
+
+Decided 5 December: the step-1 leftovers go on this branch as Task 12, after Task 11.
