@@ -4,18 +4,15 @@ Use this file to set up or check the Claude Code cloud environment for this repo
 brief a new session that runs in it. Part 1 is for the owner. Part 2 is the brief for the new
 session: paste it as the first message, or tell the session to read this file.
 
-State as of 4 December 2026: `main` at `d42049f` (PRs #1–#12 merged or closed; CI green).
-Step 2 Tasks 1–2 merged with PR #11. Tasks 3–11 continue on branch `ccr-0e928c56-rva31i` and
-its draft PR. Read `docs/development/workplan-2026-12-04.md` first; it supersedes the state
-notes below where they differ.
+State as of 5 December 2026: `main` at `56e7bad` (PRs #1–#13 merged or closed; CI green).
+Step 2 Tasks 1–2 merged with PR #11. Tasks 3–11 continue on branch `claude/step2-tasks-3-11`
+and its draft PR. Read `docs/development/workstream-2026-12-05-step2.md` first (work plan, known
+gaps, session requirements), then `docs/development/workplan-2026-12-04.md`; both supersede the
+state notes below where they differ.
 
-**CI on `main` was red; the fix is in PR #9.** The web job failed one check on the merge of PR
-#7: `auth.js` [desktop] "double-clicking sign-in creates exactly one staff session" (staff 7 → 4,
-client 2 → 0 during the check). Cause: the test-only `/__test/session-count` route counted
-expired sessions too. The phone pass backdates every session (`/__test/expire-sessions`), and the
-TTL index on `expires_at` deletes expired sessions on MongoDB's background sweep, every 60 s. When
-a sweep landed inside the double-click window, the count fell. PR #9 counts only active sessions
-(not revoked, not expired), which a sweep never removes. `main` turns green when PR #9 merges.
+**Resolved:** the intermittent `auth.js` double-submit failure on `main` (November) was fixed in
+PR #9: the test-only session count now excludes expired sessions, which MongoDB's TTL sweep
+deletes mid-run.
 
 ---
 
