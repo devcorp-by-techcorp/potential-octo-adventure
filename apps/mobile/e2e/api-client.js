@@ -43,6 +43,15 @@ const hdr = (c, k) => { const h = c.init.headers || {}; const key = Object.keys(
     ok(`status ${status} maps to ${kind} with detail message`, err instanceof ApiError && err.status === status && err.kind === kind && err.message === `msg ${status}`, String(err && err.message));
   }
   {
+    const detail = [
+      { loc: ['body', 'email'], msg: 'Value error, Provide a valid email address' },
+      { loc: ['body', 'name'], msg: 'String should have at least 1 character' },
+    ];
+    const t = make('cookie', () => json(422, { detail }));
+    let err; try { await t.api.request('POST', '/x', {}); } catch (e) { err = e; }
+    ok('a 422 detail list gives invalid with each message joined', err instanceof ApiError && err.kind === 'invalid' && err.message === 'Provide a valid email address. String should have at least 1 character.', String(err && err.message));
+  }
+  {
     const t = make('cookie', () => { throw new TypeError('Failed to fetch'); });
     let err; try { await t.api.request('GET', '/x'); } catch (e) { err = e; }
     ok('rejected fetch gives ApiError status 0 unavailable', err instanceof ApiError && err.status === 0 && err.kind === 'unavailable');
