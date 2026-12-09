@@ -1,0 +1,59 @@
+/**
+ * Calendar dates (`preferred_date`, `scheduled_date`) are `YYYY-MM-DD` strings. They are shown by
+ * reformatting the string, never by passing it through `Date`, so what a viewer sees never shifts
+ * with their time zone. The studio is in Melbourne, so Melbourne decides what "today" is.
+ */
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+const parts = (iso: string): [number, number, number] => {
+  const [y, m, d] = iso.split("-").map(Number);
+  return [y, m, d || 1];
+};
+const pad2 = (n: number) => String(n).padStart(2, "0");
+const isLeap = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+
+/** Today's calendar date in Melbourne, `YYYY-MM-DD`, wherever the viewer is. */
+export function melbourneToday(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+}
+
+/** `"2027-06-14"` → `"14 Jun 2027"`. */
+export function calendarLabel(iso: string): string {
+  const [y, m, d] = parts(iso);
+  return `${d} ${MONTHS[m - 1].slice(0, 3)} ${y}`;
+}
+
+/** Day of the week, 0 = Sunday (Sakamoto's method: integer arithmetic only). */
+function weekday(y: number, m: number, d: number): number {
+  const t = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+  const yy = m < 3 ? y - 1 : y;
+  return (yy + Math.floor(yy / 4) - Math.floor(yy / 100) + Math.floor(yy / 400) + t[m - 1] + d) % 7;
+}
+
+/** `"2027-06-14"` → `"Monday 14 June 2027"`. */
+export function longDateLabel(iso: string): string {
+  const [y, m, d] = parts(iso);
+  return `${WEEKDAYS[weekday(y, m, d)]} ${d} ${MONTHS[m - 1]} ${y}`;
+}
+
+/** `"2027-06"` → `"June 2027"`. */
+export function monthLabel(ym: string): string {
+  const [y, m] = parts(ym);
+  return `${MONTHS[m - 1]} ${y}`;
+}
+
+/** A Monday-first month grid: blank cells before the 1st, and the number of days. */
+export function monthGrid(ym: string): { lead: number; days: number } {
+  const [y, m] = parts(ym);
+  const days = m === 2 ? (isLeap(y) ? 29 : 28) : [4, 6, 9, 11].includes(m) ? 30 : 31;
+  return { lead: (weekday(y, m, 1) + 6) % 7, days };
+}
+
+/** `"2026-12"` plus 1 → `"2027-01"`. */
+export function addMonths(ym: string, n: number): string {
+  const [y, m] = parts(ym);
+  const index = y * 12 + (m - 1) + n;
+  return `${Math.floor(index / 12)}-${pad2((index % 12) + 1)}`;
+}

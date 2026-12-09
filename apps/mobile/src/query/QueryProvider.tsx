@@ -4,7 +4,7 @@
  * identity changes (sign-in, sign-out, expiry, portal switch), so one person's data can never be
  * read under another's session. Studio queries run only while the session status is "staff".
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Platform } from "react-native";
 import {
   QueryClient,
@@ -18,7 +18,7 @@ import type { MutateOptions, UseQueryOptions } from "@tanstack/react-query";
 import { useSession } from "~/state/session";
 import { invalidationsFor } from "./invalidation";
 import { rootedKey } from "./keys";
-import { isolatePlaceholder } from "./placeholder";
+import { placeholderIsolator } from "./placeholder";
 import type { Mutation } from "./invalidation";
 import { shouldRetry } from "./retry";
 
@@ -83,8 +83,10 @@ export function useStudioQuery<T>(key: readonly unknown[], fn: () => Promise<T>,
   const staff = root.startsWith("staff:");
   // Refused at runtime too, for callers that get past the type.
   const { placeholderData, initialData: _refused, ...rest } = (options ?? {}) as StudioQueryOptions<T> & { initialData?: unknown };
-  // A new function per root, so the observer never reuses a placeholder from the previous identity.
-  const isolated = useMemo(() => isolatePlaceholder(root, placeholderData), [root, placeholderData]);
+  // A new function per root, so the observer never reuses a placeholder from the previous identity
+  // (pinned in e2e/query.js against query-core's observer).
+  const [isolate] = useState(placeholderIsolator);
+  const isolated = isolate(root, placeholderData);
   return useQuery<T, Error, T, readonly unknown[]>({
     ...rest,
     queryKey: rootedKey(root, key),

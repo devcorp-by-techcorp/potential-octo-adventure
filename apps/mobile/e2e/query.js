@@ -1,9 +1,10 @@
-// Data-layer checks: query keys, the invalidation map, retry policy and identity-rooted keys.
+// Data-layer checks: query keys, the invalidation map, retry policy and identity-rooted keys; the
+// public enquiry mapping and the calendar-date helpers (Task 4).
 // Transpiles the TypeScript modules that import nothing from react-native or expo; needs only `typescript`.
 const ts = require('typescript'), fs = require('fs'), path = require('path'), os = require('os');
 const assert = require('assert');
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'query-'));
-const sources = [['api', 'client'], ['query', 'keys'], ['query', 'invalidation'], ['query', 'retry'], ['query', 'placeholder']];
+const sources = [['api', 'client'], ['query', 'keys'], ['query', 'invalidation'], ['query', 'retry'], ['query', 'placeholder'], ['api', 'publicEnquiry'], ['data', 'dates']];
 for (const [dir, f] of sources) {
   const src = fs.readFileSync(path.join(__dirname, '../src', dir, f + '.ts'), 'utf8')
     .replace(/(["'])~\/api\/client\1/g, '"./client"'); // the transpiled files sit side by side
@@ -11,7 +12,9 @@ for (const [dir, f] of sources) {
 }
 const { ApiError } = require(path.join(out, 'client.js'));
 const { keys, rootedKey } = require(path.join(out, 'keys.js'));
-const { isolatePlaceholder } = require(path.join(out, 'placeholder.js'));
+const { isolatePlaceholder, placeholderIsolator } = require(path.join(out, 'placeholder.js'));
+const enquiry = require(path.join(out, 'publicEnquiry.js'));
+const dates = require(path.join(out, 'dates.js'));
 // TanStack's own matcher (what invalidateQueries uses) and observer, from the installed query-core.
 const { QueryClient, QueryObserver, keepPreviousData, matchQuery } = require('@tanstack/query-core');
 const { invalidationsFor } = require(path.join(out, 'invalidation.js'));
@@ -128,7 +131,101 @@ const invalidates = (prefix, key) => matchQuery({ queryKey: prefix }, { queryKey
   ok('no placeholder stays no placeholder', isolatePlaceholder('staff:a', undefined) === undefined);
 }
 
+// The memoised re-wrap: one isolated function per root, stable while root and placeholder stay.
+{
+  const isolate = placeholderIsolator();
+  const a1 = isolate('staff:a', keepPreviousData), a2 = isolate('staff:a', keepPreviousData), b = isolate('staff:b', keepPreviousData);
+  ok('placeholderIsolator returns the same function for the same root and placeholder', a1 === a2);
+  ok('placeholderIsolator returns a different function for another root', a1 !== b && typeof b === 'function');
+  ok('placeholderIsolator returns a different function when the placeholder changes', isolate('staff:a', (d) => d) !== a1);
+  ok('placeholderIsolator passes a plain value through', isolate('staff:a', 'constant') === 'constant' && isolate('staff:a', undefined) === undefined);
+}
+
+// Task 4: the public enquiry mapping (spec "Public enquiry sheet mapping").
+{
+  const want = { Essentials: 'essentials', Signature: 'signature', Atelier: 'atelier', 'Not sure yet': 'undecided' };
+  for (const [choice, value] of Object.entries(want)) ok(`collectionValue("${choice}") is "${value}"`, enquiry.collectionValue(choice) === value, show(enquiry.collectionValue(choice)));
+  ok('the collection choices are exactly the four, in order', same([...enquiry.COLLECTION_CHOICES], Object.keys(want)), show(enquiry.COLLECTION_CHOICES));
+  ok('the event types follow the backend list, with "Other"', same([...enquiry.EVENT_TYPES], ['Wedding', 'Editorial', 'Family', 'Portrait', 'Brand / Commercial', 'Other']), show(enquiry.EVENT_TYPES));
+  const form = { name: ' Quinn Tester ', email: ' quinn@example.test ', phone: '', eventType: 'Other', date: '2027-06-14', collection: 'Not sure yet', venue: 'Abbotsford Convent', message: '' };
+  const id = '3f0c9a8e-1b2d-4c5e-8f70-123456789abc';
+  const body = enquiry.buildSubmission(form, id);
+  const KEYS = ['collection', 'consent', 'email', 'event_type', 'message', 'name', 'phone', 'preferred_date', 'request_id', 'venue'];
+  ok('a built EnquirySubmission has exactly the backend keys', same(Object.keys(body).sort(), KEYS), show(Object.keys(body).sort()));
+  ok('the submission maps the form values', body.request_id === id && body.consent === true && body.event_type === 'Other' && body.collection === 'undecided'
+    && body.preferred_date === '2027-06-14' && body.name === 'Quinn Tester' && body.email === 'quinn@example.test', show(body));
+  const ids = new Set(Array.from({ length: 50 }, () => enquiry.newRequestId()));
+  ok('newRequestId gives distinct v4 UUIDs', ids.size === 50 && [...ids].every((x) => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(x)), [...ids][0]);
+  const msg = (status, kind, m) => enquiry.enquiryErrorMessage(new ApiError(status, kind, m));
+  ok('a 422 shows the joined field messages', msg(422, 'invalid', 'Provide a valid email address. Preferred date must be today or later.') === 'Provide a valid email address. Preferred date must be today or later.');
+  ok('a 429 shows the backend message', msg(429, 'rate_limited', 'Please wait a minute before trying again.') === 'Please wait a minute before trying again.');
+  ok('unavailable shows the retry message', msg(0, 'unavailable', 'Could not reach the server') === 'The studio is temporarily unavailable. Please try again.'
+    && msg(503, 'unavailable', 'x') === 'The studio is temporarily unavailable. Please try again.');
+  ok('a 409 shows the backend message', msg(409, 'conflict', 'This enquiry reference has already been used.') === 'This enquiry reference has already been used.');
+  ok('anything else never shows a raw status', !/\d{3}/.test(enquiry.enquiryErrorMessage(new Error('boom'))) && !/500/.test(msg(500, 'other', 'Request failed (500)')));
+}
+
+// Task 4: calendar dates are strings; Melbourne decides "today" (Review Focus 5).
+{
+  const today = dates.melbourneToday();
+  ok('melbourneToday returns YYYY-MM-DD', /^\d{4}-\d{2}-\d{2}$/.test(today), today);
+  const mel = new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  ok('melbourneToday is the date in Melbourne', today === mel, `${today} vs ${mel}`);
+  ok('calendarLabel("2027-06-14") is "14 Jun 2027"', dates.calendarLabel('2027-06-14') === '14 Jun 2027', dates.calendarLabel('2027-06-14'));
+  ok('calendarLabel keeps the first and last days', dates.calendarLabel('2027-01-01') === '1 Jan 2027' && dates.calendarLabel('2026-12-31') === '31 Dec 2026');
+  ok('longDateLabel("2027-06-14") is "Monday 14 June 2027"', dates.longDateLabel('2027-06-14') === 'Monday 14 June 2027', dates.longDateLabel('2027-06-14'));
+  ok('monthLabel("2027-06") is "June 2027"', dates.monthLabel('2027-06') === 'June 2027', dates.monthLabel('2027-06'));
+  ok('monthGrid("2027-06") starts on Tuesday with 30 days', same(dates.monthGrid('2027-06'), { lead: 1, days: 30 }), show(dates.monthGrid('2027-06')));
+  ok('monthGrid("2028-02") knows the leap day', dates.monthGrid('2028-02').days === 29 && dates.monthGrid('2027-02').days === 28);
+  ok('addMonths crosses years both ways', dates.addMonths('2026-12', 1) === '2027-01' && dates.addMonths('2027-01', -1) === '2026-12' && dates.addMonths('2026-12', 24) === '2028-12');
+  // The same helpers in a Los Angeles process give the same answers: nothing goes through local time.
+  const probe = `const d=require(${JSON.stringify(path.join(out, 'dates.js'))});console.log(JSON.stringify([d.melbourneToday(),d.calendarLabel('2027-06-14'),d.longDateLabel('2027-06-14'),d.monthGrid('2027-06')]))`;
+  const la = JSON.parse(require('child_process').execFileSync(process.execPath, ['-e', probe], { env: { ...process.env, TZ: 'America/Los_Angeles' } }).toString());
+  ok('a Los Angeles process gets the same dates', same(la, [dates.melbourneToday(), '14 Jun 2027', 'Monday 14 June 2027', { lead: 1, days: 30 }]), show(la));
+}
+
 (async () => {
+  {
+    const calls = [];
+    const fakeApi = { request: async (method, p, b) => { calls.push({ method, p, b }); return { reference: 'IS-ABC', booking_state: 'awaiting_studio_confirmation' }; }, resetUnauthorized() {} };
+    const body = enquiry.buildSubmission({ name: 'Q', email: 'q@example.test', phone: '', eventType: 'Wedding', date: '2027-06-14', collection: 'Signature', venue: '', message: '' }, enquiry.newRequestId());
+    const r = await enquiry.submitEnquiry(fakeApi, body);
+    ok('submitEnquiry sends POST /api/bookings with the submission', calls.length === 1 && calls[0].method === 'POST' && calls[0].p === '/api/bookings' && calls[0].b === body, show(calls));
+    ok('submitEnquiry returns the reference', r.reference === 'IS-ABC');
+  }
+
+  // The memoised re-wrap, pinned against query-core's reuse: queryObserver keeps prevResult.data
+  // when options.placeholderData is the same function object as last time (queryObserver.js:283),
+  // without calling it. Staff A is on page 2 showing page 1 as placeholder; the cache is cleared
+  // and the observer moves to staff B's key while B's fetch is in flight.
+  const pageTwoThenSwitch = async (placeholderFor) => {
+    const client = new QueryClient();
+    const never = () => new Promise(() => {});
+    const observer = new QueryObserver(client, { queryKey: rootedKey('staff:a', keys.enquiryList({})), queryFn: async () => 'staff A page 1', placeholderData: placeholderFor('staff:a') });
+    const unsubscribe = observer.subscribe(() => {});
+    for (let i = 0; i < 100 && observer.getCurrentResult().data !== 'staff A page 1'; i++) await new Promise((r) => setTimeout(r, 5));
+    observer.setOptions({ queryKey: rootedKey('staff:a', keys.enquiryList({ cursor: 'p2' })), queryFn: never, placeholderData: placeholderFor('staff:a') });
+    const page2 = observer.getCurrentResult();
+    client.clear();
+    observer.setOptions({ queryKey: rootedKey('staff:b', keys.enquiryList({ cursor: 'p2' })), queryFn: never, placeholderData: placeholderFor('staff:b') });
+    const after = observer.getCurrentResult();
+    unsubscribe(); client.clear();
+    return { page2: page2.isPlaceholderData === true && page2.data === 'staff A page 1', data: after.data };
+  };
+  {
+    // Control: one function object for both roots, which would itself refuse staff A's query under
+    // staff B; query-core never calls it and shows staff A's page.
+    let current = 'staff:a';
+    const shared = (previous, query) => (query && query.queryKey[0] === current ? previous : undefined);
+    const control = await pageTwoThenSwitch((root) => { current = root; return shared; });
+    ok('control: staff A on page 2 shows page 1 as placeholder', control.page2);
+    ok('control: the same placeholder function across roots shows staff A data under staff B', control.data === 'staff A page 1', show(control.data));
+    const isolate = placeholderIsolator();
+    const guarded = await pageTwoThenSwitch((root) => isolate(root, keepPreviousData));
+    ok('placeholderIsolator: staff A on page 2 shows page 1 as placeholder', guarded.page2);
+    ok('placeholderIsolator: nothing of staff A shows under staff B after page 2 and clear()', guarded.data === undefined, show(guarded.data));
+  }
+
   // The real observer: staff A's list is loaded, the cache is cleared on the identity change, and
   // the same observer moves to staff B's key while B's fetch is still in flight.
   const switchIdentity = async (placeholderFor) => {

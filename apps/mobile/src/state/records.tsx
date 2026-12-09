@@ -1,6 +1,7 @@
 /**
  * Studio records — bookings, enquiries and the contact book, held once and
- * shared by every admin surface and by the public "Begin an enquiry" sheet.
+ * shared by every admin surface still on seeded data. (The public "Begin an
+ * enquiry" sheet sends to the backend instead and no longer writes here.)
  *
  * An enquiry is a tentative request. The studio moves it through the enquiry
  * state machine; confirming is the single committed change that creates the
@@ -42,7 +43,6 @@ export function bookingFromInquiry(q: Inquiry, bookings: Booking[], bookedBy: st
 const sameEmail = (a: string, b: string) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
-export interface EnquiryInput { date: string; type: string; pkg: string; name: string; email: string; phone: string; venue: string; message: string; }
 export interface ContactInput { name: string; email: string; phone: string; tags: string[]; }
 export type Result<T = {}> = ({ ok: true } & T) | { ok: false; error: string };
 
@@ -52,12 +52,8 @@ interface RecordsValue {
   contacts: Contact[];
   /** Enquiries still awaiting studio review (tentative requests). */
   newInquiryCount: number;
-  /** Dates that already carry a confirmed booking — unavailable on the public calendar. */
-  confirmedDates: Set<string>;
   /** The contact an enquiry is linked to (matched on email), if any. */
   clientFor: (q: Inquiry) => Contact | null;
-  /** Public "Begin an enquiry": files a tentative request and returns its reference. */
-  submitEnquiry: (e: EnquiryInput) => string;
   /**
    * Move an enquiry through the state machine. Only allowed transitions apply.
    * Confirming needs a linked client and a date with no confirmed booking, and
@@ -77,18 +73,6 @@ type State = { bookings: Booking[]; inquiries: Inquiry[]; contacts: Contact[] };
 export const RecordsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, setState] = useState<State>({ bookings: BOOKINGS, inquiries: INQUIRIES_FULL, contacts: CONTACTS });
 
-  const submitEnquiry = useCallback((e: EnquiryInput) => {
-    const ref = "ENQ-" + (3100 + state.inquiries.length);
-    const extra = [e.venue.trim() ? `Venue: ${e.venue.trim()}` : "", e.phone.trim() ? `Phone: ${e.phone.trim()}` : "", `Collection of interest: ${e.pkg}`].filter(Boolean).join(" · ");
-    const q: Inquiry = {
-      id: nextId("q", state.inquiries.map((x) => x.id)), name: e.name.trim(), email: e.email.trim(),
-      date: e.date, type: e.type, receivedAt: STUDIO_TODAY, status: "tentative_request", audit: [],
-      message: `${e.message.trim() || "Began an enquiry through the studio site."} — ${extra}`,
-      ref, source: "Studio site · Begin an enquiry", phone: e.phone.trim(), venue: e.venue.trim(), pkg: e.pkg,
-    };
-    setState((s) => ({ ...s, inquiries: [q, ...s.inquiries] }));
-    return ref;
-  }, [state.inquiries]);
 
   const transitionInquiry = useCallback((id: string, to: InquiryState, actor: string, bookedBy: string): Result<{ bookingId?: string }> => {
     const q = state.inquiries.find((x) => x.id === id);
@@ -142,10 +126,9 @@ export const RecordsProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const value = useMemo<RecordsValue>(() => ({
     ...state,
     newInquiryCount: state.inquiries.filter((q) => inqState(q) === "tentative_request").length,
-    confirmedDates: new Set(state.bookings.filter((b) => b.status === "confirmed").map((b) => b.date)),
     clientFor: (q) => state.contacts.find((c) => sameEmail(c.email, q.email)) ?? null,
-    submitEnquiry, transitionInquiry, addContact, addContactFromInquiry, toggleContactAssigned, setBookingPhase,
-  }), [state, submitEnquiry, transitionInquiry, addContact, addContactFromInquiry, toggleContactAssigned, setBookingPhase]);
+    transitionInquiry, addContact, addContactFromInquiry, toggleContactAssigned, setBookingPhase,
+  }), [state, transitionInquiry, addContact, addContactFromInquiry, toggleContactAssigned, setBookingPhase]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 };
