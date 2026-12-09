@@ -70,6 +70,21 @@ report:
 3. `WWW-Authenticate: Bearer` on bearer 401s (check that the web portal ignores it);
 4. let the dev seed repair a half-finished run.
 
+### Rulings made during the build
+
+- **Task 3: the fixture client's id is a UUID.** The plan says grants go to the fixture client
+  `app-client`. Contact and grant routes accept only UUID client ids, so the fixture client is
+  `0a9c11e7-0000-4000-8000-000000000001` (same email `client@example.test`, name and password).
+  Read "app-client" in the plan (Tasks 3 and 9) as that id.
+- **Task 3: grant fixtures write what a real accept writes.** Each grant also writes an accepted
+  `client_invitations` record and a `client_invitation_heads` entry, and bumps the client's
+  `access_revision`; `/__test/studio-reset` also clears `client_invitation_heads`. A granted
+  enquiry's email must normalise to the fixture client's email (otherwise 422).
+- **Known backend limit before Task 5:** `GET /api/studio/enquiries` (no status filter) and
+  enquiry detail return 500 when a stored `studio_status` is outside new / in review / archived.
+  Task 5's "All" filter and its `legacy_waiting` seed hit this. Owner decision pending: a
+  read-only response fix, or drop "All" and record it as a trim.
+
 ### Review notes carried to the final review
 
 - Task 1:
