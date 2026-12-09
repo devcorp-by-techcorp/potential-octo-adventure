@@ -19,7 +19,7 @@ import { keys } from "~/query/keys";
 import { useStudioQuery, useStudioMutation } from "~/query/QueryProvider";
 import { calendarLabel } from "~/data/dates";
 import {
-  listContacts, getContact, revokeGrant, revokeErrorMessage, contactsLoadMessage,
+  listContacts, getContact, revokeGrant, revokeErrorMessage, contactsLoadMessage, relationshipActive,
   type ContactSummary, type ContactRelationship,
 } from "~/api/studio/contacts";
 
@@ -184,20 +184,21 @@ function Relationship({ rel, clientId, clientName }: { rel: ContactRelationship;
   const { api } = useSession();
   const [confirming, setConfirming] = React.useState(false);
   const [error, setError] = React.useState("");
-  // Set only once the backend has answered the revoke; a failed or dropped request never sets it.
-  const [ended, setEnded] = React.useState(false);
+  // The relationship as it was when the backend confirmed the revoke; a failed or dropped request
+  // never sets it. Refreshed data replaces it, so the backend stays authoritative.
+  const [revokedFrom, setRevokedFrom] = React.useState<ContactRelationship | null>(null);
   const revoke = useStudioMutation(
     (v: { enquiryId: string; grantId: string }) => revokeGrant(api, v.enquiryId, v.grantId),
     () => ({ kind: "grantRevoke", clientId })
   );
-  const active = rel.access_active && !ended;
+  const active = relationshipActive(rel, revokedFrom);
   const enquiry = rel.enquiry;
 
   const end = () => {
     if (!enquiry) return;
     setError("");
     revoke.mutate({ enquiryId: enquiry.id, grantId: rel.grant_id }, {
-      onSuccess: () => { setEnded(true); setConfirming(false); },
+      onSuccess: () => { setRevokedFrom(rel); setConfirming(false); },
       onError: (e) => setError(revokeErrorMessage(e)),
     });
   };

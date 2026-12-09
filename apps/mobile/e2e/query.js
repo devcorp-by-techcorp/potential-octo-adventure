@@ -315,6 +315,17 @@ const invalidates = (prefix, key) => matchQuery({ queryKey: prefix }, { queryKey
     unsubscribe(); client.clear();
   }
 
+  // A revoked row shows "Access ended" from the object it was revoked from, until fresh data
+  // arrives; then the backend decides, so a grant restored later shows as active (Codex, PR #14).
+  {
+    const at = (active) => ({ grant_id: 'g1', access_active: active, enquiry: null });
+    const revokedFrom = at(true);
+    ok('a relationship never revoked here follows access_active', contacts.relationshipActive(at(true), null) === true && contacts.relationshipActive(at(false), null) === false);
+    ok('right after the revoke (same object) the row shows ended', contacts.relationshipActive(revokedFrom, revokedFrom) === false);
+    ok('refreshed data saying ended keeps it ended', contacts.relationshipActive(at(false), revokedFrom) === false);
+    ok('refreshed data saying active (grant restored) shows active again', contacts.relationshipActive(at(true), revokedFrom) === true);
+  }
+
   // An identity change drops other identities' queries but never cancels the new identity's own
   // query, which a screen mounted during session restore has already started (Codex, PR #14).
   {

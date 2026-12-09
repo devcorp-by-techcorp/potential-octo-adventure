@@ -80,6 +80,16 @@ export function revokeGrant(api: ApiClient, enquiryId: string, grantId: string):
   );
 }
 
+/**
+ * Whether a relationship shows as active. After a revoke the row shows "Access ended" at once,
+ * from the relationship object it was revoked from, until fresh data arrives. Fresh data is a new
+ * object (query structural sharing keeps an object only while it is unchanged), and from then on
+ * the backend decides, so a grant restored later by an accepted invitation shows as active again.
+ */
+export function relationshipActive(rel: ContactRelationship, revokedFrom: ContactRelationship | null): boolean {
+  return rel.access_active && rel !== revokedFrom;
+}
+
 export const UNAVAILABLE_MESSAGE = "The studio is temporarily unavailable. Please try again.";
 /** client.ts's fallback when an error body has no usable detail. */
 const BARE_STATUS = /^Request failed \(\d+\)$/;
