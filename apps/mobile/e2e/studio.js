@@ -247,6 +247,9 @@ const pageErrors = (pg) => {
     try {
       let posts = 0;
       const sentIds = [];
+      // Holds the first (lost) response open, so the sheet can be checked while the send is pending.
+      let releaseFirst = () => {};
+      const firstHeld = new Promise((r) => { releaseFirst = r; });
       if (!loseFirst) {
         // The 409 path: the first POST is answered 409 here (it never reaches the backend, which
         // keeps this suite inside the public rate limit); the next goes through with a new id.
@@ -261,7 +264,7 @@ const pageErrors = (pg) => {
         // The first POST reaches the backend and is stored; only its response is lost.
         await pg.route('**/api/bookings', async (route) => {
           if (route.request().method() !== 'POST' || posts++ > 0) return route.continue();
-          await route.fetch(); await route.abort('connectionreset');
+          await route.fetch(); await firstHeld; await route.abort('connectionreset');
         });
       }
       await openSheet(pg, base);
@@ -275,6 +278,17 @@ const pageErrors = (pg) => {
       await consentBox(pg).click();
       if (!loseFirst) await pg.getByLabel('A few words about the day').fill('First version of the message.');
       await pg.getByRole('button', { name: 'Send tentative request' }).click();
+      if (loseFirst) {
+        // While the send is pending the form is locked: no date change, and the sheet won't close,
+        // so the outcome can only land on the form that was sent.
+        await pg.waitForTimeout(300);
+        const changeDisabled = await pg.getByRole('button', { name: 'Change date' }).isDisabled();
+        await pg.getByRole('button', { name: 'Close', exact: true }).click().catch(() => {});
+        await pg.waitForTimeout(200);
+        const stillOpen = await pg.getByRole('button', { name: 'Send tentative request' }).count();
+        ok(T('while a send is pending, "Change date" is disabled and the sheet stays open'), changeDisabled && stillOpen === 1, `changeDisabled=${changeDisabled} open=${stillOpen}`);
+        releaseFirst();
+      }
       if (!loseFirst) {
         await waitText(pg, /This enquiry was already received/);
         const after = await bodyText(pg);
@@ -293,6 +307,8 @@ const pageErrors = (pg) => {
       const ref = ((await bodyText(pg)).match(REF) || [])[0];
       const mine = (await staffEnquiries()).filter((e) => e.name === name);
       if (loseFirst) {
+        const receipt = await bodyText(pg);
+        ok(T('the receipt names the date that was sent'), new RegExp(dayLabel(iso)).test(receipt), receipt.slice(-300));
         ok(T('a resend after a lost response creates exactly one enquiry'), posts === 2 && !!ref && mine.length === 1 && mine[0].reference === ref, `posts=${posts} ref=${ref} ${JSON.stringify(mine)}`);
       } else {
         ok(T('after a 409 the next send uses a new request_id and gets a new reference'), posts === 2 && sentIds.length === 2 && sentIds[0] !== sentIds[1] && !!ref && mine.length === 1 && mine[0].reference === ref,

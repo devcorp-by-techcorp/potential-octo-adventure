@@ -61,6 +61,8 @@ export const EnquirySheet: React.FC<{ visible: boolean; onClose: () => void; ini
   const [firstRequestId] = React.useState(newRequestId);
   const requestId = React.useRef(firstRequestId);
   const sendingRef = React.useRef(false);
+  // The date the backend actually received, shown on the receipt.
+  const [sentDate, setSentDate] = React.useState<string | null>(null);
 
   // Opening from a collection card preselects that collection.
   React.useEffect(() => { if (visible && isChoice(initialPackage)) setPkg(initialPackage); }, [visible, initialPackage]);
@@ -73,9 +75,11 @@ export const EnquirySheet: React.FC<{ visible: boolean; onClose: () => void; ini
   }, [visible]);
 
   const close = () => {
+    // A pending send owns the form until it settles, so its outcome lands on the form it sent.
+    if (sendingRef.current) return;
     onClose();
     setError("");
-    if (step === 2) { setStep(0); setDate(null); setV(BLANK); setConsent(false); setRef(""); } else setStep(0);
+    if (step === 2) { setStep(0); setDate(null); setV(BLANK); setConsent(false); setRef(""); setSentDate(null); } else setStep(0);
   };
 
   const first = today.slice(0, 7);
@@ -96,10 +100,11 @@ export const EnquirySheet: React.FC<{ visible: boolean; onClose: () => void; ini
   const send = async () => {
     if (sendingRef.current || !date) return;
     sendingRef.current = true; setSending(true); setError("");
+    const submitted = date;
     try {
-      const receipt = await submitEnquiry(api, buildSubmission({ ...v, eventType: type, date, collection: pkg }, requestId.current));
+      const receipt = await submitEnquiry(api, buildSubmission({ ...v, eventType: type, date: submitted, collection: pkg }, requestId.current));
       requestId.current = newRequestId();
-      setRef(receipt.reference); setStep(2);
+      setSentDate(submitted); setRef(receipt.reference); setStep(2);
     } catch (e) {
       // A 409 means this id was already used with other details: the next send is a new form.
       if (e instanceof ApiError && e.kind === "conflict") requestId.current = newRequestId();
@@ -123,7 +128,7 @@ export const EnquirySheet: React.FC<{ visible: boolean; onClose: () => void; ini
     }
     close();
   };
-  const back = () => { if (step === 0) return close(); setError(""); setStep(0); };
+  const back = () => { if (sendingRef.current) return; if (step === 0) return close(); setError(""); setStep(0); };
 
   const wide = width >= 640;
   const cell = Math.max(40, Math.min(48, Math.floor((Math.min(width, 560) - 40 - 6 * 4) / 7)));
@@ -259,7 +264,7 @@ export const EnquirySheet: React.FC<{ visible: boolean; onClose: () => void; ini
                   </View>
                   <Text selectable style={{ fontFamily: "JetBrainsMono_400Regular", fontSize: 18, letterSpacing: 1.5, color: theme.brand.gold }}>{ref}</Text>
                   <Text style={{ fontFamily: "Inter_400Regular", fontSize: 14, lineHeight: 22, color: theme.ink.secondary, textAlign: "center", maxWidth: 420 }}>
-                    {date ? `Your tentative request for ${longDateLabel(date)} has been received for studio review. Nothing is reserved, held or confirmed until the studio confirms it with you.` : "Your tentative request has been received for studio review."}
+                    {sentDate ? `Your tentative request for ${longDateLabel(sentDate)} has been received for studio review. Nothing is reserved, held or confirmed until the studio confirms it with you.` : "Your tentative request has been received for studio review."}
                   </Text>
                 </View>
               ) : null}
@@ -272,7 +277,7 @@ export const EnquirySheet: React.FC<{ visible: boolean; onClose: () => void; ini
             </ScrollView>
 
             <View style={{ flexDirection: "row", gap: 10, justifyContent: "flex-end", paddingHorizontal: 20, paddingTop: 12, paddingBottom: 14 + (wide ? 0 : insets.bottom), borderTopWidth: 1, borderTopColor: theme.border.subtle }}>
-              {step < 2 ? <Button label={step === 0 ? "Cancel" : "Change date"} variant="ghost" onPress={back} /> : null}
+              {step < 2 ? <Button label={step === 0 ? "Cancel" : "Change date"} variant="ghost" onPress={back} disabled={step === 1 && sending} /> : null}
               <Button label={step === 0 ? "Continue" : step === 1 ? "Send tentative request" : "Close"} icon={step === 1 ? "arrow" : undefined} onPress={next} busy={step === 1 && sending} />
             </View>
           </Pressable>
