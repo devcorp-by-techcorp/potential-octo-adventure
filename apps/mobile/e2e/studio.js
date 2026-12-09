@@ -222,13 +222,14 @@ const pageErrors = (pg) => {
         && /Wedding · 14 Jun 2027/.test(t) && /Family · 2 Aug 2027/.test(t) && (t.match(/Access active/gi) || []).length === 2, t.slice(0, 500));
       ok(T('directory no overflow'), (await pg.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
       await pg.getByRole('button', { name: 'Close', exact: true }).last().click();
-      // Finance → Suppliers "Add partner" keeps its button; it lands on the clients view, no form.
+      // Finance → Suppliers' add button opens the Suppliers register's own (seeded) form, as in _ds,
+      // until suppliers move to the backend in step 4. It no longer hands over to Contacts.
       await nav('/finance'); await pg.getByText(/^Suppliers$/i).first().click(); await pg.waitForTimeout(300);
-      await pg.getByRole('button', { name: 'Add partner' }).click(); await pg.waitForTimeout(600);
-      await pg.getByRole('button', { name: 'App Client, Access enabled' }).waitFor({ timeout: 10000 }).catch(() => {});
+      await pg.getByRole('button', { name: /^(Add supplier|Add partner)$/ }).click(); await pg.waitForTimeout(600);
       t = await text();
-      ok(T('Finance "Add partner" lands on the clients view without a form'), (await pg.evaluate(() => location.pathname)) === '/contacts'
-        && !/New partner or supplier/.test(t) && (await pg.getByRole('textbox').count()) === 0 && (await pg.getByRole('button', { name: 'App Client, Access enabled' }).count()) === 1, t.slice(0, 300));
+      ok(T('Finance "Add supplier" / "Add partner" opens the Suppliers form'), (await pg.evaluate(() => location.pathname)) === '/finance'
+        && /New supplier or service partner/i.test(t) && /REGISTERED BUSINESS NAME · REQUIRED/i.test(t) && (await pg.getByPlaceholder('e.g. Hunter & Vale Print Atelier').count()) === 1
+        && (await pg.getByRole('button', { name: 'App Client, Access enabled' }).count()) === 0, t.slice(0, 300));
     } catch (e) { res.push(`FAIL  [${sn}] ABORTED: ${String(e).split('\n').slice(0, 3).join(' | ').slice(0, 400)}`); }
     ok(`[${sn}] no runtime errors`, errs.length === 0, errs.slice(0, 3).join(' || '));
     await ctx.close();

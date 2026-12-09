@@ -10,6 +10,7 @@ const res = []; const ok = (n, c, x = '') => res.push(`${c ? 'PASS' : 'FAIL'}  $
 
 const UNAVAILABLE = 'The studio is temporarily unavailable. Please try again.';
 const CLIENT_NAME = 'App Client';
+const CLIENT_ID = '0a9c11e7-0000-4000-8000-000000000001';
 
 // Staff calls go straight to the backend with a bearer token, as a native client would.
 let token = null;
@@ -46,7 +47,13 @@ const big = async (loc) => { const b = await loc.boundingBox(); return !!b && b.
     const errs = pageErrors(pg);
     const T = (x) => `[${sn}] ${x}`;
     const nav = async (p) => { await pg.evaluate((p) => { history.pushState({}, '', p); window.dispatchEvent(new PopStateEvent('popstate')); }, p); };
-    try {
+    // Each section has its own try and starts from its own reset and sign-in, so a failure in one
+    // never aborts the next. Later tasks add their sections after this one.
+    const section = async (name, run) => {
+      try { await run(); } catch (e) { res.push(`FAIL  [${sn}] ${name} ABORTED: ${String(e).split('\n').slice(0, 3).join(' | ').slice(0, 400)}`); }
+    };
+
+    await section('Contacts', async () => {
       // ── Contacts: client identities, relationships and grant revoke (Task 9) ──
       // 28 granted enquiries for the fixture client; one grant is then revoked through the real
       // endpoint, leaving 27 active. Grants page by id, so which 25 come first is not fixed.
@@ -141,7 +148,26 @@ const big = async (loc) => { const b = await loc.boundingBox(); return !!b && b.
       if (sn === 'phone') ok(T('the detail close button is at least 44×44'), await big(closeBtn));
       await closeBtn.click();
       ok(T('closing the detail returns to the client list'), (await pg.getByRole('button', { name: `${CLIENT_NAME}, Access enabled` }).count()) === 1);
-    } catch (e) { res.push(`FAIL  [${sn}] ABORTED: ${String(e).split('\n').slice(0, 3).join(' | ').slice(0, 400)}`); }
+
+      // The revoke refreshed the cache, not only this screen's state: a freshly mounted detail reads
+      // the revoked grant from refetched backend data. (Without the grantRevoke invalidation the
+      // cached pages, still fresh under the 30 s staleTime, would show the target as active.)
+      const listed = (await staff('GET', '/api/studio/contacts')).items.find((c) => c.id === CLIENT_ID);
+      const badge = `${CLIENT_NAME}, ${listed && listed.enabled ? 'Access enabled' : 'Access disabled'}`;
+      ok(T('after the revoke, the client list badge matches the backend identity (access is per account, not per grant)'),
+        !!listed && listed.enabled === true && (await pg.getByRole('button', { name: badge }).count()) === 1, JSON.stringify(listed));
+      await pg.getByRole('button', { name: badge }).click();
+      await more.waitFor({ timeout: 10000 }).catch(() => {});
+      await more.click();
+      for (let i = 0; i < 50 && (await shown()) < 28; i++) await pg.waitForTimeout(100);
+      const reopened = await rowText(target);
+      ok(T('reopened after the revoke, the revoked row reads "Access ended" from refetched data'), /Access ended/i.test(reopened) && !/Access active/i.test(reopened)
+        && (await row(target).getByRole('button', { name: 'Revoke access' }).count()) === 0, reopened);
+      t = await bodyText(pg);
+      ok(T('reopened after the revoke: 26 active, 2 ended'), (t.match(/Access active/gi) || []).length === 26 && (t.match(/Access ended/gi) || []).length === 2);
+      await pg.getByRole('button', { name: 'Close', exact: true }).last().click();
+    });
+
     ok(`[${sn}] no runtime errors`, errs.length === 0, errs.slice(0, 3).join(' || '));
     await ctx.close();
   }

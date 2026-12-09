@@ -6,7 +6,7 @@
  *
  * Trimmed in step 2 (plan Task 9): the Contacts (all) and Partners tabs, add contact, tags, phone,
  * the portal "assigned" toggle, the stage filter, the searches and the card's booking line.
- * Finance → Suppliers' "Add partner" now lands here, on the clients, without a form.
+ * Partners are added in Finance → Suppliers' own form, as in _ds, until step 4.
  */
 import React from "react";
 import { View, Text, ScrollView, Pressable, Modal, ActivityIndicator } from "react-native";
