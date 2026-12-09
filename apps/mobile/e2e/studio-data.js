@@ -53,6 +53,19 @@ const big = async (loc) => { const b = await loc.boundingBox(); return !!b && b.
       try { await run(); } catch (e) { res.push(`FAIL  [${sn}] ${name} ABORTED: ${String(e).split('\n').slice(0, 3).join(' | ').slice(0, 400)}`); }
     };
 
+    await section('Reload', async () => {
+      // A full reload of a data screen: session restore changes the identity root from none to
+      // staff after the screen's query has started. The cache change must not cancel that query
+      // (Codex review on PR #14).
+      await reset(backend);
+      await signInStaff(pg, base);
+      await pg.goto(base + '/contacts');
+      const card = pg.getByRole('button', { name: `${CLIENT_NAME}, Access enabled` });
+      await card.waitFor({ timeout: 10000 }).catch(() => {});
+      const t = await bodyText(pg);
+      ok(T('a full reload on /contacts loads the client list (not stuck on loading)'), (await card.count()) === 1 && !/Loading clients/i.test(t), t.slice(0, 300));
+    });
+
     await section('Contacts', async () => {
       // ── Contacts: client identities, relationships and grant revoke (Task 9) ──
       // 28 granted enquiries for the fixture client; one grant is then revoked through the real

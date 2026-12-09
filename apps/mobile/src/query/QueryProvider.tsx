@@ -1,8 +1,8 @@
 /**
  * The data layer: one TanStack QueryClient, inside SessionProvider. Every key is rooted at the
- * signed-in identity ("staff:<id>" / "client:<id>"), and the whole cache is cleared whenever that
- * identity changes (sign-in, sign-out, expiry, portal switch), so one person's data can never be
- * read under another's session. Studio queries run only while the session status is "staff".
+ * signed-in identity ("staff:<id>" / "client:<id>"), and every other identity's queries are dropped
+ * whenever that identity changes (sign-in, sign-out, expiry, portal switch), so one person's data
+ * can never be read under another's session. Studio queries run only while the session status is "staff".
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Platform } from "react-native";
@@ -19,6 +19,7 @@ import { useSession } from "~/state/session";
 import { invalidationsFor } from "./invalidation";
 import { rootedKey } from "./keys";
 import { placeholderIsolator } from "./placeholder";
+import { dropOtherIdentities } from "./transition";
 import type { Mutation } from "./invalidation";
 import { shouldRetry } from "./retry";
 
@@ -49,7 +50,7 @@ export const QueryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     if (previous.current === root) return;
     previous.current = root;
-    client.clear();
+    dropOtherIdentities(client, root);
   }, [client, root]);
 
   useEffect(() => {

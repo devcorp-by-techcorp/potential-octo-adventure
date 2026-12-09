@@ -4,7 +4,7 @@
 const ts = require('typescript'), fs = require('fs'), path = require('path'), os = require('os');
 const assert = require('assert');
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'query-'));
-const sources = [['api', 'client'], ['query', 'keys'], ['query', 'invalidation'], ['query', 'retry'], ['query', 'placeholder'], ['api', 'publicEnquiry'], ['data', 'dates'], ['api/studio', 'contacts']];
+const sources = [['api', 'client'], ['query', 'keys'], ['query', 'invalidation'], ['query', 'retry'], ['query', 'placeholder'], ['api', 'publicEnquiry'], ['data', 'dates'], ['api/studio', 'contacts'], ['query', 'transition']];
 for (const [dir, f] of sources) {
   const src = fs.readFileSync(path.join(__dirname, '../src', dir, f + '.ts'), 'utf8')
     .replace(/(["'])~\/api\/client\1/g, '"./client"'); // the transpiled files sit side by side
@@ -16,6 +16,7 @@ const { isolatePlaceholder, placeholderIsolator } = require(path.join(out, 'plac
 const enquiry = require(path.join(out, 'publicEnquiry.js'));
 const dates = require(path.join(out, 'dates.js'));
 const contacts = require(path.join(out, 'contacts.js'));
+const { dropOtherIdentities } = require(path.join(out, 'transition.js'));
 // TanStack's own matcher (what invalidateQueries uses) and observer, from the installed query-core.
 const { QueryClient, QueryObserver, keepPreviousData, matchQuery } = require('@tanstack/query-core');
 const { invalidationsFor } = require(path.join(out, 'invalidation.js'));
@@ -312,6 +313,33 @@ const invalidates = (prefix, key) => matchQuery({ queryKey: prefix }, { queryKey
     const r = observer.getCurrentResult();
     ok('within one root, the previous page stays as placeholder while the next loads', r.data === 'page 1' && r.isPlaceholderData === true, show(r.data));
     unsubscribe(); client.clear();
+  }
+
+  // An identity change drops other identities' queries but never cancels the new identity's own
+  // query, which a screen mounted during session restore has already started (Codex, PR #14).
+  {
+    const tick = () => new Promise((r) => setTimeout(r, 20));
+    const pendingUnder = (client) => {
+      let release; const gate = new Promise((r) => { release = r; });
+      const observer = new QueryObserver(client, { queryKey: rootedKey('staff:b', keys.contactList({})), queryFn: () => gate.then(() => 'B list') });
+      return { observer, release, unsubscribe: observer.subscribe(() => {}) };
+    };
+    const client = new QueryClient();
+    await client.fetchQuery({ queryKey: rootedKey('staff:a', keys.reporting()), queryFn: async () => 'A report' });
+    const b = pendingUnder(client);
+    dropOtherIdentities(client, 'staff:b');
+    b.release(); await tick();
+    ok('an identity change drops the previous identity\'s queries', client.getQueryCache().findAll({ queryKey: ['staff:a'] }).length === 0);
+    const r = b.observer.getCurrentResult();
+    ok('an identity change keeps the new identity\'s pending query running to its data', r.data === 'B list', show(`${r.status} ${r.data}`));
+    b.unsubscribe();
+    dropOtherIdentities(client, null);
+    ok('signing out drops every identity\'s queries', client.getQueryCache().findAll().length === 0);
+    // Control: a whole-cache clear() at that moment strands the new identity's query.
+    const c2 = new QueryClient(); const b2 = pendingUnder(c2);
+    c2.clear(); b2.release(); await tick();
+    ok('control: a whole-cache clear() strands the new identity\'s pending query', b2.observer.getCurrentResult().data === undefined, show(b2.observer.getCurrentResult().data));
+    b2.unsubscribe();
   }
 
   console.log(res.join('\n')); const bad = res.filter((r) => r.startsWith('FAIL')).length;
