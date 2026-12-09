@@ -34,6 +34,14 @@ async function staffEnquiries() {
   return items;
 }
 
+async function staffEnquiry(id) {
+  const r = await fetch(backend + '/api/studio/enquiries/' + id, { headers: { Authorization: 'Bearer ' + token } });
+  if (!r.ok) throw new Error('staff enquiry ' + r.status);
+  return r.json();
+}
+// 14 June of the first year whose 14 June is after Melbourne today (Review Focus 5's date).
+const nextJune14 = () => { const today = melbourneToday(); const y = Number(today.slice(0, 4)); return `${today < `${y}-06-14` ? y : y + 1}-06-14`; };
+
 const bodyText = (pg) => pg.evaluate(() => document.body.innerText);
 const waitText = (pg, re) => pg.waitForFunction((src) => new RegExp(src).test(document.body.innerText), re.source, { timeout: 10000 }).catch(() => {});
 const consentBox = (pg) => pg.getByRole('checkbox', { name: CONSENT });
@@ -84,7 +92,8 @@ const pageErrors = (pg) => {
   // The public endpoint allows 6 submissions a minute per address: this suite sends 5 in all.
 
   // One pass of the public sheet at a viewport: every refusal, then a real send that staff can read.
-  async function publicEnquiry(pg, T) {
+  // `doubleTap`: send with a double click, which must still make exactly one POST.
+  async function publicEnquiry(pg, T, doubleTap) {
     const today = melbourneToday();
     const target = nextMonth(today.slice(0, 7)) + '-15';
     const name = 'Quinn Tester ' + T('').replace(/\W/g, '');
@@ -112,19 +121,31 @@ const pageErrors = (pg) => {
     await pg.getByRole('button', { name: 'Send tentative request' }).click();
     ok(T('details need a valid email'), /A valid email is required/.test(await bodyText(pg)));
     await fillDetails(pg, name, 'quinn.tester@example.test');
+    await pg.getByLabel('Phone').fill('+61 400 111 222');
     await pg.getByLabel('Venue or location').fill('Abbotsford Convent');
+    await pg.getByLabel('A few words about the day').fill('A small garden ceremony, about forty guests.');
     await pg.getByRole('button', { name: 'Send tentative request' }).click();
     ok(T('details need consent'), /Please confirm we may contact you\./.test(await bodyText(pg)));
     await consentBox(pg).click();
     ok(T('the consent box ticks (aria-checked)'), (await consentBox(pg).getAttribute('aria-checked')) === 'true');
-    await pg.getByRole('button', { name: 'Send tentative request' }).click();
+    let posts = 0;
+    const count = (r) => { if (r.method() === 'POST' && r.url().endsWith('/api/bookings')) posts++; };
+    pg.on('request', count);
+    if (doubleTap) await pg.getByRole('button', { name: 'Send tentative request' }).dblclick();
+    else await pg.getByRole('button', { name: 'Send tentative request' }).click();
     await waitText(pg, REF);
+    await pg.waitForTimeout(300); // room for a second request, if one were sent
+    pg.off('request', count);
+    if (doubleTap) ok(T('a double tap on "Send tentative request" sends exactly one POST'), posts === 1, `posts=${posts}`);
     t = await bodyText(pg);
     const ref = (t.match(REF) || [])[0];
     ok(T('after sending, the reference matches IS-… and nothing is promised'), !!ref && /Nothing is reserved, held or confirmed until the studio confirms/.test(t), t.slice(-300));
     const mine = (await staffEnquiries()).filter((e) => e.name === name);
     ok(T('the enquiry appears in staff GET /api/studio/enquiries'), mine.length === 1 && mine[0].reference === ref && mine[0].event_type === 'Other'
       && mine[0].collection === 'undecided' && mine[0].preferred_date === target && mine[0].studio_status === 'new', JSON.stringify(mine));
+    const detail = mine.length === 1 ? await staffEnquiry(mine[0].id) : {};
+    ok(T('staff detail holds the phone, venue, message and consent as sent'), detail.phone === '+61 400 111 222' && detail.venue === 'Abbotsford Convent'
+      && detail.message === 'A small garden ceremony, about forty guests.' && detail.email === 'quinn.tester@example.test' && detail.consent === true, JSON.stringify(detail));
     await pg.getByRole('button', { name: 'Close', exact: true }).last().click();
   }
 
@@ -138,7 +159,7 @@ const pageErrors = (pg) => {
     let t;
     try {
       // ── Public: Begin an enquiry (real backend) ──
-      await publicEnquiry(pg, T);
+      await publicEnquiry(pg, T, sn === 'tablet-land');
 
       // ── Studio: guarded transitions (seeded until Tasks 5–6; starts from a seeded enquiry,
       // because the public sheet no longer writes seeded records) ──
@@ -169,10 +190,15 @@ const pageErrors = (pg) => {
       await nav('/tracker'); ok(T('booking is on the shoot tracker'), /Bashir · Nile/.test(await text()));
       await nav('/inquiries'); await nav('/dashboard'); await nav('/inquiries');
       ok(T('enquiry state survives navigation'), (await pg.getByRole('button', { name: /Nile Bashir, Confirmed/ }).count()) === 1);
-      await pg.getByRole('button', { name: /Priya Rajaram, Awaiting studio/ }).click(); await pg.waitForTimeout(300);
+      await pg.getByRole('button', { name: /Astrid Lindqvist, Tentative request/ }).click(); await pg.waitForTimeout(300);
       await pg.getByRole('button', { name: /Close request/i }).click(); await pg.waitForTimeout(300);
+      // The dashboard's seeded activity feed names Astrid Lindqvist; a booking would read "Lindqvist · Astrid".
       await nav('/dashboard'); t = await text();
-      ok(T('closing a request creates no booking'), /NEW INQUIRIES\s*1/i.test(t) && /ACTIVE BOOKINGS\s*6/i.test(t) && !/Rajaram/.test(t));
+      const noBooking = !/Lindqvist · Astrid/.test(t);
+      await nav('/bookings');
+      ok(T('closing a request creates no booking'), /NEW INQUIRIES\s*0/i.test(t) && /ACTIVE BOOKINGS\s*6/i.test(t) && noBooking && !/Lindqvist · Astrid/.test(await text()), t.slice(0, 200));
+      await nav('/inquiries');
+      ok(T('the closed request shows as Closed'), (await pg.getByRole('button', { name: /Astrid Lindqvist, Closed/ }).count()) === 1);
 
       // ── Directory: three tabs ──
       await nav('/contacts'); t = await text();
@@ -232,9 +258,9 @@ const pageErrors = (pg) => {
     await ctx.close();
   }
 
-  // ── Public: a Los Angeles viewer (Review Focus 5), and a resend after a lost response ──
+  // ── Public: a Los Angeles viewer (Review Focus 5) after a 409, and a resend after a lost response ──
   const runs = [
-    ['phone · Los Angeles', { timezoneId: 'America/Los_Angeles' }, '2027-06-14', false],
+    ['phone · Los Angeles', { timezoneId: 'America/Los_Angeles' }, nextJune14(), false],
     ['phone · resend', {}, nextMonth(melbourneToday().slice(0, 7)) + '-16', true],
   ];
   for (const [sn, extra, iso, loseFirst] of runs) {
@@ -244,6 +270,17 @@ const pageErrors = (pg) => {
     const name = 'Quinn Tester ' + sn.replace(/\W/g, '');
     try {
       let posts = 0;
+      const sentIds = [];
+      if (!loseFirst) {
+        // The 409 path: the first POST is answered 409 here (it never reaches the backend, which
+        // keeps this suite inside the public rate limit); the next goes through with a new id.
+        await pg.route('**/api/bookings', async (route) => {
+          if (route.request().method() !== 'POST') return route.continue();
+          sentIds.push(JSON.parse(route.request().postData()).request_id);
+          if (posts++ > 0) return route.continue();
+          await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ detail: 'This enquiry reference has already been used. Reopen the form to send a new enquiry.' }) });
+        });
+      }
       if (loseFirst) {
         // The first POST reaches the backend and is stored; only its response is lost.
         await pg.route('**/api/bookings', async (route) => {
@@ -260,7 +297,16 @@ const pageErrors = (pg) => {
         ok(T('the details step shows the chosen date as picked'), new RegExp(dayLabel(iso)).test(t), t.slice(0, 300));
       }
       await consentBox(pg).click();
+      if (!loseFirst) await pg.getByLabel('A few words about the day').fill('First version of the message.');
       await pg.getByRole('button', { name: 'Send tentative request' }).click();
+      if (!loseFirst) {
+        await waitText(pg, /This enquiry was already received/);
+        const after = await bodyText(pg);
+        ok(T('a 409 shows "This enquiry was already received. Send again to make a new one." and no reference'),
+          after.includes('This enquiry was already received. Send again to make a new one.') && !/Reopen the form/.test(after) && !REF.test(after), after.slice(-300));
+        await pg.getByLabel('A few words about the day').fill('Second version of the message.');
+        await pg.getByRole('button', { name: 'Send tentative request' }).click();
+      }
       if (loseFirst) {
         await waitText(pg, new RegExp(UNAVAILABLE.replace(/\./g, '\\.')));
         const after = await bodyText(pg);
@@ -273,7 +319,9 @@ const pageErrors = (pg) => {
       if (loseFirst) {
         ok(T('a resend after a lost response creates exactly one enquiry'), posts === 2 && !!ref && mine.length === 1 && mine[0].reference === ref, `posts=${posts} ref=${ref} ${JSON.stringify(mine)}`);
       } else {
-        ok(T('a Los Angeles viewer sends 14 June 2027 and preferred_date is stored as "2027-06-14"'), !!ref && mine.length === 1 && mine[0].reference === ref && mine[0].preferred_date === '2027-06-14', JSON.stringify(mine));
+        ok(T('after a 409 the next send uses a new request_id and gets a new reference'), posts === 2 && sentIds.length === 2 && sentIds[0] !== sentIds[1] && !!ref && mine.length === 1 && mine[0].reference === ref,
+          `posts=${posts} ids=${JSON.stringify(sentIds)} ${JSON.stringify(mine)}`);
+        ok(T(`a Los Angeles viewer sends ${dayLabel(iso)} and preferred_date is stored as "${iso}"`), !!ref && mine.length === 1 && mine[0].reference === ref && mine[0].preferred_date === iso, JSON.stringify(mine));
       }
     } catch (e) { res.push(`FAIL  [${sn}] ABORTED: ${String(e).split('\n').slice(0, 3).join(' | ').slice(0, 400)}`); }
     ok(`[${sn}] no runtime errors`, errs.length === 0, errs.slice(0, 3).join(' || '));

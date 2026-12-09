@@ -95,16 +95,25 @@ export function submitEnquiry(api: ApiClient, body: EnquirySubmission): Promise<
 }
 
 export const UNAVAILABLE_MESSAGE = "The studio is temporarily unavailable. Please try again.";
+/** entry.py's limiter message, shown whatever the 429 body holds. */
+export const RATE_LIMITED_MESSAGE = "Please wait a minute before trying again.";
+/** A 409: this request_id was already used with other details. The form stays filled and the
+ * next send carries a new id, so the backend's "Reopen the form" no longer fits. */
+export const RESEND_MESSAGE = "This enquiry was already received. Send again to make a new one.";
+const GENERIC_MESSAGE = "Your request could not be sent. Please try again, or email the studio.";
+/** client.ts's fallback when an error body has no usable detail. */
+const BARE_STATUS = /^Request failed \(\d+\)$/;
 
 /**
- * What the sheet shows for a failed send: the backend's field messages (422), its rate-limit
- * message (429) and its reused-reference message (409); a retryable message when the studio
- * cannot be reached. Never a raw status.
+ * What the sheet shows for a failed send: the backend's field messages (422), the rate-limit
+ * message (429), the resend copy (409), and a retryable message when the studio cannot be
+ * reached, including a proxy's 502 or 504. Never a raw status.
  */
 export function enquiryErrorMessage(error: unknown): string {
-  if (error instanceof ApiError) {
-    if (error.kind === "unavailable") return UNAVAILABLE_MESSAGE;
-    if ((error.kind === "invalid" || error.kind === "rate_limited" || error.kind === "conflict") && error.message) return error.message;
-  }
-  return "Your request could not be sent. Please try again, or email the studio.";
+  if (!(error instanceof ApiError)) return GENERIC_MESSAGE;
+  if (error.kind === "unavailable" || error.status === 502 || error.status === 504) return UNAVAILABLE_MESSAGE;
+  if (error.kind === "rate_limited") return RATE_LIMITED_MESSAGE;
+  if (error.kind === "conflict") return RESEND_MESSAGE;
+  if (error.kind === "invalid" && error.message && !BARE_STATUS.test(error.message)) return error.message;
+  return GENERIC_MESSAGE;
 }

@@ -10,7 +10,7 @@ for (const [dir, f] of sources) {
     .replace(/(["'])~\/api\/client\1/g, '"./client"'); // the transpiled files sit side by side
   fs.writeFileSync(path.join(out, f + '.js'), ts.transpileModule(src, { compilerOptions: { module: 'commonjs', target: 'es2020' } }).outputText);
 }
-const { ApiError } = require(path.join(out, 'client.js'));
+const { ApiError, createApiClient } = require(path.join(out, 'client.js'));
 const { keys, rootedKey } = require(path.join(out, 'keys.js'));
 const { isolatePlaceholder, placeholderIsolator } = require(path.join(out, 'placeholder.js'));
 const enquiry = require(path.join(out, 'publicEnquiry.js'));
@@ -147,21 +147,22 @@ const invalidates = (prefix, key) => matchQuery({ queryKey: prefix }, { queryKey
   for (const [choice, value] of Object.entries(want)) ok(`collectionValue("${choice}") is "${value}"`, enquiry.collectionValue(choice) === value, show(enquiry.collectionValue(choice)));
   ok('the collection choices are exactly the four, in order', same([...enquiry.COLLECTION_CHOICES], Object.keys(want)), show(enquiry.COLLECTION_CHOICES));
   ok('the event types follow the backend list, with "Other"', same([...enquiry.EVENT_TYPES], ['Wedding', 'Editorial', 'Family', 'Portrait', 'Brand / Commercial', 'Other']), show(enquiry.EVENT_TYPES));
-  const form = { name: ' Quinn Tester ', email: ' quinn@example.test ', phone: '', eventType: 'Other', date: '2027-06-14', collection: 'Not sure yet', venue: 'Abbotsford Convent', message: '' };
+  const form = { name: ' Quinn Tester ', email: ' quinn@example.test ', phone: ' +61 400 111 222 ', eventType: 'Other', date: '2027-06-14', collection: 'Not sure yet', venue: 'Abbotsford Convent', message: ' A small garden wedding. ' };
   const id = '3f0c9a8e-1b2d-4c5e-8f70-123456789abc';
   const body = enquiry.buildSubmission(form, id);
   const KEYS = ['collection', 'consent', 'email', 'event_type', 'message', 'name', 'phone', 'preferred_date', 'request_id', 'venue'];
   ok('a built EnquirySubmission has exactly the backend keys', same(Object.keys(body).sort(), KEYS), show(Object.keys(body).sort()));
   ok('the submission maps the form values', body.request_id === id && body.consent === true && body.event_type === 'Other' && body.collection === 'undecided'
-    && body.preferred_date === '2027-06-14' && body.name === 'Quinn Tester' && body.email === 'quinn@example.test', show(body));
+    && body.preferred_date === '2027-06-14' && body.name === 'Quinn Tester' && body.email === 'quinn@example.test'
+    && body.phone === '+61 400 111 222' && body.message === 'A small garden wedding.' && body.venue === 'Abbotsford Convent', show(body));
   const ids = new Set(Array.from({ length: 50 }, () => enquiry.newRequestId()));
   ok('newRequestId gives distinct v4 UUIDs', ids.size === 50 && [...ids].every((x) => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(x)), [...ids][0]);
   const msg = (status, kind, m) => enquiry.enquiryErrorMessage(new ApiError(status, kind, m));
   ok('a 422 shows the joined field messages', msg(422, 'invalid', 'Provide a valid email address. Preferred date must be today or later.') === 'Provide a valid email address. Preferred date must be today or later.');
-  ok('a 429 shows the backend message', msg(429, 'rate_limited', 'Please wait a minute before trying again.') === 'Please wait a minute before trying again.');
+  ok('a 429 shows "Please wait a minute before trying again."', msg(429, 'rate_limited', 'Please wait a minute before trying again.') === 'Please wait a minute before trying again.');
   ok('unavailable shows the retry message', msg(0, 'unavailable', 'Could not reach the server') === 'The studio is temporarily unavailable. Please try again.'
     && msg(503, 'unavailable', 'x') === 'The studio is temporarily unavailable. Please try again.');
-  ok('a 409 shows the backend message', msg(409, 'conflict', 'This enquiry reference has already been used.') === 'This enquiry reference has already been used.');
+  ok('a 409 shows the app\'s resend copy, not the backend\'s "Reopen the form"', msg(409, 'conflict', 'This enquiry reference has already been used. Reopen the form to send a new enquiry.') === 'This enquiry was already received. Send again to make a new one.');
   ok('anything else never shows a raw status', !/\d{3}/.test(enquiry.enquiryErrorMessage(new Error('boom'))) && !/500/.test(msg(500, 'other', 'Request failed (500)')));
 }
 
@@ -185,6 +186,27 @@ const invalidates = (prefix, key) => matchQuery({ queryKey: prefix }, { queryKey
 }
 
 (async () => {
+  {
+    // Through the real client: error bodies with no usable detail never surface a status code.
+    const respond = (status, raw) => async () => ({ status, ok: false, headers: { get: () => null }, text: async () => raw });
+    const via = async (status, raw) => {
+      const api = createApiClient({ base: 'https://api.test', mode: 'bearer', fetch: respond(status, raw), getToken: () => null, getCsrf: () => null, onUnauthorized() {} });
+      try { await api.request('POST', '/api/bookings', {}); return 'no error'; } catch (e) { return enquiry.enquiryErrorMessage(e); }
+    };
+    const noStatus = (m) => !/\d{3}/.test(m) && !/Request failed/.test(m);
+    const m429 = await via(429, 'Too Many Requests');
+    ok('a 429 with no JSON detail shows "Please wait a minute before trying again."', m429 === 'Please wait a minute before trying again.', m429);
+    const m422 = await via(422, '');
+    ok('a 422 with an empty body never shows a status code', noStatus(m422), m422);
+    const m409 = await via(409, '{}');
+    ok('a 409 with {} never shows a status code', noStatus(m409), m409);
+    const m422detail = await via(422, JSON.stringify({ detail: [{ loc: ['body', 'email'], msg: 'Value error, Provide a valid email address' }] }));
+    ok('a 422 with field messages still shows them', m422detail === 'Provide a valid email address.', m422detail);
+    for (const status of [502, 504]) {
+      const m = await via(status, '<html>Bad Gateway</html>');
+      ok(`a proxy ${status} shows the retryable unavailable message`, m === 'The studio is temporarily unavailable. Please try again.', m);
+    }
+  }
   {
     const calls = [];
     const fakeApi = { request: async (method, p, b) => { calls.push({ method, p, b }); return { reference: 'IS-ABC', booking_state: 'awaiting_studio_confirmation' }; }, resetUnauthorized() {} };
