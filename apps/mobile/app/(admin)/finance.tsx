@@ -183,7 +183,7 @@ export default function Finance() {
         </View>
       ) : null}
 
-      {tab === "suppliers" ? <Suppliers initialQuery={pQuery} onAddPartner={() => router.push({ pathname: "/(admin)/contacts", params: { add: "partner" } })} onRecordExpense={() => { setTab("expenses"); setExpenseView("register"); }} /> : null}
+      {tab === "suppliers" ? <Suppliers initialQuery={pQuery} onAddPartner={() => router.push("/(admin)/contacts")} onRecordExpense={() => { setTab("expenses"); setExpenseView("register"); }} /> : null}
       {tab === "bas" ? <Bas settings={settings} invoices={invoices} expenses={expenses} /> : null}
       {tab === "reports" ? <Reports settings={settings} period={period} invoices={invoices} expenses={expenses} /> : null}
       {tab === "accounts" ? <Accounts settings={settings} period={period} invoices={invoices} expenses={expenses} /> : null}

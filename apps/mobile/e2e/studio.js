@@ -1,6 +1,6 @@
 // Studio: the public enquiry sheet on the real backend (Task 4); then, still on seeded data until
-// Tasks 5–9 replace them, guarded studio transitions → confirmed booking everywhere, and the
-// three-tab directory.
+// Tasks 5–8 replace them, guarded studio transitions → confirmed booking everywhere; then the
+// Contacts clients view on the real backend (Task 9).
 const { chromium } = require('playwright');
 const { attach } = require('./serve');
 const { reset, seed, STAFF, PASSWORD } = require('./fixtures');
@@ -200,59 +200,35 @@ const pageErrors = (pg) => {
       await nav('/inquiries');
       ok(T('the closed request shows as Closed'), (await pg.getByRole('button', { name: /Astrid Lindqvist, Closed/ }).count()) === 1);
 
-      // ── Directory: three tabs ──
-      await nav('/contacts'); t = await text();
-      ok(T('directory opens on the Contacts tab with both groups'), /CLIENTS AND ENQUIRIES/i.test(t) && /PARTNERS AND SUPPLIERS/i.test(t));
-      const search = pg.getByLabel('Search clients, enquiries, partners and suppliers');
-      await search.fill('astrd lindq'); await pg.waitForTimeout(300); t = await text();
-      ok(T('fuzzy search finds an enquiry-only client by a misspelt name'), /Astrid Lindqvist/.test(t) && !/Whitfield/.test(t));
-      await search.fill('0412558'); await pg.waitForTimeout(300);
-      ok(T('search matches a phone number ignoring spaces'), /Eleanor & James Whitfield/.test(await text()));
-      await search.fill('61452907'); await pg.waitForTimeout(300);
-      ok(T('search matches a partner by ABN digits'), /Hunter & Vale Print Atelier/.test(await text()));
-      await search.fill('');
-      await pg.getByRole('button', { name: 'Add contact' }).click();
-      await pg.getByRole('button', { name: 'Add to contact book' }).click();
-      ok(T('add contact needs a name'), /A name is required/.test(await text()));
-      await pg.getByLabel('Contact full name').fill('Dana Okafor'); await pg.getByLabel('Contact email').fill('nile.b@gmail.com');
-      await pg.getByRole('button', { name: 'Add to contact book' }).click();
-      ok(T('add contact refuses a duplicate email'), /already in the contact book/.test(await text()));
-      await pg.getByLabel('Contact email').fill('dana.okafor@example.com');
-      await pg.getByRole('button', { name: 'Add to contact book' }).click(); await pg.waitForTimeout(300);
-      ok(T('contact added'), /Dana Okafor added to the contact book/.test(await text()));
-      await pg.getByRole('tab', { name: /^Clients,/ }).click(); await pg.waitForTimeout(300);
-      await pg.getByRole('button', { name: 'Potential', exact: true }).click(); await pg.waitForTimeout(300); t = await text();
-      ok(T('Clients tab filters by stage (Potential)'), /Dana Okafor/.test(t) && /Astrid Lindqvist/.test(t) && !/Eleanor & James Whitfield/.test(t));
-      await pg.getByRole('button', { name: 'Past', exact: true }).click(); await pg.waitForTimeout(300); t = await text();
-      ok(T('Clients tab includes past clients from settled invoices'), /Nguyen Family|Patel/.test(t) && !/Dana Okafor/.test(t));
-      await pg.getByRole('button', { name: 'Everyone' }).click();
-      await pg.getByRole('button', { name: 'W', exact: true }).click(); await pg.waitForTimeout(300); t = await text();
-      ok(T('letter index is by surname'), /Eleanor & James Whitfield/.test(t) && !/Dana Okafor/.test(t));
-      await pg.getByRole('button', { name: 'ALL', exact: true }).click();
-      await pg.getByLabel('Type a first name, last name, phone or email').fill('dana.ok'); await pg.waitForTimeout(300);
-      ok(T('client autocomplete shows which field matched'), /Email · dana\.okafor@example\.com/.test(await text()));
-      await pg.getByRole('tab', { name: /^Partners,/ }).click(); await pg.waitForTimeout(300);
-      await pg.getByLabel('Type a business name, ABN, ACN, phone or email').fill('61 452'); await pg.waitForTimeout(300);
-      ok(T('partner autocomplete matches on ABN'), /ABN · 61 452 907 118/.test(await text()));
-      await pg.getByLabel('Type a business name, ABN, ACN, phone or email').fill('');
-      t = await text(); ok(T('Partners tab has a type-of-business filter'), /TYPE OF BUSINESS/i.test(t) && /All types/.test(t) && /Print & framing/.test(t));
+      // ── Contacts: the clients view (real backend, Task 9) ──
+      // The Contacts (all) and Partners tabs, add contact, tags, the stage filter and the searches
+      // are trimmed: contacts are the invited client identities the backend holds.
+      await reset(backend);
+      const dir = await seed(backend, {
+        enquiries: [{ name: 'Directory One', preferred_date: '2027-06-14' }, { name: 'Directory Two', preferred_date: '2027-08-02', event_type: 'Family' }],
+        grants: [{ enquiry: 0 }, { enquiry: 1 }],
+      });
+      await nav('/contacts');
+      const client = pg.getByRole('button', { name: 'App Client, Access enabled' });
+      await client.waitFor({ timeout: 10000 }).catch(() => {});
+      t = await text();
+      ok(T('Contacts opens on the clients view, from the backend'), (await client.count()) === 1 && /client@example\.test/.test(t) && /CLIENTS/i.test(t), t.slice(0, 300));
+      ok(T('only the clients view: no Contacts or Partners tabs, no add contact, no search'), (await pg.getByRole('tab', { name: /Partners|^Contacts, \d|^Clients, \d/ }).count()) === 0 && !/Partners|Add contact|Add partner or supplier/i.test(t) && (await pg.getByRole('textbox').count()) === 0, t.slice(0, 300));
+      ok(T('no seeded directory rows'), !/Whitfield|Lindqvist|Hunter & Vale/.test(t));
+      await client.click();
+      await pg.getByText(dir.enquiries[1].reference).waitFor({ timeout: 10000 }).catch(() => {});
+      t = await text();
+      ok(T('the client detail lists both enquiries with event, date and access'), t.includes(dir.enquiries[0].reference) && t.includes(dir.enquiries[1].reference)
+        && /Wedding · 14 Jun 2027/.test(t) && /Family · 2 Aug 2027/.test(t) && (t.match(/Access active/gi) || []).length === 2, t.slice(0, 500));
       ok(T('directory no overflow'), (await pg.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
-      // Finance → Suppliers "Add partner" hands over to the directory
+      await pg.getByRole('button', { name: 'Close', exact: true }).last().click();
+      // Finance → Suppliers "Add partner" keeps its button; it lands on the clients view, no form.
       await nav('/finance'); await pg.getByText(/^Suppliers$/i).first().click(); await pg.waitForTimeout(300);
       await pg.getByRole('button', { name: 'Add partner' }).click(); await pg.waitForTimeout(600);
+      await pg.getByRole('button', { name: 'App Client, Access enabled' }).waitFor({ timeout: 10000 }).catch(() => {});
       t = await text();
-      ok(T('Finance "Add partner" opens the directory with the partner form'), (await pg.evaluate(() => location.pathname)) === '/contacts' && /New partner or supplier/.test(t));
-      await pg.getByLabel('Business name').fill('Lumen Rentals'); await pg.getByLabel('ABN').fill('1234');
-      await pg.getByRole('button', { name: 'Equipment hire' }).click(); await pg.getByRole('button', { name: 'Enquiry only' }).click();
-      await pg.getByRole('button', { name: 'Add to register' }).click();
-      ok(T('partner ABN length is validated'), /An ABN is 11 digits — 4 entered/.test(await text()));
-      await pg.getByLabel('ABN').fill('51 824 753 556'); await pg.getByLabel('Partner phone').fill('03 9000 1234');
-      await pg.getByRole('button', { name: 'Add to register' }).click(); await pg.waitForTimeout(300);
-      await pg.getByRole('tab', { name: /^Partners,/ }).click(); await pg.waitForTimeout(300);
-      await pg.getByRole('button', { name: 'Equipment hire' }).click(); await pg.waitForTimeout(300); t = await text();
-      ok(T('new partner is indexed, filtered by type, shown as Potential'), /Lumen Rentals/.test(t) && !/Hunter & Vale/.test(t) && (await pg.getByRole('button', { name: 'Lumen Rentals, Potential' }).count()) === 1);
-      await pg.getByRole('button', { name: 'Lumen Rentals, Potential' }).click(); await pg.waitForTimeout(600); t = await text();
-      ok(T('a partner row opens its record in Finance → Suppliers'), (await pg.evaluate(() => location.pathname)) === '/finance' && /Lumen Rentals/.test(t) && !/Hunter & Vale/.test(t));
+      ok(T('Finance "Add partner" lands on the clients view without a form'), (await pg.evaluate(() => location.pathname)) === '/contacts'
+        && !/New partner or supplier/.test(t) && (await pg.getByRole('textbox').count()) === 0 && (await pg.getByRole('button', { name: 'App Client, Access enabled' }).count()) === 1, t.slice(0, 300));
     } catch (e) { res.push(`FAIL  [${sn}] ABORTED: ${String(e).split('\n').slice(0, 3).join(' | ').slice(0, 400)}`); }
     ok(`[${sn}] no runtime errors`, errs.length === 0, errs.slice(0, 3).join(' || '));
     await ctx.close();

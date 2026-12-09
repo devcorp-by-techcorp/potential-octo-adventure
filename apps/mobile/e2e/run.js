@@ -37,7 +37,7 @@ const suite = (file, args, env) => new Promise((res) => spawn('node', [path.join
     await ready(backendUrl + '/api/ready', Date.now() + 90000);
     const env = { ...process.env, APP_BASE_URL: web.base, APP_BACKEND_URL: backendUrl };
     const only = process.argv.slice(2); // optional suite names, e.g. `node e2e/run.js auth`
-    for (const [file, args] of [['auth.js', []], ['screens.js', [dist]], ['kids.js', [dist]], ['studio.js', [dist]]].filter(([f]) => !only.length || only.includes(f.replace('.js', '')))) {
+    for (const [file, args] of [['auth.js', []], ['screens.js', [dist]], ['kids.js', [dist]], ['studio.js', [dist]], ['studio-data.js', []]].filter(([f]) => !only.length || only.includes(f.replace('.js', '')))) {
       console.log(`\n=== ${file} ===`);
       if ((await suite(file, args, env)) !== 0) { failed = true; console.error(`${file} failed`); }
     }

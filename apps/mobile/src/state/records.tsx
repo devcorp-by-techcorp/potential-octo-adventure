@@ -60,10 +60,8 @@ interface RecordsValue {
    * creates the booking. Every change is appended to the enquiry's audit trail.
    */
   transitionInquiry: (id: string, to: InquiryState, actor: string, bookedBy: string) => Result<{ bookingId?: string }>;
-  addContact: (c: ContactInput) => Result<{ id: string }>;
   /** Add the person behind an enquiry to the contact book, linking the two. */
   addContactFromInquiry: (id: string) => Result<{ id: string }>;
-  toggleContactAssigned: (id: string) => void;
   setBookingPhase: (id: string, phase: number) => void;
 }
 
@@ -117,9 +115,6 @@ export const RecordsProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return addContact({ name: q.name, email: q.email, phone: q.phone ?? "", tags: ["Prospect"] });
   }, [state.inquiries, addContact]);
 
-  const toggleContactAssigned = useCallback((id: string) =>
-    setState((s) => ({ ...s, contacts: s.contacts.map((c) => (c.id === id ? { ...c, assigned: !c.assigned } : c)) })), []);
-
   const setBookingPhase = useCallback((id: string, phase: number) =>
     setState((s) => ({ ...s, bookings: s.bookings.map((b) => (b.id === id ? { ...b, phase } : b)) })), []);
 
@@ -127,8 +122,8 @@ export const RecordsProvider: React.FC<{ children: React.ReactNode }> = ({ child
     ...state,
     newInquiryCount: state.inquiries.filter((q) => inqState(q) === "tentative_request").length,
     clientFor: (q) => state.contacts.find((c) => sameEmail(c.email, q.email)) ?? null,
-    transitionInquiry, addContact, addContactFromInquiry, toggleContactAssigned, setBookingPhase,
-  }), [state, transitionInquiry, addContact, addContactFromInquiry, toggleContactAssigned, setBookingPhase]);
+    transitionInquiry, addContactFromInquiry, setBookingPhase,
+  }), [state, transitionInquiry, addContactFromInquiry, setBookingPhase]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 };

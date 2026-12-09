@@ -1,10 +1,10 @@
 // Data-layer checks: query keys, the invalidation map, retry policy and identity-rooted keys; the
-// public enquiry mapping and the calendar-date helpers (Task 4).
+// public enquiry mapping and the calendar-date helpers (Task 4); the contacts endpoint module (Task 9).
 // Transpiles the TypeScript modules that import nothing from react-native or expo; needs only `typescript`.
 const ts = require('typescript'), fs = require('fs'), path = require('path'), os = require('os');
 const assert = require('assert');
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'query-'));
-const sources = [['api', 'client'], ['query', 'keys'], ['query', 'invalidation'], ['query', 'retry'], ['query', 'placeholder'], ['api', 'publicEnquiry'], ['data', 'dates']];
+const sources = [['api', 'client'], ['query', 'keys'], ['query', 'invalidation'], ['query', 'retry'], ['query', 'placeholder'], ['api', 'publicEnquiry'], ['data', 'dates'], ['api/studio', 'contacts']];
 for (const [dir, f] of sources) {
   const src = fs.readFileSync(path.join(__dirname, '../src', dir, f + '.ts'), 'utf8')
     .replace(/(["'])~\/api\/client\1/g, '"./client"'); // the transpiled files sit side by side
@@ -15,6 +15,7 @@ const { keys, rootedKey } = require(path.join(out, 'keys.js'));
 const { isolatePlaceholder, placeholderIsolator } = require(path.join(out, 'placeholder.js'));
 const enquiry = require(path.join(out, 'publicEnquiry.js'));
 const dates = require(path.join(out, 'dates.js'));
+const contacts = require(path.join(out, 'contacts.js'));
 // TanStack's own matcher (what invalidateQueries uses) and observer, from the installed query-core.
 const { QueryClient, QueryObserver, keepPreviousData, matchQuery } = require('@tanstack/query-core');
 const { invalidationsFor } = require(path.join(out, 'invalidation.js'));
@@ -22,6 +23,7 @@ const { shouldRetry } = require(path.join(out, 'retry.js'));
 const res = []; const ok = (n, c, x = '') => res.push(`${c ? 'PASS' : 'FAIL'}  ${n}${c ? '' : '  ' + x}`);
 const same = (a, b) => { try { assert.deepStrictEqual(a, b); return true; } catch { return false; } };
 const show = (v) => JSON.stringify(v);
+const pending = []; // async checks started above, awaited before the report
 
 // The invalidation map, exactly (order matters).
 {
@@ -185,7 +187,40 @@ const invalidates = (prefix, key) => matchQuery({ queryKey: prefix }, { queryKey
   ok('a Los Angeles process gets the same dates', same(la, [dates.melbourneToday(), '14 Jun 2027', 'Monday 14 June 2027', { lead: 1, days: 30 }]), show(la));
 }
 
+// Task 9: the contacts endpoint module sends exactly the backend's routes, parameters and bodies.
+{
+  const calls = [];
+  const api = { request: async (method, p, body) => { calls.push([method, p, body]); return { items: [], next_cursor: null }; }, resetUnauthorized() {} };
+  const last = () => calls[calls.length - 1];
+  const run = async () => {
+    await contacts.listContacts(api, {});
+    ok('listContacts() sends GET /api/studio/contacts with no body', same(last(), ['GET', '/api/studio/contacts', undefined]), show(last()));
+    await contacts.listContacts(api, { after: '0a9c11e7-0000-4000-8000-000000000001', limit: 25 });
+    ok('listContacts passes the cursor as `after`, and the limit', same(last(), ['GET', '/api/studio/contacts?after=0a9c11e7-0000-4000-8000-000000000001&limit=25', undefined]), show(last()));
+    await contacts.getContact(api, 'c1', {});
+    ok('getContact sends GET /api/studio/contacts/{id}', same(last(), ['GET', '/api/studio/contacts/c1', undefined]), show(last()));
+    await contacts.getContact(api, 'c1', { after: 'g25' });
+    ok('getContact passes the relationship cursor as `after`', same(last(), ['GET', '/api/studio/contacts/c1?after=g25', undefined]), show(last()));
+    await contacts.getContact(api, 'a/b', {});
+    ok('ids are encoded into the path', last()[1] === '/api/studio/contacts/a%2Fb', show(last()));
+    await contacts.revokeGrant(api, 'e1', 'g1');
+    ok('revokeGrant sends POST /api/studio/enquiries/{eid}/client-access/{gid}/revoke with body {}', same(last(), ['POST', '/api/studio/enquiries/e1/client-access/g1/revoke', {}]), show(last()));
+  };
+  pending.push(run());
+  const msg = (status, kind, m) => contacts.revokeErrorMessage(new ApiError(status, kind, m));
+  const UNAVAILABLE = 'The studio is temporarily unavailable. Please try again.';
+  ok('a revoke that cannot reach the studio shows the retry message', msg(0, 'unavailable', 'Could not reach the server') === UNAVAILABLE && msg(502, 'other', 'Request failed (502)') === UNAVAILABLE && msg(504, 'other', 'x') === UNAVAILABLE);
+  ok('a 404 revoke shows the backend message', msg(404, 'not_found', 'Client access not found.') === 'Client access not found.');
+  ok('a 403 revoke shows the backend message', msg(403, 'forbidden', 'Request verification failed. Reload and try again.') === 'Request verification failed. Reload and try again.');
+  ok('a revoke error never shows a raw status', !/\d{3}|Request failed/.test(msg(500, 'other', 'Request failed (500)')) && !/\d{3}/.test(contacts.revokeErrorMessage(new Error('boom'))) && !/\d{3}|Request failed/.test(msg(404, 'not_found', 'Request failed (404)')));
+  const load = (status, kind, m) => contacts.contactsLoadMessage(new ApiError(status, kind, m));
+  ok('a list that cannot load shows the retry message when unavailable', load(503, 'unavailable', 'x') === UNAVAILABLE && load(0, 'unavailable', 'x') === UNAVAILABLE);
+  ok('a missing client reads "This client is no longer on file."', load(404, 'not_found', 'Client contact not found.') === 'This client is no longer on file.');
+  ok('other load errors never show a raw status', !/\d{3}|Request failed/.test(load(500, 'other', 'Request failed (500)')) && !/\d{3}/.test(contacts.contactsLoadMessage(new Error('x'))));
+}
+
 (async () => {
+  await Promise.all(pending);
   {
     // Through the real client: error bodies with no usable detail never surface a status code.
     const respond = (status, raw) => async () => ({ status, ok: false, headers: { get: () => null }, text: async () => raw });
