@@ -4,7 +4,7 @@
  * identity changes (sign-in, sign-out, expiry, portal switch), so one person's data can never be
  * read under another's session. Studio queries run only while the session status is "staff".
  */
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Platform } from "react-native";
 import {
   QueryClient,
@@ -17,6 +17,8 @@ import {
 import type { MutateOptions, UseQueryOptions } from "@tanstack/react-query";
 import { useSession } from "~/state/session";
 import { invalidationsFor } from "./invalidation";
+import { rootedKey } from "./keys";
+import { isolatePlaceholder } from "./placeholder";
 import type { Mutation } from "./invalidation";
 import { shouldRetry } from "./retry";
 
@@ -63,22 +65,37 @@ export const QueryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 };
 
-export type StudioQueryOptions<T> = Omit<UseQueryOptions<T, Error, T, readonly unknown[]>, "queryKey" | "queryFn">;
+/** No initialData: seeding a key by hand could put data under the wrong identity. */
+export type StudioQueryOptions<T> = Omit<
+  UseQueryOptions<T, Error, T, readonly unknown[]>,
+  "queryKey" | "queryFn" | "initialData"
+>;
 
-/** A studio read: the key is prefixed with the identity root, and runs only for staff. */
+/** The root of a query made while nobody is signed in. Never "staff:" or "client:", and disabled. */
+const NO_IDENTITY = "signed-out";
+
+/**
+ * A studio read: the key is prefixed with the identity root, and runs only for staff. A
+ * placeholderData function only ever sees a previous query under the same root.
+ */
 export function useStudioQuery<T>(key: readonly unknown[], fn: () => Promise<T>, options?: StudioQueryOptions<T>) {
-  const root = useIdentityRoot();
-  const staff = root !== null && root.startsWith("staff:");
+  const root = useIdentityRoot() ?? NO_IDENTITY;
+  const staff = root.startsWith("staff:");
+  // Refused at runtime too, for callers that get past the type.
+  const { placeholderData, initialData: _refused, ...rest } = (options ?? {}) as StudioQueryOptions<T> & { initialData?: unknown };
+  // A new function per root, so the observer never reuses a placeholder from the previous identity.
+  const isolated = useMemo(() => isolatePlaceholder(root, placeholderData), [root, placeholderData]);
   return useQuery<T, Error, T, readonly unknown[]>({
-    ...options,
-    queryKey: [root, ...key],
+    ...rest,
+    queryKey: rootedKey(root, key),
     queryFn: fn,
+    placeholderData: isolated,
     enabled: staff && (options?.enabled ?? true),
   });
 }
 
 /**
- * A studio write. On success it invalidates [root, ...prefix] for every prefix the invalidation
+ * A studio write. On success it invalidates rootedKey(root, prefix) for every prefix the invalidation
  * map gives. A call made while another is pending (a double click) is ignored: mutate returns
  * false and mutateAsync returns null, and no second request is sent.
  */
@@ -99,7 +116,7 @@ export function useStudioMutation<V, R>(fn: (v: V) => Promise<R>, toMutation: (v
       if (!callRoot) return;
       await Promise.all(
         invalidationsFor(toMutation(variables, result)).map((prefix) =>
-          client.invalidateQueries({ queryKey: [callRoot, ...prefix] })
+          client.invalidateQueries({ queryKey: rootedKey(callRoot, prefix) })
         )
       );
     },

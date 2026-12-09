@@ -28,8 +28,9 @@ os.environ["AUTH_SESSION_SECONDS"] = "28800"
 import auth  # noqa: E402
 import client_auth  # noqa: E402
 from auth import digest, normalize_email, password_hash  # noqa: E402
-from bookings import TRANSITIONS, State  # noqa: E402
+from bookings import TRANSITIONS, CalendarDate, State  # noqa: E402
 from config import Settings, get_settings  # noqa: E402
+from entry import Collection, EventType  # noqa: E402
 
 # Empty provider placeholders must not fall through to a developer's .env.
 Settings.model_config["env_file"] = None
@@ -41,6 +42,7 @@ PASSWORD = "app-test-password"
 # The fixture client ("app-client"). Its id is a UUID, as every enrolled client's is: the contact
 # and grant routes take and return client ids as UUIDs.
 FIXTURE_CLIENT = "0a9c11e7-0000-4000-8000-000000000001"
+FIXTURE_CLIENT_EMAIL = "client@example.test"
 
 # The suites sign in far more often than the real 5-per-email budget allows.
 for module in (auth, client_auth):
@@ -69,7 +71,7 @@ with MongoClient(os.environ["MONGODB_URI"]) as mongo:
     db.client_identities.insert_one(
         {
             "_id": FIXTURE_CLIENT,
-            "email": "client@example.test",
+            "email": FIXTURE_CLIENT_EMAIL,
             "name": "App Client",
             "role": "client",
             "enabled": True,
@@ -107,19 +109,28 @@ async def session_count():
     return counts
 
 
-STUDIO_COLLECTIONS = ("booking_requests", "bookings", "client_access", "client_invitations")
+# The plan's four collections, plus client_invitation_heads, which the grant fixture also writes.
+STUDIO_COLLECTIONS = (
+    "booking_requests",
+    "bookings",
+    "client_access",
+    "client_invitations",
+    "client_invitation_heads",
+)
 FIXTURE_STAFF = "app-staff"
-# The forward path a booking takes through PATCH /api/studio/bookings/{id}.
+# The forward path of booking states (see state_path).
 FORWARD = ["planning", "confirmed", "preparation", "shoot", "gallery_preparation", "delivered"]
 
 
 class FixtureEnquiry(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # Stripped like entry.BookingDetails.
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=1)
     email: str | None = None
-    preferred_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
-    event_type: str = "Wedding"
-    collection: str = "signature"
+    # A real calendar date; unlike the public form, past dates are allowed.
+    preferred_date: CalendarDate
+    event_type: EventType = "Wedding"
+    collection: Collection = "signature"
     # Any string, so legacy triage values can be seeded.
     studio_status: str = "new"
 
@@ -128,7 +139,7 @@ class FixtureBooking(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enquiry: int = Field(ge=0)
     state: State
-    scheduled_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    scheduled_date: CalendarDate
 
 
 class FixtureGrant(BaseModel):
@@ -149,7 +160,9 @@ def millis(value):
 
 
 def state_path(state):
-    """The transitions the real PATCH route would have recorded to reach ``state``."""
+    """The state history a fixture booking in ``state`` carries. Fixture-only: the steps follow
+    ``bookings.TRANSITIONS``, but today the real PATCH refuses planning -> confirmed (409), so no
+    real booking can get past planning except to cancelled."""
     if state == "cancelled":
         steps = [("planning", "cancelled")]
     else:
@@ -159,11 +172,21 @@ def state_path(state):
     return steps
 
 
-def enquiry_document(item, index, created_at):
-    """The field set ``entry.book()`` writes for a public enquiry."""
+def enquiry_document(item, index, created_at, granted):
+    """The field set ``entry.book()`` writes for a public enquiry.
+
+    A granted enquiry's email is the fixture client's: the real issue() and accept() tie a grant to
+    the client whose email the enquiry carries.
+    """
+    if granted and item.email is not None and normalize_email(item.email) != FIXTURE_CLIENT_EMAIL:
+        raise HTTPException(
+            422,
+            f"An enquiry with a grant must use the fixture client's email, {FIXTURE_CLIENT_EMAIL}.",
+        )
+    default = FIXTURE_CLIENT_EMAIL if granted else f"enquiry{index + 1}@example.test"
     details = {
         "name": item.name,
-        "email": item.email or f"enquiry{index + 1}@example.test",
+        "email": item.email or default,
         "phone": "",
         "event_type": item.event_type,
         "preferred_date": item.preferred_date,
@@ -190,11 +213,19 @@ def enquiry_document(item, index, created_at):
 
 
 def booking_document(item, enquiry, created_at):
-    """The field set ``bookings.create_booking`` writes, moved on as PATCH would move it."""
+    """The field set ``bookings.create_booking`` writes, with the history of ``state_path``.
+
+    Each recorded transition is one millisecond after the last, and ``updated_at`` is the last.
+    """
     history = [{"from": None, "to": "planning", "actor_id": FIXTURE_STAFF, "at": created_at}]
     history += [
-        {"from": source, "to": to, "actor_id": FIXTURE_STAFF, "at": created_at}
-        for source, to in state_path(item.state)
+        {
+            "from": source,
+            "to": to,
+            "actor_id": FIXTURE_STAFF,
+            "at": created_at + timedelta(milliseconds=step),
+        }
+        for step, (source, to) in enumerate(state_path(item.state), start=1)
     ]
     return {
         "_id": str(uuid4()),
@@ -208,7 +239,7 @@ def booking_document(item, enquiry, created_at):
         "state": item.state,
         "revision": len(history) - 1,
         "created_at": created_at,
-        "updated_at": created_at,
+        "updated_at": history[-1]["at"],
         "history": history,
     }
 
@@ -219,7 +250,8 @@ def grant_documents(enquiry, client, granted_at):
     invitation = {
         "_id": invitation_id,
         "enquiry_id": enquiry["_id"],
-        "email": normalize_email(client["email"]),
+        # As issue() does: the invitation carries the enquiry's normalised email.
+        "email": normalize_email(enquiry["email"]),
         "generation": 1,
         "token_hash": digest(secrets.token_urlsafe(32)),
         "status": "accepted",
@@ -255,7 +287,11 @@ def grant_documents(enquiry, client, granted_at):
 
 @app.post("/__test/studio-reset")
 async def studio_reset():
-    """Test-only (this file, never the real app): empty the studio enquiry and booking data."""
+    """Test-only (this file, never the real app): empty the studio enquiry and booking data.
+
+    Empties the plan's four collections (booking_requests, bookings, client_access,
+    client_invitations) and also client_invitation_heads, because the grant fixture writes it.
+    """
     with MongoClient(os.environ["MONGODB_URI"]) as mongo:
         for name in STUDIO_COLLECTIONS:
             mongo[DB_NAME][name].delete_many({})
@@ -267,9 +303,10 @@ async def studio_fixture(body: StudioFixture):
     """Test-only (this file, never the real app): seed enquiries, bookings and client grants.
 
     Each document carries the field set its real write path produces. Enquiries are created one
-    millisecond apart in body order, so the last one is the newest. Bookings and grants name their
-    enquiry by its index in ``enquiries``; grants are for the fixture client
-    (``client@example.test``, id ``FIXTURE_CLIENT``).
+    millisecond apart in body order, so the last one is the newest; bookings follow, ten
+    milliseconds apart, also in body order. Bookings and grants name their enquiry by its index in
+    ``enquiries``; grants are for the fixture client (``FIXTURE_CLIENT_EMAIL``, id
+    ``FIXTURE_CLIENT``), so a granted enquiry carries that email.
     """
     count = len(body.enquiries)
     if any(item.enquiry >= count for item in [*body.bookings, *body.grants]):
@@ -278,20 +315,26 @@ async def studio_fixture(body: StudioFixture):
         # The real paths keep one booking per enquiry and one grant per client and enquiry.
         if len({item.enquiry for item in items}) != len(items):
             raise HTTPException(422, f"Each enquiry can have at most one fixture {name}.")
+    granted = {item.enquiry for item in body.grants}
     start = millis(datetime.now(UTC))
     enquiries = [
-        enquiry_document(item, index, start + timedelta(milliseconds=index))
+        enquiry_document(item, index, start + timedelta(milliseconds=index), index in granted)
         for index, item in enumerate(body.enquiries)
     ]
     current = start + timedelta(milliseconds=count)
     with MongoClient(os.environ["MONGODB_URI"]) as mongo:
         db = mongo[DB_NAME]
         client = db.client_identities.find_one({"_id": FIXTURE_CLIENT})
+        # Ten milliseconds apart leaves room for each booking's own transitions.
+        spacing = timedelta(milliseconds=10)
         bookings = [
-            booking_document(item, enquiries[item.enquiry], current + timedelta(milliseconds=index))
-            for index, item in enumerate(body.bookings)
+            booking_document(item, enquiries[item.enquiry], current + n * spacing)
+            for n, item in enumerate(body.bookings)
         ]
-        grants = [grant_documents(enquiries[item.enquiry], client, current) for item in body.grants]
+        granted_at = current + len(body.bookings) * spacing
+        grants = [
+            grant_documents(enquiries[item.enquiry], client, granted_at) for item in body.grants
+        ]
         if enquiries:
             db.booking_requests.insert_many(enquiries)
         if bookings:

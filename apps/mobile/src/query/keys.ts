@@ -26,3 +26,12 @@ export const keys = {
   reporting: () => ["reporting"] as const,
   dashboard: () => ["dashboard"] as const,
 };
+
+/**
+ * The full key for a relative key under an identity root ("staff:<id>" / "client:<id>"). Every
+ * query key and every invalidation prefix goes through this, so no key or invalidation under one
+ * identity can ever match another identity's queries.
+ */
+export function rootedKey(root: string, rel: readonly unknown[]): readonly unknown[] {
+  return [root, ...rel];
+}
