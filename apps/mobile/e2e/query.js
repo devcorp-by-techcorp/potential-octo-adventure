@@ -1,12 +1,13 @@
 // Data-layer checks: query keys, the invalidation map, retry policy and identity-rooted keys; the
 // public enquiry mapping and the calendar-date helpers (Task 4); the contacts endpoint module (Task 9);
 // the enquiries, operations and reporting endpoint modules (Task 5); triage saves, the bookings
-// module and the planning-booking lookup (Task 6); booking stages, detail, update and messages (Task 7).
+// module and the planning-booking lookup (Task 6); booking stages, detail, update and messages (Task 7);
+// the Shoot Tracker's phase ladder (Task 8).
 // Transpiles the TypeScript modules that import nothing from react-native or expo; needs only `typescript`.
 const ts = require('typescript'), fs = require('fs'), path = require('path'), os = require('os');
 const assert = require('assert');
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'query-'));
-const sources = [['api', 'client'], ['query', 'keys'], ['query', 'invalidation'], ['query', 'retry'], ['query', 'placeholder'], ['api', 'publicEnquiry'], ['data', 'dates'], ['api/studio', 'contacts'], ['query', 'transition'], ['api/studio', 'enquiries'], ['api/studio', 'operations'], ['api/studio', 'reporting'], ['api/studio', 'bookings']];
+const sources = [['api', 'client'], ['query', 'keys'], ['query', 'invalidation'], ['query', 'retry'], ['query', 'placeholder'], ['api', 'publicEnquiry'], ['data', 'dates'], ['api/studio', 'contacts'], ['query', 'transition'], ['api/studio', 'enquiries'], ['api/studio', 'operations'], ['api/studio', 'reporting'], ['api/studio', 'bookings'], ['data', 'shootPhases'], ['data', 'seed']];
 for (const [dir, f] of sources) {
   const src = fs.readFileSync(path.join(__dirname, '../src', dir, f + '.ts'), 'utf8')
     .replace(/(["'])~\/api\/client\1/g, '"./client"') // the transpiled files sit side by side
@@ -28,6 +29,8 @@ const enquiries = require(path.join(out, 'enquiries.js'));
 const operations = require(path.join(out, 'operations.js'));
 const reporting = require(path.join(out, 'reporting.js'));
 const bookings = require(path.join(out, 'bookings.js'));
+const shootPhases = require(path.join(out, 'shootPhases.js'));
+const seedData = require(path.join(out, 'seed.js'));
 // TanStack's own matcher (what invalidateQueries uses) and observer, from the installed query-core.
 const { QueryClient, QueryObserver, keepPreviousData, matchQuery } = require('@tanstack/query-core');
 const { invalidationsFor } = require(path.join(out, 'invalidation.js'));
@@ -355,6 +358,29 @@ const invalidates = (prefix, key) => matchQuery({ queryKey: prefix }, { queryKey
     const got = JSON.parse(require('child_process').execFileSync(process.execPath, ['-e', probe], { env: { ...process.env, TZ: tz } }).toString());
     ok(`calendarLabel("2027-06-14") is "14 Jun 2027" with TZ=${tz}`, same(got, ['14 Jun 2027', '1 Jan 2027', '31 Dec 2026']), show(got));
   }
+}
+
+// Task 8: the Shoot Tracker's phase ladder, driven by booking state. "Agreement Sent", "Deposit
+// Pending" and "Archived" have no booking state and are not on it.
+{
+  const { LADDER, phaseFor } = shootPhases;
+  ok('LADDER is the five phases, in order', same(LADDER.map((p) => p.label), ['Inquiry Received', 'Date Confirmed', 'Shoot Day', 'Curating Your Gallery', 'Gallery Delivered']), show(LADDER.map((p) => p.label)));
+  ok('LADDER maps the booking states to the phases', same(LADDER.map((p) => p.states), [['planning'], ['confirmed', 'preparation'], ['shoot'], ['gallery_preparation'], ['delivered']]), show(LADDER.map((p) => p.states)));
+  ok('LADDER keys are unique', new Set(LADDER.map((p) => p.key)).size === 5 && LADDER.every((p) => typeof p.key === 'string' && p.key.length > 0), show(LADDER.map((p) => p.key)));
+  const seeded = Object.fromEntries(seedData.PHASES.map((p) => [p.label, p.description]));
+  ok('LADDER descriptions are copied from the seeded PHASES for the same labels', LADDER.length === 5 && LADDER.every((p) => typeof seeded[p.label] === 'string' && p.description === seeded[p.label]), show(LADDER.map((p) => p.description)));
+  ok('no trimmed phase is on the ladder', !LADDER.some((p) => /Agreement Sent|Deposit Pending|Archived/.test(p.label)));
+  const want = {
+    planning: { index: 0, label: 'Inquiry Received' },
+    confirmed: { index: 1, label: 'Date Confirmed' },
+    preparation: { index: 1, label: 'Date Confirmed (pre-shoot consultation)' },
+    shoot: { index: 2, label: 'Shoot Day' },
+    gallery_preparation: { index: 3, label: 'Curating Your Gallery' },
+    delivered: { index: 4, label: 'Gallery Delivered' },
+    cancelled: { index: null, label: 'Cancelled' },
+  };
+  for (const [state, phase] of Object.entries(want)) ok(`phaseFor("${state}") is ${show(phase)}`, same(phaseFor(state), phase), show(phaseFor(state)));
+  ok('every booking stage has a phase', Object.keys(bookings.BOOKING_STATE_LABELS).every((s) => Object.prototype.hasOwnProperty.call(want, s)));
 }
 
 // Task 9: the contacts endpoint module sends exactly the backend's routes, parameters and bodies.

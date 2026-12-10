@@ -1,15 +1,17 @@
 /**
  * Studio records — seeded bookings, enquiries and the contact book, held once and
- * shared by the admin surfaces still on seeded data (Dashboard until plan Task 10,
- * Bookings until Task 7, the Shoot Tracker until Task 8, Documents and Finance).
- * The step-2 surfaces use the backend instead: the public "Begin an enquiry" sheet
- * sends to it, and Inquiries (triage and the planning booking) and Contacts read and
- * write it. The seeded enquiry transitions, "Add to Contacts" and the linked-client
- * lookup left here with plan Task 6.
+ * shared by the admin surfaces still on seeded data: the Dashboard (until plan
+ * Task 10: bookings, contacts and the new-enquiry count), Finance (bookings, until
+ * step 4) and Documents (contacts, until step 3). The step-2 surfaces use the backend
+ * instead: the public "Begin an enquiry" sheet sends to it; Inquiries (triage and the
+ * planning booking), Bookings, the Shoot Tracker and Contacts read and write it. The
+ * seeded enquiry transitions, "Add to Contacts" and the linked-client lookup left here
+ * with plan Task 6; the seeded phase setter (`setBookingPhase`) left with Task 8, when
+ * the Shoot Tracker moved to booking state.
  *
  * In memory for the session, like the rest of the app's state.
  */
-import React, { createContext, useCallback, useContext, useMemo, useState } from "react";
+import React, { createContext, useContext, useMemo, useState } from "react";
 import { BOOKINGS, INQUIRIES_FULL, CONTACTS, type Booking, type Inquiry, type Contact } from "~/data/seed";
 import { inqState } from "~/data/enquiry";
 
@@ -19,23 +21,19 @@ interface RecordsValue {
   contacts: Contact[];
   /** Enquiries still awaiting studio review (tentative requests). */
   newInquiryCount: number;
-  setBookingPhase: (id: string, phase: number) => void;
 }
 
 const Ctx = createContext<RecordsValue | null>(null);
 type State = { bookings: Booking[]; inquiries: Inquiry[]; contacts: Contact[] };
 
 export const RecordsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [state, setState] = useState<State>({ bookings: BOOKINGS, inquiries: INQUIRIES_FULL, contacts: CONTACTS });
-
-  const setBookingPhase = useCallback((id: string, phase: number) =>
-    setState((s) => ({ ...s, bookings: s.bookings.map((b) => (b.id === id ? { ...b, phase } : b)) })), []);
+  // Nothing writes these any more: the seeded data is read as it is until each screen moves.
+  const [state] = useState<State>({ bookings: BOOKINGS, inquiries: INQUIRIES_FULL, contacts: CONTACTS });
 
   const value = useMemo<RecordsValue>(() => ({
     ...state,
     newInquiryCount: state.inquiries.filter((q) => inqState(q) === "tentative_request").length,
-    setBookingPhase,
-  }), [state, setBookingPhase]);
+  }), [state]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 };

@@ -2,7 +2,8 @@
 // Sections so far: Contacts (Task 9); the Inquiries list, search, bulk triage and the new-enquiry
 // count (Task 5); the inquiry detail: triage save, conflict reconcile, a dropped save and the
 // planning booking (Task 6); the Bookings list and detail: paging, filter, edits, stage moves and a
-// Los Angeles viewer (Task 7). Later tasks add their screens. Every section starts from `reset` and
+// Los Angeles viewer (Task 7); the Shoot Tracker: phases from booking state and its moves (Task 8).
+// Later tasks add their screens. Every section starts from `reset` and
 // seeds what it reads through `seed`; the Inquiries sections also sign in from a fresh browser context.
 const { chromium } = require('playwright');
 const { attach } = require('./serve');
@@ -1353,6 +1354,153 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
       }
     });
 
+    // ── Shoot Tracker (Task 8) ──
+    // The phase ladder is driven by booking state: planning → Inquiry Received; confirmed and
+    // preparation → Date Confirmed; shoot → Shoot Day; gallery_preparation → Curating Your Gallery;
+    // delivered → Gallery Delivered. Cancelled bookings sit apart. Cards are `tracker-booking-<id>`;
+    // each holds its phase ("Phase n of 5: <label>") and the booking's one next move.
+    const PHASE = { planning: 'Inquiry Received', confirmed: 'Date Confirmed', preparation: 'Date Confirmed (pre-shoot consultation)', shoot: 'Shoot Day', gallery_preparation: 'Curating Your Gallery', delivered: 'Gallery Delivered' };
+    const PHASE_AT = { planning: 1, confirmed: 2, preparation: 2, shoot: 3, gallery_preparation: 4, delivered: 5 };
+    const NEXT_ACTION = { planning: 'Confirm booking', confirmed: 'Move to Preparation', preparation: 'Move to Shoot', shoot: 'Move to Selected-gallery preparation', gallery_preparation: 'Move to Delivered', cancelled: 'Reopen to planning' };
+    const TRACKER_NOTE = 'New bookings stay at Inquiry Received until confirmation checks are available.';
+    const TRIMMED_PHASES = /Agreement Sent|Deposit Pending|Archived/i;
+    const trackCard = (p, id) => p.getByTestId(`tracker-booking-${id}`);
+    const trackText = async (p, id) => ((await trackCard(p, id).count()) ? trackCard(p, id).innerText() : '');
+    const ladderAt = (p, id, n, label) => trackCard(p, id).getByLabel(`Phase ${n} of 5: ${label}`, { exact: true });
+    const inCancelled = async (p, id) => (await p.getByTestId('tracker-cancelled').getByTestId(`tracker-booking-${id}`).count()) === 1;
+    const waitTrack = async (p, test) => { for (let i = 0; i < 100 && !(await test()); i++) await p.waitForTimeout(100); return test(); };
+
+    await section('Shoot Tracker phases', async () => {
+      const { c, p, e } = await fresh();
+      try {
+        await reset(backend);
+        // One booking in each state, planned 1–7 March, then 20 more in September, so page 1 (by
+        // planned date, 25 to a page) holds all seven and 18 others, and page 2 the last 2.
+        const named = STATES.map((s, i) => ({ name: `Track ${STAGE[s]}`, preferred_date: `2027-03-0${i + 1}`, event_type: 'Portrait' }));
+        const filler = Array.from({ length: 20 }, (_, i) => ({ name: `Track Filler ${String(i + 1).padStart(2, '0')}`, preferred_date: `2027-09-${String(i + 1).padStart(2, '0')}`, event_type: 'Family' }));
+        const enquiries = [...named, ...filler];
+        const seeded = await seed(backend, { enquiries, bookings: enquiries.map((x, i) => ({ enquiry: i, state: i < 7 ? STATES[i] : 'planning', scheduled_date: x.preferred_date })) });
+        const id = Object.fromEntries(STATES.map((s, i) => [s, seeded.bookings[i].id]));
+        await signInStaff(p, base);
+        await p.goto(`${base}/tracker`);
+        await waitTrack(p, async () => (await trackCard(p, id.cancelled).count()) === 1);
+        const list = p.getByTestId('tracker-list');
+        const t0 = (await list.count()) ? await list.innerText() : '';
+        ok(T('the tracker shows the backend\'s bookings, none of the seeded ones'), STATES.every((s) => t0.includes(`Track ${STAGE[s]}`)) && !SEEDED_NAMES.test(t0), t0.slice(0, 300));
+        for (const s of STATES.filter((x) => x !== 'cancelled')) {
+          const text = await trackText(p, id[s]);
+          ok(T(`a ${s} booking sits at "${PHASE[s]}" on the ladder`), text.toLowerCase().includes(PHASE[s].toLowerCase()) && (await ladderAt(p, id[s], PHASE_AT[s], PHASE[s]).count()) === 1 && !(await inCancelled(p, id[s])), text.slice(0, 200));
+        }
+        const ct = await trackText(p, id.cancelled);
+        ok(T('a cancelled booking sits apart, in the "Cancelled" group, off the ladder'), (await inCancelled(p, id.cancelled)) && /Cancelled/i.test(ct) && (await trackCard(p, id.cancelled).getByLabel(/^Phase \d of 5/).count()) === 0, ct.slice(0, 200));
+        ok(T('the ladder has no "Agreement Sent", "Deposit Pending" or "Archived"'), !TRIMMED_PHASES.test(t0), (TRIMMED_PHASES.exec(t0) || [''])[0]);
+        ok(T('the tracker says new bookings stay at Inquiry Received'), (await bodyText(p)).includes(TRACKER_NOTE));
+        let actions = true; const shown = [];
+        for (const s of STATES) {
+          const names = await trackCard(p, id[s]).getByRole('button').evaluateAll((els) => els.map((el) => (el.getAttribute('aria-label') || el.innerText).trim().toLowerCase()));
+          const want = s === 'delivered' ? [] : [NEXT_ACTION[s].toLowerCase()];
+          shown.push(`${s}:${names.join('/')}`);
+          if (names.filter((n) => !/^show /.test(n)).join('|') !== want.join('|')) actions = false;
+        }
+        ok(T('each booking offers only its next move (none when delivered, reopen when cancelled)'), actions, shown.join(' '));
+        if (sn === 'phone') {
+          ok(T('the tracker\'s move buttons are at least 44×44'), await big(trackCard(p, id.preparation).getByRole('button', { name: 'Move to Shoot', exact: true })) && await big(trackCard(p, id.cancelled).getByRole('button', { name: 'Reopen to planning', exact: true })));
+        }
+        ok(T('tracker: no horizontal overflow'), (await overflow(p)) <= 0, String(await overflow(p)));
+        // Paging by planned date: page 2 holds the last two.
+        const firstPage = await list.innerText();
+        ok(T('page 1 holds 25 bookings and offers "Next page"'), (await p.locator('[data-testid^="tracker-booking-"]').count()) === 25 && (await action(p, 'Next page').count()) === 1 && !firstPage.includes('Track Filler 19'));
+        await action(p, 'Next page').click();
+        await waitTrack(p, async () => (await p.locator('[data-testid^="tracker-booking-"]').count()) === 2);
+        const second = await list.innerText();
+        ok(T('"Next page" shows the last two, then "First page" returns'), (await p.locator('[data-testid^="tracker-booking-"]').count()) === 2 && second.includes('Track Filler 19') && second.includes('Track Filler 20') && (await action(p, 'Next page').count()) === 0);
+        await action(p, 'First page').click();
+        await waitTrack(p, async () => (await trackCard(p, id.planning).count()) === 1);
+        // With nothing on file the tracker says so.
+        await reset(backend);
+        await p.goto(`${base}/tracker`);
+        await waitText(p, /No bookings yet\./);
+        ok(T('with no bookings the tracker says "No bookings yet."'), /No bookings yet\./.test(await bodyText(p)) && !SEEDED_NAMES.test(await bodyText(p)));
+      } finally {
+        ok(T('tracker phases: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    await section('Shoot Tracker moves', async () => {
+      const { c, p, e } = await fresh();
+      try {
+        await reset(backend);
+        const seeded = await seed(backend, {
+          enquiries: [{ name: 'Track Pia', preferred_date: '2027-04-01' }, { name: 'Track Rex', preferred_date: '2027-04-02' }, { name: 'Track Uma', preferred_date: '2027-04-03' }],
+          bookings: [{ enquiry: 0, state: 'planning', scheduled_date: '2027-04-01' }, { enquiry: 1, state: 'preparation', scheduled_date: '2027-04-02' }, { enquiry: 2, state: 'cancelled', scheduled_date: '2027-04-03' }],
+        });
+        const [pia, rex, uma] = seeded.bookings.map((x) => x.id);
+        await signInStaff(p, base);
+        await p.goto(`${base}/tracker`);
+        await waitTrack(p, async () => (await trackCard(p, uma).count()) === 1);
+        // "Confirm booking" is a live request; the backend refuses it and its words are shown.
+        const sent = bookingPatches(p);
+        await trackCard(p, pia).getByRole('button', { name: 'Confirm booking', exact: true }).click();
+        await waitText(p, /Confirmation is unavailable/);
+        sent.stop();
+        const alerts = await trackCard(p, pia).getByRole('alert').allInnerTexts();
+        let held = await staff('GET', `/api/studio/bookings/${pia}`);
+        ok(T('tracker "Confirm booking" sends the real PATCH'), sent.sent.length === 1 && JSON.stringify(sent.sent[0]) === JSON.stringify({ expected_revision: 0, state: 'confirmed' }), JSON.stringify(sent.sent));
+        ok(T('tracker "Confirm booking" shows the backend\'s 409 message as an alert'), alerts.some((a) => a.includes(CONFIRM_REFUSED)), JSON.stringify(alerts));
+        ok(T('after the refused confirmation the booking stays at Inquiry Received'), held.state === 'planning' && (await ladderAt(p, pia, 1, 'Inquiry Received').count()) === 1 && !/Moved to/.test(await trackText(p, pia)));
+        // Advancing a preparation booking moves it to Shoot Day; two clicks in the same tick, before
+        // any re-render can disable the button, send one PATCH (only the mutation's guard stops it).
+        const before = await staff('GET', `/api/studio/bookings/${rex}`);
+        const twice = bookingPatches(p);
+        await trackCard(p, rex).getByRole('button', { name: 'Move to Shoot', exact: true }).evaluate((el) => { el.click(); el.click(); });
+        await waitTrack(p, async () => (await ladderAt(p, rex, 3, 'Shoot Day').count()) === 1);
+        await p.waitForTimeout(400);
+        twice.stop();
+        held = await staff('GET', `/api/studio/bookings/${rex}`);
+        ok(T('advancing a preparation booking moves it to Shoot Day'), held.state === 'shoot' && (await ladderAt(p, rex, 3, 'Shoot Day').count()) === 1 && /Moved to Shoot Day\./.test(await trackText(p, rex)), held.state);
+        ok(T('a double-clicked tracker move (two clicks in the same tick) sends one PATCH'), twice.sent.length === 1 && JSON.stringify(twice.sent[0]) === JSON.stringify({ expected_revision: before.revision, state: 'shoot' }) && held.revision === before.revision + 1, `patches=${twice.sent.length} revision=${held.revision}`);
+        ok(T('then its next move is "Move to Selected-gallery preparation"'), (await trackCard(p, rex).getByRole('button', { name: 'Move to Selected-gallery preparation', exact: true }).count()) === 1);
+        await p.reload();
+        await waitTrack(p, async () => (await trackCard(p, rex).count()) === 1);
+        ok(T('the move to Shoot Day persists across a reload'), (await ladderAt(p, rex, 3, 'Shoot Day').count()) === 1, await trackText(p, rex));
+        // A cancelled booking reopens to Inquiry Received, back on the ladder.
+        await trackCard(p, uma).getByRole('button', { name: 'Reopen to planning', exact: true }).click();
+        await waitTrack(p, async () => !(await inCancelled(p, uma)) && (await ladderAt(p, uma, 1, 'Inquiry Received').count()) === 1);
+        held = await staff('GET', `/api/studio/bookings/${uma}`);
+        ok(T('a cancelled booking reopens to Inquiry Received'), held.state === 'planning' && !(await inCancelled(p, uma)) && (await ladderAt(p, uma, 1, 'Inquiry Received').count()) === 1 && /Moved to Inquiry Received\./.test(await trackText(p, uma)), held.state);
+        ok(T('with none cancelled, no "Cancelled" group shows'), (await p.getByTestId('tracker-cancelled').count()) === 0);
+        // A dropped move never claims the move.
+        await p.route('**/api/studio/bookings/*', (route) => (route.request().method() === 'PATCH' ? route.abort('connectionreset') : route.continue()));
+        await trackCard(p, rex).getByRole('button', { name: 'Move to Selected-gallery preparation', exact: true }).click();
+        await waitText(p, new RegExp(UNAVAILABLE.replace(/\./g, '\\.')));
+        held = await staff('GET', `/api/studio/bookings/${rex}`);
+        const rt = await trackText(p, rex);
+        ok(T('a dropped tracker move shows the retry message and claims nothing'), rt.includes(UNAVAILABLE) && !/Moved to Curating/.test(rt) && held.state === 'shoot' && (await ladderAt(p, rex, 3, 'Shoot Day').count()) === 1, rt.slice(0, 300));
+        await p.unroute('**/api/studio/bookings/*');
+        // A stale move (changed elsewhere) shows the backend's message, then the stage it holds.
+        await staff('PATCH', `/api/studio/bookings/${rex}`, { expected_revision: held.revision, state: 'cancelled' });
+        await trackCard(p, rex).getByRole('button', { name: 'Move to Selected-gallery preparation', exact: true }).click();
+        await waitText(p, /This booking changed\. Review the latest version before saving\./);
+        await waitTrack(p, () => inCancelled(p, rex));
+        ok(T('a stale tracker move shows the backend\'s message, then the booking as the backend holds it'), (await inCancelled(p, rex)) && /This booking changed\./.test(await bodyText(p)));
+        if (sn === 'desktop') {
+          // The summary beside the list follows the chosen booking.
+          await staff('PATCH', `/api/studio/bookings/${pia}`, { expected_revision: 0, location: 'Fitzroy Gardens' });
+          await p.reload();
+          await waitTrack(p, async () => (await trackCard(p, pia).count()) === 1);
+          await p.getByRole('button', { name: 'Show Track Pia in the summary', exact: true }).click();
+          const aside = p.getByTestId('tracker-summary');
+          await waitTrack(p, async () => /Fitzroy Gardens/.test((await aside.count()) ? await aside.innerText() : ''));
+          const at = (await aside.count()) ? await aside.innerText() : '';
+          ok(T('the summary shows the chosen booking, its location and its phase\'s words'), at.includes('Track Pia') && /1 Apr 2027/.test(at) && /Fitzroy Gardens/.test(at) && at.includes('We\'ve received your enquiry and are reviewing dates.') && !TRIMMED_PHASES.test(at), at.slice(0, 400));
+        }
+      } finally {
+        ok(T('tracker moves: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
     await section('Bookings in Los Angeles', async () => {
       // Review Focus 5: a viewer in Los Angeles sees the planned date exactly as stored.
       const c = await b.newContext({ viewport: { width: w, height: h }, timezoneId: 'America/Los_Angeles' }); const p = await c.newPage(); p.setDefaultTimeout(8000);
@@ -1369,6 +1517,10 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         await openBookingById(p, seeded.bookings[0].id);
         t = await detailText(p);
         ok(T('in Los Angeles the detail shows "14 Jun 2027" and the date field holds 2027-06-14'), /14 Jun 2027/.test(t) && !/13 Jun 2027/.test(t) && (await dateBox(p).inputValue()) === '2027-06-14', t.slice(0, 300));
+        await p.goto(`${base}/tracker`);
+        await trackCard(p, seeded.bookings[0].id).waitFor({ timeout: 15000 }).catch(() => {});
+        t = await trackText(p, seeded.bookings[0].id);
+        ok(T('in Los Angeles the tracker shows the booking stored as 2027-06-14 as "14 Jun 2027"'), /14 Jun 2027/.test(t) && !/13 Jun 2027/.test(t), t.slice(0, 300));
       } finally {
         ok(T('bookings in Los Angeles: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
         await c.close();
