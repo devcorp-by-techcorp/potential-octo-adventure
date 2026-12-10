@@ -428,12 +428,18 @@ function Triage({ id, saved, reload }: { id: string; saved: EnquiryDetail; reloa
       onError: (error) => {
         if (error instanceof ApiError && error.kind === "conflict") {
           setConflict({ loading: true, failed: null });
-          reload().then((r) => setConflict((c) => (c ? { loading: false, failed: r.isError ? r.error : null } : c)));
+          loadLatest();
         } else {
           setNotice({ saved: false, text: triageSaveMessage(error) });
         }
       },
     });
+  };
+  // The latest saved version, read after a 409 and again on "Try again" if that read failed. Until
+  // it loads, the cached copy is the stale one, so the reconcile choices stay disabled.
+  const loadLatest = () => {
+    setConflict((c) => (c ? { loading: true, failed: c.failed } : c));
+    reload().then((r) => setConflict((c) => (c ? { loading: false, failed: r.isError ? r.error : null } : c)));
   };
   // Keep only what the user changed: a field still equal to the base they started from takes the
   // saved value, so the next save cannot revert a colleague's change to it.
@@ -473,8 +479,9 @@ function Triage({ id, saved, reload }: { id: string; saved: EnquiryDetail; reloa
         </View>
       ) : null}
       {conflict ? (
-        <ReconcilePanel busy={conflict.loading} onKeepDraft={keepDraft} onUseSaved={takeSaved}
-          savedSummary={conflict.loading ? "Loading the saved version…" : conflict.failed ? enquiriesLoadMessage(conflict.failed) : savedSummary(saved)} />
+        <ReconcilePanel busy={conflict.loading} onKeepDraft={keepDraft} onUseSaved={takeSaved} onRetry={loadLatest}
+          loadError={conflict.failed ? enquiriesLoadMessage(conflict.failed) : undefined}
+          savedSummary={conflict.loading ? "Loading the saved version…" : savedSummary(saved)} />
       ) : null}
       <Button label="Save changes" onPress={submit} busy={busy} disabled={!changes || !!conflict} />
     </Card>

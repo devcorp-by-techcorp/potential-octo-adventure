@@ -661,6 +661,53 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
       }
     });
 
+    await section('Inquiry reconcile after a failed refresh', async () => {
+      // After a 409 the detail is re-read. If that read fails, the cached copy is stale: neither
+      // choice may act on it. The panel shows the load error and a retry; the draft is kept.
+      const { c, p, e, go } = await fresh();
+      try {
+        await reset(backend);
+        const seeded = await seed(backend, { enquiries: [{ name: 'Refresh Cy', preferred_date: '2027-07-04' }] });
+        const id = seeded.enquiries[0].id;
+        await signInStaff(p, base);
+        await openEnquiry(p, go, 'Refresh Cy');
+        await noteBox(p).fill('Draft through a failed refresh');
+        await staff('PATCH', `/api/studio/enquiries/${id}`, { expected_revision: 0, studio_note: 'Saved before the refresh' });
+        const isDetail = (url) => new URL(url).pathname === `/api/studio/enquiries/${id}`;
+        await p.route(isDetail, (route) => (route.request().method() === 'GET'
+          ? route.fulfill({ status: 503, json: { detail: 'Studio access is temporarily unavailable. Please try again.' } })
+          : route.continue()));
+        await saveBtn(p).click();
+        await waitText(p, /This changed\. Review the latest version\./);
+        const panel = p.getByTestId('reconcile-panel');
+        const retry = panel.getByRole('button', { name: 'Try again', exact: true });
+        await retry.waitFor({ timeout: 15000 }).catch(() => {});
+        let t = (await panel.count()) ? await panel.innerText() : '';
+        ok(T('a failed refresh after a 409 shows the load error in the reconcile panel, with "Try again"'), t.includes(UNAVAILABLE) && (await retry.count()) === 1, t);
+        ok(T('a failed refresh leaves both reconcile choices disabled'), (await disabled(p.getByRole('button', { name: KEEP }))) && (await disabled(p.getByRole('button', { name: USE_SAVED }))));
+        ok(T('a failed refresh keeps the draft'), (await noteBox(p).inputValue()) === 'Draft through a failed refresh');
+        if (sn === 'phone' && (await retry.count())) ok(T('the reconcile "Try again" is at least 44×44'), await big(retry));
+        await p.unroute(isDetail);
+        if (await retry.count()) await retry.click();
+        await waitText(p, /Saved before the refresh/);
+        for (let i = 0; i < 50 && (await disabled(p.getByRole('button', { name: KEEP }))); i++) await p.waitForTimeout(100);
+        t = (await panel.count()) ? await panel.innerText() : '';
+        ok(T('"Try again" loads the saved version and enables both choices'), /Saved before the refresh/.test(t) && /revision 1\b/i.test(t) && !t.includes(UNAVAILABLE)
+          && !(await disabled(p.getByRole('button', { name: KEEP }))) && !(await disabled(p.getByRole('button', { name: USE_SAVED }))), t);
+        ok(T('the draft is still kept after the retry'), (await noteBox(p).inputValue()) === 'Draft through a failed refresh');
+        await p.getByRole('button', { name: KEEP }).click();
+        const counter = patchCounter(p);
+        await saveBtn(p).click();
+        await waitText(p, /Changes saved\./);
+        counter.stop();
+        const held = await staff('GET', `/api/studio/enquiries/${id}`);
+        ok(T('then "Keep my draft" saves against the fresh revision'), counter.sent.length === 1 && counter.sent[0].expected_revision === 1 && held.studio_note === 'Draft through a failed refresh', `${JSON.stringify(counter.sent)} ${JSON.stringify(held)}`);
+      } finally {
+        ok(T('inquiry reconcile after a failed refresh: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
     await section('Inquiry save network drop', async () => {
       // Review Focus 4: a save that never reaches the backend keeps the draft, shows the retryable
       // message and never claims "Changes saved."
