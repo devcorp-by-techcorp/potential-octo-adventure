@@ -629,3 +629,22 @@ async def test_legacy_status_reads_raw_writes_and_filters_stay_strict(client, au
         legacy, headers=authorized, json={"expected_revision": 0, "studio_status": "archived"}
     )
     assert saved.status_code == 200 and saved.json()["studio_status"] == "archived"
+
+
+async def test_null_status_reads_as_new(client, authorized):
+    # A stored explicit null is read as "new", as the new filter, search and reporting treat it.
+    path = await seed(studio_status=None)
+    listed = await client.get("/api/studio/enquiries")
+    assert listed.status_code == 200, listed.text
+    assert [item["studio_status"] for item in listed.json()["items"]] == ["new"]
+    filtered = await client.get("/api/studio/enquiries", params={"status": "new"})
+    assert filtered.status_code == 200, filtered.text
+    assert [item["id"] for item in filtered.json()["items"]] == [str(UUID(int=1))]
+    assert filtered.json()["items"][0]["studio_status"] == "new"
+    detail = await client.get(path)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["studio_status"] == "new"
+    response = await client.patch(
+        path, headers=authorized, json={"expected_revision": 0, "studio_status": None}
+    )
+    assert response.status_code == 422

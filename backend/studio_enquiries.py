@@ -8,7 +8,14 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pymongo import ReturnDocument
 
 from auth import database_errors, require_staff, require_staff_write
@@ -53,6 +60,12 @@ class EnquirySummary(BaseModel):
     # (owner decision, 10 December). Writes and the list filter accept only Status.
     studio_status: str = "new"
     studio_revision: int = 0
+
+    @field_validator("studio_status", mode="before")
+    @classmethod
+    def null_status_is_new(cls, value):
+        # A stored explicit null reads as "new", as the new filter, search and reporting treat it.
+        return "new" if value is None else value
 
 
 class EnquiryDetail(EnquirySummary):
