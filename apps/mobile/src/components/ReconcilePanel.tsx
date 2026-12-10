@@ -5,14 +5,15 @@
  * detail (Task 6) and the booking detail (Task 7).
  *
  * Both choices act on the latest saved version, so they wait while it loads, and stay disabled if it
- * could not be loaded (the cached copy is the stale one): the panel then shows why, with a retry.
+ * could not be loaded (the cached copy is the stale one): the panel then shows why, with a retry,
+ * and, where the screen offers it, a way to drop the draft so the user is never stuck.
  */
 import React from "react";
 import { View } from "react-native";
 import { Body, Button, Card, Eyebrow } from "~/components/ui";
 import { useTokens } from "~/theme/useTokens";
 
-export function ReconcilePanel({ savedSummary, onKeepDraft, onUseSaved, busy = false, loadError, onRetry }: {
+export function ReconcilePanel({ savedSummary, onKeepDraft, onUseSaved, busy = false, loadError, onRetry, onDiscard }: {
   savedSummary: string;
   onKeepDraft(): void;
   onUseSaved(): void;
@@ -22,6 +23,8 @@ export function ReconcilePanel({ savedSummary, onKeepDraft, onUseSaved, busy = f
   loadError?: string;
   /** Loads the latest version again (shown with loadError). */
   onRetry?(): void;
+  /** Drops the draft and the conflict (shown with loadError): the way out while loading keeps failing. */
+  onDiscard?(): void;
 }) {
   const { theme, radius } = useTokens();
   const blocked = busy || !!loadError;
@@ -37,7 +40,10 @@ export function ReconcilePanel({ savedSummary, onKeepDraft, onUseSaved, busy = f
             <View accessibilityRole="alert" style={{ paddingVertical: 10, paddingHorizontal: 12, borderRadius: radius.xs, borderWidth: 1, borderColor: theme.status.warning, backgroundColor: theme.surface.inset }}>
               <Body size={12.5}>{loadError}</Body>
             </View>
-            {onRetry ? <Button label="Try again" variant="ghost" onPress={onRetry} busy={busy} /> : null}
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+              {onRetry ? <Button label="Try again" variant="ghost" onPress={onRetry} busy={busy} /> : null}
+              {onDiscard ? <Button label="Discard my draft" variant="ghost" onPress={onDiscard} /> : null}
+            </View>
           </View>
         ) : (
           <Body muted size={12.5}>{savedSummary}</Body>

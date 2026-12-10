@@ -138,11 +138,14 @@ const pageErrors = (pg) => {
     const count = (r) => { if (r.method() === 'POST' && r.url().endsWith('/api/bookings')) posts++; };
     pg.on('request', count);
     if (doubleTap) await pg.getByRole('button', { name: 'Send tentative request' }).dblclick();
-    else await pg.getByRole('button', { name: 'Send tentative request' }).click();
+    // Two clicks in the same tick, before any re-render can show the button busy: only the
+    // sheet's own sending guard stops the second request.
+    else await pg.getByRole('button', { name: 'Send tentative request' }).evaluate((el) => { el.click(); el.click(); });
     await waitText(pg, REF);
     await pg.waitForTimeout(300); // room for a second request, if one were sent
     pg.off('request', count);
     if (doubleTap) ok(T('a double tap on "Send tentative request" sends exactly one POST'), posts === 1, `posts=${posts}`);
+    else ok(T('two "Send tentative request" clicks in the same tick send exactly one POST'), posts === 1, `posts=${posts}`);
     t = await bodyText(pg);
     const ref = (t.match(REF) || [])[0];
     ok(T('after sending, the reference matches IS-… and nothing is promised'), !!ref && /Nothing is reserved, held or confirmed until the studio confirms/.test(t), t.slice(-300));

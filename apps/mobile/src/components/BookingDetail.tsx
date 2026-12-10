@@ -200,6 +200,9 @@ function Editor({ saved, reload, onWritten, onDirtyChange }: {
     }));
     setBase(saved); setConflict(null); setNotice(null);
   };
+  // While the latest version cannot be loaded, the draft can still be dropped (back to the version
+  // it started from, which fresh data then replaces), so the sheet can always be closed.
+  const dropDraft = () => { setDraft(draftOf(base)); setConflict(null); setNotice(null); };
   const takeSaved = () => { setBase(saved); setDraft(draftOf(saved)); setConflict(null); setNotice(null); };
   const blocked = !clean || !!conflict;
   React.useEffect(() => { onDirtyChange?.(blocked); }, [blocked, onDirtyChange]);
@@ -244,7 +247,7 @@ function Editor({ saved, reload, onWritten, onDirtyChange }: {
           <View accessibilityLiveRegion="polite"><Body size={13} style={{ color: theme.status.success }}>{notice.text}</Body></View>
         ) : null}
         {conflict ? (
-          <ReconcilePanel busy={conflict.loading} onKeepDraft={keepDraft} onUseSaved={takeSaved} onRetry={loadLatest}
+          <ReconcilePanel busy={conflict.loading} onKeepDraft={keepDraft} onUseSaved={takeSaved} onRetry={loadLatest} onDiscard={dropDraft}
             loadError={conflict.failed ? bookingsLoadMessage(conflict.failed) : undefined}
             savedSummary={conflict.loading ? "Loading the saved version…" : bookingSavedSummary(saved)} />
         ) : null}

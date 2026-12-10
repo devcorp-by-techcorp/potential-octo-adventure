@@ -68,7 +68,7 @@ export default function Bookings() {
     if (dirty && id !== activeId) { setLeaveRefused(true); return; }
     setChosen(id);
   };
-  const leaveNotice = leaveRefused ? <Body size={12.5} style={{ color: theme.status.warning }}>Save or discard your changes first.</Body> : null;
+  const leaveNotice = leaveRefused ? <Body size={12.5} style={{ color: theme.status.warning }}>Save, discard or reconcile your changes first.</Body> : null;
 
   const List = (
     <View style={{ flex: isWide ? 1 : undefined, minWidth: 0, gap: 12 }}>
