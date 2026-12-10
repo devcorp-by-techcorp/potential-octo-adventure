@@ -1,7 +1,7 @@
 // Data-layer checks: query keys, the invalidation map, retry policy and identity-rooted keys; the
 // public enquiry mapping and the calendar-date helpers (Task 4); the contacts endpoint module (Task 9);
 // the enquiries, operations and reporting endpoint modules (Task 5); triage saves, the bookings
-// module and the planning-booking lookup (Task 6).
+// module and the planning-booking lookup (Task 6); booking stages, detail, update and messages (Task 7).
 // Transpiles the TypeScript modules that import nothing from react-native or expo; needs only `typescript`.
 const ts = require('typescript'), fs = require('fs'), path = require('path'), os = require('os');
 const assert = require('assert');
@@ -11,7 +11,7 @@ for (const [dir, f] of sources) {
   const src = fs.readFileSync(path.join(__dirname, '../src', dir, f + '.ts'), 'utf8')
     .replace(/(["'])~\/api\/client\1/g, '"./client"') // the transpiled files sit side by side
     .replace(/(["'])~\/query\/QueryProvider\1/g, '"./query-stub"')
-    .replace(/(["'])~\/query\/keys\1/g, '"./keys"').replace(/(["'])~\/state\/session\1/g, '"./session-stub"');
+    .replace(/(["'])~\/query\/keys\1/g, '"./keys"').replace(/(["'])~\/data\/dates\1/g, '"./dates"').replace(/(["'])~\/state\/session\1/g, '"./session-stub"');
   fs.writeFileSync(path.join(out, f + '.js'), ts.transpileModule(src, { compilerOptions: { module: 'commonjs', target: 'es2020' } }).outputText);
 }
 // reporting.ts's hook needs React; node checks only its request functions, so these stubs stand in.
@@ -300,6 +300,58 @@ const invalidates = (prefix, key) => matchQuery({ queryKey: prefix }, { queryKey
   const lookup = (status, kind, m) => bookings.bookingLookupMessage(new ApiError(status, kind, m));
   ok('a booking lookup that cannot load shows the retry message, never a raw status', lookup(503, 'unavailable', 'x') === UNAVAILABLE && noStatus(lookup(500, 'other', 'Request failed (500)')));
   ok('a studio timestamp reads in Melbourne time', dates.melbourneDateTime('2026-12-10T14:30:00Z') === '11 Dec 2026, 1:30 am' && dates.melbourneDateTime('2026-07-01T02:05:00Z') === '1 Jul 2026, 12:05 pm' && dates.melbourneDateTime('2026-12-10T13:00:00Z') === '11 Dec 2026, 12:00 am', dates.melbourneDateTime('2026-12-10T14:30:00Z'));
+}
+
+// Task 7: booking stages, the detail and update calls, revision-safe edits, and the words shown;
+// planned dates read the same in any time zone.
+{
+  const calls = [];
+  const api = { request: async (method, p, body) => { calls.push([method, p, body]); return {}; }, resetUnauthorized() {} };
+  const last = () => calls[calls.length - 1];
+  const run = async () => {
+    await bookings.getBooking(api, 'b/1');
+    ok('getBooking sends GET /api/studio/bookings/{id}, encoded', same(last(), ['GET', '/api/studio/bookings/b%2F1', undefined]), show(last()));
+    await bookings.updateBooking(api, 'b1', { expected_revision: 3, state: 'confirmed' });
+    ok('updateBooking sends PATCH /api/studio/bookings/{id} with the body', same(last(), ['PATCH', '/api/studio/bookings/b1', { expected_revision: 3, state: 'confirmed' }]), show(last()));
+  };
+  pending.push(run());
+  ok('BOOKING_STATE_LABELS are exactly the seven stages', same(bookings.BOOKING_STATE_LABELS, { planning: 'Planning', confirmed: 'Confirmed', preparation: 'Preparation', shoot: 'Shoot', gallery_preparation: 'Selected-gallery preparation', delivered: 'Delivered', cancelled: 'Cancelled' }), show(bookings.BOOKING_STATE_LABELS));
+  ok('NEXT_STATE is exactly the backend\'s forward moves and the reopen', same(bookings.NEXT_STATE, { planning: 'confirmed', confirmed: 'preparation', preparation: 'shoot', shoot: 'gallery_preparation', gallery_preparation: 'delivered', cancelled: 'planning' }), show(bookings.NEXT_STATE));
+  const labels = (s) => bookings.stageActions(s).map((a) => `${a.label}>${a.to}`);
+  ok('planning offers "Confirm booking" (a real move to confirmed) and "Cancel booking"', same(labels('planning'), ['Confirm booking>confirmed', 'Cancel booking>cancelled']), show(labels('planning')));
+  ok('later stages offer "Move to <next>" and "Cancel booking"', same(labels('confirmed'), ['Move to Preparation>preparation', 'Cancel booking>cancelled']) && same(labels('shoot'), ['Move to Selected-gallery preparation>gallery_preparation', 'Cancel booking>cancelled']) && same(labels('gallery_preparation'), ['Move to Delivered>delivered', 'Cancel booking>cancelled']), show(labels('shoot')));
+  ok('delivered offers nothing; cancelled offers "Reopen to planning"', same(labels('delivered'), []) && same(labels('cancelled'), ['Reopen to planning>planning']), show(labels('cancelled')));
+  const base = { scheduled_date: '2027-03-03', location: 'Studio', staff_note: '', revision: 2 };
+  ok('an unchanged booking draft has nothing to save', bookings.bookingChanges(base, { scheduled_date: '2027-03-03', location: 'Studio', staff_note: '' }) === null);
+  ok('a booking save sends only what changed, with the draft\'s revision', same(bookings.bookingChanges(base, { scheduled_date: '2027-03-03', location: 'Fitzroy Gardens', staff_note: '' }), { expected_revision: 2, location: 'Fitzroy Gardens' })
+    && same(bookings.bookingChanges(base, { scheduled_date: '2027-04-01', location: 'Studio', staff_note: 'n' }), { expected_revision: 2, scheduled_date: '2027-04-01', staff_note: 'n' }));
+  ok('the booking fields hold at most 300 and 2,000 characters', bookings.LOCATION_LIMIT === 300 && bookings.STAFF_NOTE_LIMIT === 2000);
+  ok('isCalendarDate accepts real dates only', bookings.isCalendarDate('2027-06-14') && bookings.isCalendarDate('2028-02-29') && !bookings.isCalendarDate('2027-02-29') && !bookings.isCalendarDate('2027-02-30') && !bookings.isCalendarDate('2027-13-01') && !bookings.isCalendarDate('14/06/2027') && !bookings.isCalendarDate('2027-6-14') && !bookings.isCalendarDate(''));
+  ok('the saved booking is summarised with its revision, stage, date, location and note', bookings.bookingSavedSummary({ ...base, state: 'planning', staff_note: 'Saved' }) === 'Saved revision 2 · Planning · 3 Mar 2027 · Studio · “Saved”'
+    && bookings.bookingSavedSummary({ ...base, state: 'gallery_preparation', location: '' }) === 'Saved revision 2 · Selected-gallery preparation · 3 Mar 2027 · No location · No note', bookings.bookingSavedSummary({ ...base, state: 'planning', staff_note: 'Saved' }));
+
+  const UNAVAILABLE = 'The studio is temporarily unavailable. Please try again.';
+  const REFUSED = 'Confirmation is unavailable until resource capacity, scheduling, approval, contract and payment checks are implemented.';
+  const noStatus = (m) => !/\d{3}|Request failed/.test(m);
+  const move = (status, kind, m) => bookings.bookingMoveMessage(new ApiError(status, kind, m));
+  ok('a refused stage move shows the backend\'s 409 message', move(409, 'conflict', REFUSED) === REFUSED && move(409, 'conflict', 'A delivered booking cannot move to planning.') === 'A delivered booking cannot move to planning.');
+  ok('a stage move that cannot reach the studio shows the retry message', move(0, 'unavailable', 'x') === UNAVAILABLE && move(503, 'unavailable', 'x') === UNAVAILABLE && move(502, 'other', 'Request failed (502)') === UNAVAILABLE);
+  ok('a stage move error never shows a raw status', noStatus(move(409, 'conflict', 'Request failed (409)')) && noStatus(move(500, 'other', 'Request failed (500)')) && noStatus(bookings.bookingMoveMessage(new Error('x'))) && move(404, 'not_found', 'Booking not found.') === 'This booking is no longer on file.');
+  const save = (status, kind, m) => bookings.bookingSaveMessage(new ApiError(status, kind, m));
+  ok('a booking save that cannot reach the studio shows the retry message', save(0, 'unavailable', 'x') === UNAVAILABLE && save(504, 'other', 'x') === UNAVAILABLE);
+  ok('a refused booking save asks for valid details, never a raw status', save(422, 'invalid', 'String should match pattern') === 'Check the booking details. Use a valid calendar date and stay within the field limits.' && noStatus(save(500, 'other', 'Request failed (500)')) && save(404, 'not_found', 'x') === 'This booking is no longer on file.');
+  const load = (status, kind, m, o) => bookings.bookingsLoadMessage(new ApiError(status, kind, m), o);
+  ok('a bookings page with a refused cursor asks to start from the first page', load(422, 'invalid', 'Invalid booking cursor. Refresh the list.', { cursorList: true }) === 'This page of bookings is out of date. Start again from the first page.');
+  ok('a bookings list or detail that cannot load says so, never a raw status', load(503, 'unavailable', 'x') === UNAVAILABLE && load(404, 'not_found', 'Booking not found.') === 'This booking is no longer on file.' && noStatus(load(500, 'other', 'Request failed (500)')) && load(500, 'other', 'x') === 'Bookings could not be loaded. Please try again.');
+
+  ok('daysBetween counts calendar days across months, years and leap days', dates.daysBetween('2027-06-13', '2027-06-14') === 1 && dates.daysBetween('2027-06-14', '2027-06-14') === 0
+    && dates.daysBetween('2026-12-31', '2027-01-01') === 1 && dates.daysBetween('2028-02-28', '2028-03-01') === 2 && dates.daysBetween('2027-02-28', '2027-03-01') === 1 && dates.daysBetween('2027-06-14', '2026-06-14') === -365);
+  // calendarLabel in processes far from Melbourne, either side of the date line.
+  const probe = `const d=require(${JSON.stringify(path.join(out, 'dates.js'))});console.log(JSON.stringify([d.calendarLabel('2027-06-14'),d.calendarLabel('2027-01-01'),d.calendarLabel('2026-12-31')]))`;
+  for (const tz of ['America/Los_Angeles', 'Pacific/Kiritimati']) {
+    const got = JSON.parse(require('child_process').execFileSync(process.execPath, ['-e', probe], { env: { ...process.env, TZ: tz } }).toString());
+    ok(`calendarLabel("2027-06-14") is "14 Jun 2027" with TZ=${tz}`, same(got, ['14 Jun 2027', '1 Jan 2027', '31 Dec 2026']), show(got));
+  }
 }
 
 // Task 9: the contacts endpoint module sends exactly the backend's routes, parameters and bodies.

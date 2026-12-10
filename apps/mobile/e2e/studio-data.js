@@ -1,7 +1,8 @@
 // Studio data: the step-2 studio screens on real backend data, at phone and desktop widths.
 // Sections so far: Contacts (Task 9); the Inquiries list, search, bulk triage and the new-enquiry
 // count (Task 5); the inquiry detail: triage save, conflict reconcile, a dropped save and the
-// planning booking (Task 6). Later tasks add their screens. Every section starts from `reset` and
+// planning booking (Task 6); the Bookings list and detail: paging, filter, edits, stage moves and a
+// Los Angeles viewer (Task 7). Later tasks add their screens. Every section starts from `reset` and
 // seeds what it reads through `seed`; the Inquiries sections also sign in from a fresh browser context.
 const { chromium } = require('playwright');
 const { attach } = require('./serve');
@@ -964,6 +965,280 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         ok(T('"Check again" loads the booking lookup'), (await createBtn(p).count()) === 1);
       } finally {
         ok(T('inquiry booking failure paths: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    // ── Bookings: list and detail (Task 7) ──
+    // Each section seeds its own bookings and signs in from a fresh context. Rows are buttons named
+    // "Booking <reference>, <client>, <stage>"; the detail's fields and actions are named below.
+    const STAGE = { planning: 'Planning', confirmed: 'Confirmed', preparation: 'Preparation', shoot: 'Shoot', gallery_preparation: 'Selected-gallery preparation', delivered: 'Delivered', cancelled: 'Cancelled' };
+    const STATES = Object.keys(STAGE);
+    const CONFIRM_REFUSED = 'Confirmation is unavailable until resource capacity, scheduling, approval, contract and payment checks are implemented.';
+    const BLOCKED = 'Save or discard your detail changes before changing the booking stage.';
+    const SEEDED_NAMES = /Whitfield|Marchetti|Okonkwo|Chen · Mira|Aldridge|Holloway/;
+    const bookingRows = (p) => p.getByRole('button', { name: /^Booking IS-[0-9A-F]{12}, / });
+    const bookingRowNames = async (p) => bookingRows(p).evaluateAll((els) => els.map((el) => el.getAttribute('aria-label') || ''));
+    const waitBookingRows = async (p, test) => { for (let i = 0; i < 100 && !test(await bookingRowNames(p)); i++) await p.waitForTimeout(100); return bookingRowNames(p); };
+    const locationBox = (p) => p.getByRole('textbox', { name: 'Location', exact: true });
+    const dateBox = (p) => p.getByRole('textbox', { name: 'Planned date', exact: true });
+    const staffNoteBox = (p) => p.getByRole('textbox', { name: 'Private staff note', exact: true });
+    const saveDetails = (p) => p.getByRole('button', { name: 'Save booking details', exact: true });
+    const action = (p, name) => p.getByRole('button', { name, exact: true });
+    const detailPane = (p) => p.getByTestId('booking-detail');
+    const detailText = async (p) => ((await detailPane(p).count()) ? detailPane(p).innerText() : '');
+    const bookingPatches = (p) => {
+      const sent = [];
+      const on = (r) => { if (r.method() === 'PATCH' && /\/api\/studio\/bookings\/[^/?]+$/.test(r.url())) sent.push(r.postDataJSON()); };
+      p.on('request', on);
+      return { sent, stop: () => p.off('request', on) };
+    };
+    const openBookingById = async (p, id) => {
+      await p.goto(`${base}/bookings?id=${id}`);
+      await locationBox(p).waitFor({ timeout: 15000 });
+    };
+
+    await section('Bookings list', async () => {
+      const { c, p, e, go } = await fresh();
+      try {
+        await reset(backend);
+        // 55 bookings, seeded oldest first, so the list (latest update first) starts with index 54.
+        const enquiries = Array.from({ length: 55 }, (_, i) => ({ name: `Booking Case ${String(i + 1).padStart(2, '0')}`, preferred_date: `2027-05-${String((i % 28) + 1).padStart(2, '0')}`, event_type: 'Portrait' }));
+        const seeded = await seed(backend, { enquiries, bookings: enquiries.map((x, i) => ({ enquiry: i, state: STATES[i % 7], scheduled_date: x.preferred_date })) });
+        const refs = seeded.enquiries.map((x) => x.reference);
+        await signInStaff(p, base);
+        await go('/bookings');
+        let names = await waitBookingRows(p, (n) => n.length === 25);
+        ok(T('the bookings list shows 25 rows on page 1, latest update first'), names.length === 25 && names[0].startsWith(`Booking ${refs[54]}, Booking Case 55, `), names.slice(0, 2).join(' | '));
+        const row = names.find((n) => n.includes('Booking Case 55')) || '';
+        const t0 = await bodyText(p);
+        ok(T('a row shows the reference, client, event and planned date'), row === `Booking ${refs[54]}, Booking Case 55, ${STAGE[STATES[54 % 7]]}` && /Portrait · 27 May 2027/.test(t0), row);
+        ok(T('the bookings list shows no seeded bookings, value or package'), !SEEDED_NAMES.test(t0) && !/\$\d|Signature|Atelier|Essentials/.test(t0), t0.slice(0, 400));
+        const seen = new Set(names);
+        const next = action(p, 'Next page');
+        if (sn === 'phone') ok(T('"Next page" is at least 44×44'), await big(next));
+        await next.click();
+        names = await waitBookingRows(p, (n) => n.length === 25 && !seen.has(n[0]));
+        names.forEach((n) => seen.add(n));
+        await action(p, 'Next page').click();
+        names = await waitBookingRows(p, (n) => n.length === 5);
+        names.forEach((n) => seen.add(n));
+        const allRefs = [...seen].map((n) => /^Booking (IS-[0-9A-F]{12}),/.exec(n)[1]);
+        ok(T('paging reaches all 55 bookings with no duplicates'), seen.size === 55 && new Set(allRefs).size === 55 && refs.every((r) => allRefs.includes(r)), `seen=${seen.size}`);
+        ok(T('the last page has no "Next page" and offers "First page"'), (await action(p, 'Next page').count()) === 0 && (await action(p, 'First page').count()) === 1);
+        // Changing the filter on page 3 starts again from page 1 of that state, with no error.
+        await p.getByRole('tab', { name: 'Cancelled', exact: true }).click();
+        names = await waitBookingRows(p, (n) => n.length > 0 && n.every((x) => x.endsWith(', Cancelled')));
+        const cancelled = enquiries.filter((_, i) => STATES[i % 7] === 'cancelled').length;
+        const t1 = await bodyText(p);
+        ok(T('the state filter shows only that state, from page 1'), names.length === cancelled && names.every((x) => x.endsWith(', Cancelled')) && (await action(p, 'First page').count()) === 0, `${names.length} of ${cancelled}`);
+        ok(T('changing the filter on a later page shows no error'), (await p.getByRole('alert').count()) === 0 && !/Invalid booking cursor|out of date/i.test(t1));
+        await p.getByRole('tab', { name: 'Selected-gallery preparation', exact: true }).click();
+        names = await waitBookingRows(p, (n) => n.length > 0 && n.every((x) => x.endsWith(', Selected-gallery preparation')));
+        ok(T('the filter names gallery_preparation "Selected-gallery preparation"'), names.length === enquiries.filter((_, i) => STATES[i % 7] === 'gallery_preparation').length);
+        await p.getByRole('tab', { name: 'All', exact: true }).click();
+        await waitBookingRows(p, (n) => n.length === 25);
+        ok(T('bookings list: no horizontal overflow'), (await overflow(p)) <= 0, String(await overflow(p)));
+        // An empty filter says so.
+        await reset(backend);
+        await p.goto(`${base}/bookings`);
+        await waitText(p, /No bookings yet\./);
+        ok(T('with no bookings the list says "No bookings yet."'), /No bookings yet\./.test(await bodyText(p)));
+      } finally {
+        ok(T('bookings list: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    await section('Booking from an enquiry', async () => {
+      // Task 6's "Open booking" lands on that booking's detail (carried from the Task 6 review).
+      const { c, p, e, go } = await fresh();
+      try {
+        await reset(backend);
+        const seeded = await seed(backend, {
+          enquiries: [{ name: 'Linked Ivo', preferred_date: '2027-04-09', event_type: 'Family' }, { name: 'Other Una', preferred_date: '2027-04-10' }],
+          bookings: [{ enquiry: 0, state: 'planning', scheduled_date: '2027-04-09' }, { enquiry: 1, state: 'shoot', scheduled_date: '2027-04-10' }],
+        });
+        const [ivo] = seeded.enquiries;
+        await signInStaff(p, base);
+        await openEnquiry(p, go, 'Linked Ivo');
+        await openBtn(p).waitFor({ timeout: 10000 });
+        await openBtn(p).click();
+        await p.waitForFunction(() => location.pathname === '/bookings', null, { timeout: 10000 }).catch(() => {});
+        await locationBox(p).waitFor({ timeout: 15000 }).catch(() => {});
+        const t = await detailText(p);
+        ok(T('"Open booking" from an enquiry lands on that booking\'s detail'), t.includes('Linked Ivo') && t.includes(ivo.reference) && /Planning/.test(t) && !t.includes('Other Una') && !SEEDED_NAMES.test(t), t.slice(0, 300));
+        ok(T('the booking detail shows client, stage, planned date, location, note, revision and history'), /9 Apr 2027/.test(t) && /Stage/i.test(t) && /Revision/i.test(t) && /History/i.test(t) && /Created as Planning/.test(t), t.slice(0, 600));
+        ok(T('the booking detail shows no payment, package, time, booked-by, documents or brief'), !/Payment|Retainer|Balance due|Package|Booked by|\$\d/i.test(t)
+          && (await action(p, 'Documents').count()) === 0 && (await action(p, 'Brief').count()) === 0, t.slice(0, 600));
+        if (sn === 'phone') {
+          const close = action(p, 'Close');
+          ok(T('the booking sheet has a "Close" of at least 44×44'), (await close.count()) === 1 && (await big(close)));
+          await close.click();
+          await bookingRows(p).first().waitFor({ timeout: 10000 }).catch(() => {});
+          ok(T('closing the sheet shows the bookings list'), (await locationBox(p).count()) === 0 && (await bookingRows(p).count()) === 2);
+        }
+        ok(T('booking from an enquiry: no horizontal overflow'), (await overflow(p)) <= 0, String(await overflow(p)));
+      } finally {
+        ok(T('booking from an enquiry: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    await section('Booking detail edits', async () => {
+      const { c, p, e } = await fresh();
+      try {
+        await reset(backend);
+        const seeded = await seed(backend, { enquiries: [{ name: 'Edit Lia', preferred_date: '2027-03-03' }], bookings: [{ enquiry: 0, state: 'planning', scheduled_date: '2027-03-03' }] });
+        const id = seeded.bookings[0].id;
+        await signInStaff(p, base);
+        await openBookingById(p, id);
+        // Editing the location saves, sending only the change and the revision.
+        await locationBox(p).fill('Fitzroy Gardens');
+        ok(T('unsaved detail changes block the stage actions, with the notice'), (await bodyText(p)).includes(BLOCKED) && (await disabled(action(p, 'Confirm booking'))) && (await disabled(action(p, 'Cancel booking'))));
+        if (sn === 'phone') ok(T('"Save booking details" is at least 44×44'), await big(saveDetails(p)));
+        const counter = bookingPatches(p);
+        await saveDetails(p).click();
+        await waitText(p, /Booking details saved\./);
+        counter.stop();
+        let held = await staff('GET', `/api/studio/bookings/${id}`);
+        ok(T('editing the location saves it'), counter.sent.length === 1 && JSON.stringify(counter.sent[0]) === JSON.stringify({ expected_revision: 0, location: 'Fitzroy Gardens' }) && held.location === 'Fitzroy Gardens' && held.revision === 1, `${JSON.stringify(counter.sent)} ${held.location}`);
+        ok(T('after a save the stage actions are available again'), !(await bodyText(p)).includes(BLOCKED) && !(await disabled(action(p, 'Confirm booking'))));
+        // A date that is not a calendar date is refused in the app; nothing is sent.
+        await dateBox(p).fill('2027-02-30');
+        const bad = bookingPatches(p);
+        await saveDetails(p).click();
+        await waitText(p, /Enter the planned date as YYYY-MM-DD/);
+        bad.stop();
+        ok(T('an impossible planned date is refused in words, and nothing is sent'), bad.sent.length === 0 && /Enter the planned date as YYYY-MM-DD/.test(await bodyText(p)));
+        await action(p, 'Discard changes').click();
+        ok(T('"Discard changes" restores the saved values'), (await dateBox(p).inputValue()) === '2027-03-03' && (await locationBox(p).inputValue()) === 'Fitzroy Gardens');
+        // A stale edit shows the reconcile panel and keeps the draft.
+        await staffNoteBox(p).fill('My booking draft');
+        await staff('PATCH', `/api/studio/bookings/${id}`, { expected_revision: 1, staff_note: 'Saved by a colleague' });
+        await saveDetails(p).click();
+        await waitText(p, /This changed\. Review the latest version\./);
+        await waitText(p, /Saved by a colleague/);
+        let t = await bodyText(p);
+        ok(T('a stale booking edit shows the reconcile panel with the saved version'), t.includes(RECONCILE) && /revision 2\b/i.test(t) && /Saved by a colleague/.test(t) && !/Booking details saved/.test(t), t.slice(0, 600));
+        ok(T('a stale booking edit keeps the draft'), (await staffNoteBox(p).inputValue()) === 'My booking draft');
+        await action(p, KEEP).click();
+        const kept = bookingPatches(p);
+        await saveDetails(p).click();
+        await waitText(p, /Booking details saved\./);
+        kept.stop();
+        held = await staff('GET', `/api/studio/bookings/${id}`);
+        ok(T('"Keep my draft" then save writes the note against the latest revision'), kept.sent.length === 1 && kept.sent[0].expected_revision === 2 && held.staff_note === 'My booking draft' && held.location === 'Fitzroy Gardens', `${JSON.stringify(kept.sent)} ${JSON.stringify(held)}`);
+        // "Use the saved version" replaces the draft.
+        await waitText(p, /Revision\s*3\b/);
+        await locationBox(p).fill('Draft location');
+        await staff('PATCH', `/api/studio/bookings/${id}`, { expected_revision: 3, location: 'Colleague location' });
+        await saveDetails(p).click();
+        await waitText(p, /Colleague location/);
+        await action(p, USE_SAVED).click();
+        ok(T('"Use the saved version" replaces the booking draft'), (await locationBox(p).inputValue()) === 'Colleague location' && !(await bodyText(p)).includes(RECONCILE));
+        // A dropped save keeps the draft and never claims it was saved.
+        await locationBox(p).fill('Dropped location');
+        await p.route('**/api/studio/bookings/*', (route) => (route.request().method() === 'PATCH' ? route.abort('connectionreset') : route.continue()));
+        await saveDetails(p).click();
+        await waitText(p, new RegExp(UNAVAILABLE.replace(/\./g, '\\.')));
+        t = await bodyText(p);
+        ok(T('a dropped booking save keeps the draft and never claims "saved"'), t.includes(UNAVAILABLE) && !/Booking details saved/.test(t) && (await locationBox(p).inputValue()) === 'Dropped location');
+        await p.unroute('**/api/studio/bookings/*');
+        ok(T('booking detail: no horizontal overflow'), (await overflow(p)) <= 0, String(await overflow(p)));
+      } finally {
+        ok(T('booking detail edits: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    await section('Booking stage moves', async () => {
+      const { c, p, e } = await fresh();
+      try {
+        await reset(backend);
+        const seeded = await seed(backend, {
+          enquiries: [{ name: 'Stage Pia', preferred_date: '2027-02-02' }, { name: 'Stage Rex', preferred_date: '2027-02-03' }],
+          bookings: [{ enquiry: 0, state: 'planning', scheduled_date: '2027-02-02' }, { enquiry: 1, state: 'shoot', scheduled_date: '2027-02-03' }],
+        });
+        const [pia, rex] = seeded.bookings.map((x) => x.id);
+        await signInStaff(p, base);
+        // "Confirm booking" is a live request; the backend refuses it and its words are shown.
+        await openBookingById(p, pia);
+        const confirm = action(p, 'Confirm booking');
+        if (sn === 'phone') ok(T('"Confirm booking" is at least 44×44'), await big(confirm));
+        const sent = bookingPatches(p);
+        await confirm.click();
+        await waitText(p, /Confirmation is unavailable/);
+        sent.stop();
+        const alerts = await p.getByRole('alert').allInnerTexts();
+        let held = await staff('GET', `/api/studio/bookings/${pia}`);
+        ok(T('"Confirm booking" sends the real PATCH'), sent.sent.length === 1 && JSON.stringify(sent.sent[0]) === JSON.stringify({ expected_revision: 0, state: 'confirmed' }), JSON.stringify(sent.sent));
+        ok(T('"Confirm booking" shows the backend\'s 409 message as an alert'), alerts.some((a) => a.includes(CONFIRM_REFUSED)), JSON.stringify(alerts));
+        ok(T('after the refused confirmation the booking stays Planning'), held.state === 'planning' && held.revision === 0 && /Planning/.test(await detailText(p)) && !/Booking moved/.test(await bodyText(p)));
+        // Cancel, then reopen to planning.
+        await action(p, 'Cancel booking').click();
+        await waitText(p, /Booking moved to Cancelled\./);
+        await action(p, 'Reopen to planning').waitFor({ timeout: 10000 }).catch(() => {});
+        held = await staff('GET', `/api/studio/bookings/${pia}`);
+        let t = await detailText(p);
+        ok(T('"Cancel booking" cancels it'), held.state === 'cancelled' && /Planning → Cancelled/.test(t) && (await action(p, 'Cancel booking').count()) === 0 && (await action(p, 'Confirm booking').count()) === 0, t.slice(0, 500));
+        await action(p, 'Reopen to planning').click();
+        await waitText(p, /Booking moved to Planning\./);
+        await action(p, 'Confirm booking').waitFor({ timeout: 10000 }).catch(() => {});
+        held = await staff('GET', `/api/studio/bookings/${pia}`);
+        t = await detailText(p);
+        ok(T('"Reopen to planning" reopens it, with the history'), held.state === 'planning' && held.revision === 2 && /Cancelled → Planning/.test(t) && (await action(p, 'Confirm booking').count()) === 1, t.slice(0, 500));
+        // Review Focus 2: a double-clicked stage move sends one PATCH.
+        await openBookingById(p, rex);
+        const move = action(p, 'Move to Selected-gallery preparation');
+        await move.waitFor({ timeout: 10000 });
+        const twice = bookingPatches(p);
+        await move.dblclick();
+        await waitText(p, /Booking moved to Selected-gallery preparation\./);
+        await p.waitForTimeout(400);
+        twice.stop();
+        held = await staff('GET', `/api/studio/bookings/${rex}`);
+        ok(T('a shoot booking moves to "Selected-gallery preparation"'), held.state === 'gallery_preparation' && /Selected-gallery preparation/.test(await detailText(p)), held.state);
+        ok(T('a double-clicked stage move sends one PATCH'), twice.sent.length === 1 && held.revision === 4, `patches=${twice.sent.length} revision=${held.revision}`);
+        ok(T('then the next move is "Move to Delivered"'), (await action(p, 'Move to Delivered').count()) === 1);
+        // A dropped move never claims the move.
+        await p.route('**/api/studio/bookings/*', (route) => (route.request().method() === 'PATCH' ? route.abort('connectionreset') : route.continue()));
+        await action(p, 'Move to Delivered').click();
+        await waitText(p, new RegExp(UNAVAILABLE.replace(/\./g, '\\.')));
+        held = await staff('GET', `/api/studio/bookings/${rex}`);
+        ok(T('a dropped stage move shows the retry message and claims nothing'), (await bodyText(p)).includes(UNAVAILABLE) && !/Booking moved to Delivered/.test(await bodyText(p)) && held.state === 'gallery_preparation');
+        await p.unroute('**/api/studio/bookings/*');
+        // A stale move (changed elsewhere) shows the backend's message and the latest stage.
+        await staff('PATCH', `/api/studio/bookings/${rex}`, { expected_revision: 4, state: 'cancelled' });
+        await action(p, 'Move to Delivered').click();
+        await waitText(p, /This booking changed\. Review the latest version before saving\./);
+        await action(p, 'Reopen to planning').waitFor({ timeout: 10000 }).catch(() => {});
+        held = await staff('GET', `/api/studio/bookings/${rex}`);
+        ok(T('a stale stage move shows the backend\'s message and then the latest stage'), held.state === 'cancelled' && (await action(p, 'Reopen to planning').count()) === 1 && /Cancelled/.test(await detailText(p)));
+      } finally {
+        ok(T('booking stage moves: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    await section('Bookings in Los Angeles', async () => {
+      // Review Focus 5: a viewer in Los Angeles sees the planned date exactly as stored.
+      const c = await b.newContext({ viewport: { width: w, height: h }, timezoneId: 'America/Los_Angeles' }); const p = await c.newPage(); p.setDefaultTimeout(8000);
+      const e = pageErrors(p);
+      try {
+        await reset(backend);
+        const seeded = await seed(backend, { enquiries: [{ name: 'Zone Mae', preferred_date: '2027-06-14' }], bookings: [{ enquiry: 0, state: 'planning', scheduled_date: '2027-06-14' }] });
+        await signInStaff(p, base);
+        ok(T('the browser runs in Los Angeles time'), (await p.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)) === 'America/Los_Angeles');
+        await p.goto(`${base}/bookings`);
+        await bookingRows(p).first().waitFor({ timeout: 15000 }).catch(() => {});
+        let t = await bodyText(p);
+        ok(T('in Los Angeles the list shows a booking stored as 2027-06-14 as "14 Jun 2027"'), /14 Jun 2027/.test(t) && !/13 Jun 2027/.test(t), t.slice(0, 300));
+        await openBookingById(p, seeded.bookings[0].id);
+        t = await detailText(p);
+        ok(T('in Los Angeles the detail shows "14 Jun 2027" and the date field holds 2027-06-14'), /14 Jun 2027/.test(t) && !/13 Jun 2027/.test(t) && (await dateBox(p).inputValue()) === '2027-06-14', t.slice(0, 300));
+      } finally {
+        ok(T('bookings in Los Angeles: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
         await c.close();
       }
     });

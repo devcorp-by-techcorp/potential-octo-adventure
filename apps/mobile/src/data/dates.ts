@@ -70,3 +70,15 @@ export function addMonths(ym: string, n: number): string {
   const index = y * 12 + (m - 1) + n;
   return `${Math.floor(index / 12)}-${pad2((index % 12) + 1)}`;
 }
+
+/** Days from one calendar date to another (`"2027-06-13"` to `"2027-06-14"` is 1), by integer arithmetic. */
+export function daysBetween(fromIso: string, toIso: string): number {
+  // Days since 1 March of year 0 (proleptic Gregorian), so leap days fall at the end of a year.
+  const serial = (iso: string) => {
+    const [y, m, d] = parts(iso);
+    const yy = m < 3 ? y - 1 : y;
+    const mm = m < 3 ? m + 9 : m - 3;
+    return 365 * yy + Math.floor(yy / 4) - Math.floor(yy / 100) + Math.floor(yy / 400) + Math.floor((153 * mm + 2) / 5) + d - 1;
+  };
+  return serial(toIso) - serial(fromIso);
+}
