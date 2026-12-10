@@ -1,6 +1,7 @@
 // Studio data: the step-2 studio screens on real backend data, at phone and desktop widths.
-// Sections so far: Contacts (Task 9). Task 5 adds the Inquiries list here, and later tasks their
-// screens. Every section starts from `reset` and seeds what it reads through `seed`.
+// Sections so far: Contacts (Task 9); the Inquiries list, search, bulk triage and the new-enquiry
+// count (Task 5). Later tasks add their screens. Every section starts from `reset` and seeds what it
+// reads through `seed`; the Inquiries sections also sign in from a fresh browser context.
 const { chromium } = require('playwright');
 const { attach } = require('./serve');
 const { reset, seed, signInStaff, STAFF, PASSWORD } = require('./fixtures');
@@ -37,6 +38,21 @@ const pageErrors = (pg) => {
 };
 const overflow = (pg) => pg.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 const big = async (loc) => { const b = await loc.boundingBox(); return !!b && b.width >= 44 && b.height >= 44; };
+
+// ── Inquiries (Task 5) ──
+// 30 enquiries, created 1 ms apart in this order, so the list (newest first) shows indexes 29..5 on
+// page 1 and 4..0 on page 2. Index 0 carries a legacy status, outside new / in_review / archived.
+// Status by index: 0 legacy_waiting; otherwise i % 3: 0 new, 1 in_review, 2 archived. So 9 are new.
+const INBOX_UNIQUE = 'Zephyrine Quill';
+const INBOX_LEGACY = 'Inbox Legacy Wren';
+const inboxName = (i) => (i === 0 ? INBOX_LEGACY : i === 12 ? INBOX_UNIQUE : `Inbox Case ${String(i + 1).padStart(2, '0')}`);
+const inboxStatus = (i) => (i === 0 ? 'legacy_waiting' : ['new', 'in_review', 'archived'][i % 3]);
+const INBOX = Array.from({ length: 30 }, (_, i) => ({ name: inboxName(i), preferred_date: `2027-09-${String(i + 1).padStart(2, '0')}`, event_type: 'Family', studio_status: inboxStatus(i) }));
+const INBOX_NEW = INBOX.filter((e) => e.studio_status === 'new').length;
+const LABEL = { new: 'New', in_review: 'In review', archived: 'Archived' };
+const statusLabel = (s) => LABEL[s] || s;
+const ROW = /^(Inbox Case \d\d|Zephyrine Quill|Inbox Legacy Wren), /;
+const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).new_enquiries;
 
 (async () => {
   const { base, close } = await attach(root);
@@ -179,6 +195,216 @@ const big = async (loc) => { const b = await loc.boundingBox(); return !!b && b.
       t = await bodyText(pg);
       ok(T('reopened after the revoke: 26 active, 2 ended'), (t.match(/Access active/gi) || []).length === 26 && (t.match(/Access ended/gi) || []).length === 2);
       await pg.getByRole('button', { name: 'Close', exact: true }).last().click();
+    });
+
+
+    // The Inquiries sections each sign in from a fresh browser context, so nothing of an earlier
+    // section's session or cache carries over.
+    const fresh = async () => {
+      const c = await b.newContext({ viewport: { width: w, height: h } }); const p = await c.newPage(); p.setDefaultTimeout(8000);
+      const e = pageErrors(p);
+      const go = async (path) => { await p.evaluate((x) => { history.pushState({}, '', x); window.dispatchEvent(new PopStateEvent('popstate')); }, path); };
+      return { c, p, e, go };
+    };
+    const rows = (p) => p.getByRole('button', { name: ROW });
+    const rowNames = async (p) => (await rows(p).evaluateAll((els) => els.map((el) => el.getAttribute('aria-label') || '')));
+    const waitRows = async (p, n) => { for (let i = 0; i < 100 && (await rows(p).count()) !== n; i++) await p.waitForTimeout(100); };
+    const badgeCount = async (p) => {
+      const dot = p.getByTestId('nav-badge-inquiries');
+      if (!(await dot.count())) return null;
+      const m = /^(\d+) new$/.exec((await dot.first().getAttribute('aria-label')) || '');
+      return m ? Number(m[1]) : NaN;
+    };
+    const waitBadge = async (p, n) => { for (let i = 0; i < 100 && (await badgeCount(p)) !== n; i++) await p.waitForTimeout(100); };
+
+    await section('Inquiries list', async () => {
+      const { c, p, e, go } = await fresh();
+      try {
+        await reset(backend);
+        await signInStaff(p, base);
+        await go('/inquiries');
+        await waitText(p, /No enquiries yet\./);
+        let t = await bodyText(p);
+        ok(T('inquiries: an empty inbox says "No enquiries yet."'), /No enquiries yet\./.test(t) && (await rows(p).count()) === 0, t.slice(0, 300));
+        ok(T('inquiries: no seeded enquiries are listed'), !/Nile Bashir|Astrid Lindqvist|Tentative request/i.test(t), t.slice(0, 300));
+        ok(T('the nav badge is hidden while there are no new enquiries'), (await badgeCount(p)) === null);
+
+        const seeded = await seed(backend, { enquiries: INBOX });
+        await p.reload();
+        await waitRows(p, 25);
+        const page1 = await rowNames(p);
+        const want1 = INBOX.map((x, i) => [x, i]).slice(5).reverse().map(([x]) => `${x.name}, ${statusLabel(x.studio_status)}`);
+        ok(T('the list shows the newest 25 enquiries, each with its triage status'), JSON.stringify(page1) === JSON.stringify(want1), JSON.stringify(page1.slice(0, 4)));
+        t = await bodyText(p);
+        ok(T('a row shows its event and preferred date'), /Family · 30 Sep 2027/.test(t), t.slice(0, 400));
+        ok(T('no 6-state chips or transition labels in the list'), !/Tentative request|Awaiting studio|Awaiting client|Needs a human|Take into review|Flag for a human|Close request/i.test(t), t.slice(0, 400));
+        const next = p.getByRole('button', { name: 'Next page' });
+        if (sn === 'phone') {
+          ok(T('"Next page" is at least 44×44'), await big(next));
+          ok(T('each status filter is at least 44×44'), (await Promise.all(['All', 'New', 'In review', 'Archived'].map((n) => big(p.getByRole('tab', { name: n, exact: true }))))).every(Boolean));
+          ok(T('the search box is at least 44 high'), await big(p.getByRole('textbox', { name: 'Search enquiries' })));
+          ok(T('a row is at least 44×44'), await big(rows(p).first()));
+        }
+        await next.click();
+        await waitRows(p, 5);
+        const page2 = await rowNames(p);
+        ok(T('"Next page" shows the other 5, with the legacy status as stored'), JSON.stringify(page2) === JSON.stringify(['Inbox Case 05, In review', 'Inbox Case 04, New', 'Inbox Case 03, Archived', 'Inbox Case 02, In review', `${INBOX_LEGACY}, legacy_waiting`]), JSON.stringify(page2));
+        ok(T('page 2 offers "First page" and no "Next page"'), (await p.getByRole('button', { name: 'First page' }).count()) === 1 && (await next.count()) === 0);
+
+        // Review Focus 1: the cursor is tied to its status filter. Switching the filter on page 2
+        // must load page 1 of the new filter and never send the old cursor.
+        const sent = [];
+        const watch = (r) => { if (/\/api\/studio\/enquiries\?/.test(r.url())) sent.push(r.url()); };
+        p.on('request', watch);
+        await p.getByRole('tab', { name: 'New', exact: true }).click();
+        await waitRows(p, INBOX_NEW);
+        await p.waitForTimeout(300);
+        p.off('request', watch);
+        const news = await rowNames(p);
+        const wantNew = INBOX.filter((x) => x.studio_status === 'new').map((x) => `${x.name}, New`).reverse();
+        t = await bodyText(p);
+        ok(T('on page 2, switching the filter to "New" shows page 1 of new enquiries'), JSON.stringify(news) === JSON.stringify(wantNew), JSON.stringify(news));
+        ok(T('switching the filter sends no cursor'), sent.length >= 1 && sent.every((u) => /status=new/.test(u) && !/cursor=/.test(u)), JSON.stringify(sent));
+        ok(T('switching the filter shows no error alert'), (await p.getByRole('alert').count()) === 0 && !/Invalid enquiry cursor|Refresh the inbox|Request failed/i.test(t), t.slice(0, 300));
+        await p.getByRole('tab', { name: 'Archived', exact: true }).click();
+        await waitRows(p, 10);
+        ok(T('the Archived filter lists only archived enquiries'), (await rowNames(p)).every((n) => n.endsWith(', Archived')) && (await rows(p).count()) === 10);
+        await p.getByRole('tab', { name: 'All', exact: true }).click();
+        await waitRows(p, 25);
+        ok(T('"All" lists page 1 again'), JSON.stringify(await rowNames(p)) === JSON.stringify(want1));
+
+        // Opening a row shows that enquiry from the backend.
+        await rows(p).first().click();
+        const ref = seeded.enquiries[29].reference;
+        await waitText(p, new RegExp(ref));
+        t = await bodyText(p);
+        ok(T('opening a row shows its reference, email and preferred date'), t.includes(ref) && /enquiry30@example\.test/.test(t) && /30 Sep 2027/.test(t), t.slice(0, 400));
+        ok(T('inquiries: no horizontal overflow'), (await overflow(p)) <= 0, String(await overflow(p)));
+      } finally {
+        ok(T('inquiries list: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    await section('Inquiries search', async () => {
+      const { c, p, e, go } = await fresh();
+      try {
+        await reset(backend);
+        await seed(backend, { enquiries: INBOX });
+        await signInStaff(p, base);
+        await go('/inquiries');
+        await waitRows(p, 25);
+        const box = p.getByRole('textbox', { name: 'Search enquiries' });
+        await box.fill('Zephyrine');
+        await waitRows(p, 1);
+        let names = await rowNames(p);
+        ok(T('search for a unique name finds exactly it'), JSON.stringify(names) === JSON.stringify([`${INBOX_UNIQUE}, New`]), JSON.stringify(names));
+        await box.fill('Wren');
+        await p.getByRole('button', { name: new RegExp(`^${INBOX_LEGACY}, `) }).waitFor({ timeout: 10000 }).catch(() => {});
+        await waitRows(p, 1);
+        names = await rowNames(p);
+        ok(T('search shows "legacy_waiting" for the legacy row'), JSON.stringify(names) === JSON.stringify([`${INBOX_LEGACY}, legacy_waiting`]) && /legacy_waiting/i.test(await bodyText(p)), JSON.stringify(names));
+        await box.fill('nomatchtoken');
+        await waitText(p, /No enquiries match this filter\./);
+        ok(T('a search with no match says "No enquiries match this filter."'), (await rows(p).count()) === 0 && /No enquiries match this filter\./.test(await bodyText(p)));
+        // 29 names hold "Inbox"; a status filter narrows the search too.
+        await box.fill('Inbox');
+        await waitRows(p, 25);
+        ok(T('a broad search pages by offset ("Next page")'), (await p.getByRole('button', { name: 'Next page' }).count()) === 1);
+        await p.getByRole('button', { name: 'Next page' }).click();
+        await waitRows(p, 4);
+        ok(T('search page 2 holds the rest'), (await rows(p).count()) === 4, JSON.stringify(await rowNames(p)));
+        await p.getByRole('tab', { name: 'In review', exact: true }).click();
+        await waitRows(p, 10);
+        names = await rowNames(p);
+        ok(T('a status filter on a search starts again from its first page'), names.length === 10 && names.every((n) => n.endsWith(', In review')), JSON.stringify(names));
+        if (sn === 'phone') {
+          // The backend caps the window at offset 10,000; seeding that many is out of reach here,
+          // so the flag comes from a routed response.
+          await p.route('**/api/studio/operations/enquiries?*', async (route) => {
+            const r = await route.fetch(); const body = await r.json();
+            await route.fulfill({ response: r, json: { ...body, next_offset: null, window_exhausted: true } });
+          });
+          await box.fill('Case');
+          await waitText(p, /Narrow your search/);
+          ok(T('a search past the window says "Narrow your search"'), /Narrow your search/.test(await bodyText(p)));
+          await p.unroute('**/api/studio/operations/enquiries?*');
+        }
+        await p.getByRole('tab', { name: 'All', exact: true }).click();
+        await p.getByRole('button', { name: 'Clear search' }).click();
+        await waitRows(p, 25);
+        ok(T('clearing the search returns to the list'), (await box.inputValue()) === '' && (await rows(p).count()) === 25);
+        ok(T('search: no horizontal overflow'), (await overflow(p)) <= 0, String(await overflow(p)));
+      } finally {
+        ok(T('inquiries search: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    await section('Inquiries bulk triage and the new-enquiry count', async () => {
+      const { c, p, e, go } = await fresh();
+      try {
+        await reset(backend);
+        const seeded = await seed(backend, { enquiries: INBOX });
+        await signInStaff(p, base);
+        const before = await reportedNew();
+        await waitBadge(p, before);
+        ok(T('the nav badge count equals the reporting new_enquiries'), before === INBOX_NEW && (await badgeCount(p)) === before, `badge=${await badgeCount(p)} reported=${before}`);
+        await p.getByLabel('Ask Luma').click();
+        await waitText(p, new RegExp(`${before} new inquiries waiting`));
+        ok(T('the Luma greeting shows the same number'), new RegExp(`${before} new inquiries waiting`).test(await bodyText(p)), (await bodyText(p)).slice(-400));
+        // The studio Luma drawer's close control has no accessible name; loading Site Content afresh
+        // closes it. The no-reload check below starts after this.
+        await p.goto(base + '/content');
+        await waitText(p, new RegExp(`${before} new inquiries waiting`));
+        ok(T('Site Content shows the same number'), new RegExp(`${before} new inquiries waiting`).test(await bodyText(p)), (await bodyText(p)).slice(0, 300));
+
+        await go('/inquiries');
+        await waitRows(p, 25);
+        await p.evaluate(() => { window.__noReload = true; });
+        ok(T('bulk triage: no horizontal overflow'), (await overflow(p)) <= 0, String(await overflow(p)));
+        await p.getByRole('button', { name: 'Select', exact: true }).click();
+        // Three new enquiries on page 1: indexes 27, 24 and 21.
+        const picks = [27, 24, 21];
+        for (const i of picks) await p.getByRole('checkbox', { name: `Select ${INBOX[i].name}` }).click();
+        const checked = await Promise.all(picks.map((i) => p.getByRole('checkbox', { name: `Select ${INBOX[i].name}` }).getAttribute('aria-checked')));
+        ok(T('selected rows are checkboxes with aria-checked="true"'), checked.every((v) => v === 'true'), JSON.stringify(checked));
+        ok(T('the selection count shows'), /3 selected/i.test(await bodyText(p)));
+        if (sn === 'phone') ok(T('a selection checkbox is at least 44×44'), await big(p.getByRole('checkbox', { name: `Select ${INBOX[27].name}` })));
+        // Another session saves one of them first, so its revision is stale.
+        const stale = seeded.enquiries[24];
+        await staff('PATCH', `/api/studio/enquiries/${stale.id}`, { expected_revision: 0, studio_note: 'Changed elsewhere' });
+        await p.getByRole('radio', { name: 'In review', exact: true }).click();
+        let posts = 0;
+        const count = (r) => { if (r.method() === 'POST' && /\/api\/studio\/operations\/bulk-triage$/.test(r.url())) posts++; };
+        p.on('request', count);
+        const apply = p.getByRole('button', { name: 'Apply', exact: true });
+        if (sn === 'phone') ok(T('"Apply" is at least 44×44'), await big(apply));
+        if (sn === 'desktop') await apply.dblclick(); else await apply.click();
+        const results = p.getByTestId('bulk-results');
+        await results.waitFor({ timeout: 10000 }).catch(() => {});
+        await p.waitForTimeout(300);
+        p.off('request', count);
+        const rt = (await results.count()) ? await results.innerText() : '';
+        ok(T('bulk triage shows "Updated" ×2 and "Changed by someone else" ×1'), (rt.match(/Updated/g) || []).length === 2 && (rt.match(/Changed by someone else/g) || []).length === 1, rt);
+        const line = async (i) => { const l = p.getByTestId(`bulk-result-${seeded.enquiries[i].id}`); return (await l.count()) ? l.innerText() : ''; };
+        ok(T('the stale row is the one "Changed by someone else"'), /Changed by someone else/.test(await line(24)) && /Updated/.test(await line(27)) && /Updated/.test(await line(21)), `${await line(27)} | ${await line(24)} | ${await line(21)}`);
+        if (sn === 'desktop') ok(T('a double click on "Apply" sends exactly one request'), posts === 1, `posts=${posts}`);
+        const saved = await staff('GET', `/api/studio/enquiries/${seeded.enquiries[27].id}`);
+        const kept = await staff('GET', `/api/studio/enquiries/${stale.id}`);
+        ok(T('the backend holds the two updates and leaves the stale one new'), saved.studio_status === 'in_review' && kept.studio_status === 'new', `${saved.studio_status} ${kept.studio_status}`);
+        const after = await reportedNew();
+        await waitBadge(p, after);
+        ok(T('the badge drops to the reporting new_enquiries after the bulk triage, without a reload'), after === before - 2 && (await badgeCount(p)) === after && (await p.evaluate(() => window.__noReload === true)), `badge=${await badgeCount(p)} reported=${after}`);
+        for (let i = 0; i < 100 && !(await rowNames(p)).includes(`${INBOX[27].name}, In review`); i++) await p.waitForTimeout(100);
+        ok(T('the list refreshes with the new statuses'), (await rowNames(p)).includes(`${INBOX[27].name}, In review`) && (await rowNames(p)).includes(`${INBOX[24].name}, New`), JSON.stringify((await rowNames(p)).slice(0, 8)));
+        await p.getByLabel('Ask Luma').click();
+        await waitText(p, new RegExp(`${after} new inquiries waiting`));
+        ok(T('the Luma greeting follows the new count'), new RegExp(`${after} new inquiries waiting`).test(await bodyText(p)));
+      } finally {
+        ok(T('inquiries bulk triage: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
     });
 
     ok(`[${sn}] no runtime errors`, errs.length === 0, errs.slice(0, 3).join(' || '));

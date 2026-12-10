@@ -1,15 +1,21 @@
 // Data-layer checks: query keys, the invalidation map, retry policy and identity-rooted keys; the
-// public enquiry mapping and the calendar-date helpers (Task 4); the contacts endpoint module (Task 9).
+// public enquiry mapping and the calendar-date helpers (Task 4); the contacts endpoint module (Task 9);
+// the enquiries, operations and reporting endpoint modules (Task 5).
 // Transpiles the TypeScript modules that import nothing from react-native or expo; needs only `typescript`.
 const ts = require('typescript'), fs = require('fs'), path = require('path'), os = require('os');
 const assert = require('assert');
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'query-'));
-const sources = [['api', 'client'], ['query', 'keys'], ['query', 'invalidation'], ['query', 'retry'], ['query', 'placeholder'], ['api', 'publicEnquiry'], ['data', 'dates'], ['api/studio', 'contacts'], ['query', 'transition']];
+const sources = [['api', 'client'], ['query', 'keys'], ['query', 'invalidation'], ['query', 'retry'], ['query', 'placeholder'], ['api', 'publicEnquiry'], ['data', 'dates'], ['api/studio', 'contacts'], ['query', 'transition'], ['api/studio', 'enquiries'], ['api/studio', 'operations'], ['api/studio', 'reporting']];
 for (const [dir, f] of sources) {
   const src = fs.readFileSync(path.join(__dirname, '../src', dir, f + '.ts'), 'utf8')
-    .replace(/(["'])~\/api\/client\1/g, '"./client"'); // the transpiled files sit side by side
+    .replace(/(["'])~\/api\/client\1/g, '"./client"') // the transpiled files sit side by side
+    .replace(/(["'])~\/query\/QueryProvider\1/g, '"./query-stub"')
+    .replace(/(["'])~\/query\/keys\1/g, '"./keys"').replace(/(["'])~\/state\/session\1/g, '"./session-stub"');
   fs.writeFileSync(path.join(out, f + '.js'), ts.transpileModule(src, { compilerOptions: { module: 'commonjs', target: 'es2020' } }).outputText);
 }
+// reporting.ts's hook needs React; node checks only its request functions, so these stubs stand in.
+fs.writeFileSync(path.join(out, 'query-stub.js'), 'exports.useStudioQuery = () => ({ data: undefined });');
+fs.writeFileSync(path.join(out, 'session-stub.js'), 'exports.useSession = () => ({ api: null });');
 const { ApiError, createApiClient } = require(path.join(out, 'client.js'));
 const { keys, rootedKey } = require(path.join(out, 'keys.js'));
 const { isolatePlaceholder, placeholderIsolator } = require(path.join(out, 'placeholder.js'));
@@ -17,6 +23,9 @@ const enquiry = require(path.join(out, 'publicEnquiry.js'));
 const dates = require(path.join(out, 'dates.js'));
 const contacts = require(path.join(out, 'contacts.js'));
 const { dropOtherIdentities } = require(path.join(out, 'transition.js'));
+const enquiries = require(path.join(out, 'enquiries.js'));
+const operations = require(path.join(out, 'operations.js'));
+const reporting = require(path.join(out, 'reporting.js'));
 // TanStack's own matcher (what invalidateQueries uses) and observer, from the installed query-core.
 const { QueryClient, QueryObserver, keepPreviousData, matchQuery } = require('@tanstack/query-core');
 const { invalidationsFor } = require(path.join(out, 'invalidation.js'));
@@ -186,6 +195,52 @@ const invalidates = (prefix, key) => matchQuery({ queryKey: prefix }, { queryKey
   const probe = `const d=require(${JSON.stringify(path.join(out, 'dates.js'))});console.log(JSON.stringify([d.melbourneToday(),d.calendarLabel('2027-06-14'),d.longDateLabel('2027-06-14'),d.monthGrid('2027-06')]))`;
   const la = JSON.parse(require('child_process').execFileSync(process.execPath, ['-e', probe], { env: { ...process.env, TZ: 'America/Los_Angeles' } }).toString());
   ok('a Los Angeles process gets the same dates', same(la, [dates.melbourneToday(), '14 Jun 2027', 'Monday 14 June 2027', { lead: 1, days: 30 }]), show(la));
+}
+
+// Task 5: the enquiries, operations and reporting modules send exactly the backend's routes,
+// parameters and bodies, and the screen's words never show a raw status code.
+{
+  const calls = [];
+  const api = { request: async (method, p, body) => { calls.push([method, p, body]); return { items: [], next_cursor: null }; }, resetUnauthorized() {} };
+  const last = () => calls[calls.length - 1];
+  const run = async () => {
+    await enquiries.listEnquiries(api, {});
+    ok('listEnquiries() sends GET /api/studio/enquiries', same(last(), ['GET', '/api/studio/enquiries', undefined]), show(last()));
+    await enquiries.listEnquiries(api, { status: 'in_review', cursor: 'abc-_', limit: 25 });
+    ok('listEnquiries passes status, cursor and limit', same(last(), ['GET', '/api/studio/enquiries?status=in_review&cursor=abc-_&limit=25', undefined]), show(last()));
+    await enquiries.getEnquiry(api, 'e/1');
+    ok('getEnquiry sends GET /api/studio/enquiries/{id}, encoded', same(last(), ['GET', '/api/studio/enquiries/e%2F1', undefined]), show(last()));
+    await enquiries.updateEnquiry(api, 'e1', { expected_revision: 3, studio_status: 'archived' });
+    ok('updateEnquiry sends PATCH with expected_revision', same(last(), ['PATCH', '/api/studio/enquiries/e1', { expected_revision: 3, studio_status: 'archived' }]), show(last()));
+    await operations.searchEnquiries(api, { query: 'Ada Lovelace', status: 'new', limit: 25, offset: 50 });
+    ok('searchEnquiries sends GET /api/studio/operations/enquiries with query, status, limit and offset', same(last(), ['GET', '/api/studio/operations/enquiries?query=Ada%20Lovelace&status=new&limit=25&offset=50', undefined]), show(last()));
+    await operations.searchEnquiries(api, { query: 'x' });
+    ok('searchEnquiries leaves out what is not given', same(last(), ['GET', '/api/studio/operations/enquiries?query=x', undefined]), show(last()));
+    const items = [{ id: 'e1', expected_revision: 0 }, { id: 'e2', expected_revision: 4 }];
+    await operations.bulkTriage(api, { studio_status: 'in_review', items });
+    ok('bulkTriage sends POST /api/studio/operations/bulk-triage with each item\'s expected_revision', same(last(), ['POST', '/api/studio/operations/bulk-triage', { studio_status: 'in_review', items }]), show(last()));
+    await reporting.getReporting(api);
+    ok('getReporting sends GET /api/studio/reporting', same(last(), ['GET', '/api/studio/reporting', undefined]), show(last()));
+    await reporting.getDashboard(api);
+    ok('getDashboard sends GET /api/studio/dashboard', same(last(), ['GET', '/api/studio/dashboard', undefined]), show(last()));
+  };
+  pending.push(run());
+  ok('the triage labels are New, In review and Archived', enquiries.statusLabel('new') === 'New' && enquiries.statusLabel('in_review') === 'In review' && enquiries.statusLabel('archived') === 'Archived');
+  ok('an unknown stored status is shown as its raw value', enquiries.statusLabel('legacy_waiting') === 'legacy_waiting' && enquiries.statusLabel('contacted') === 'contacted');
+  ok('the collection names follow the public sheet', enquiries.collectionLabel('signature') === 'Signature' && enquiries.collectionLabel('undecided') === 'Not sure yet' && enquiries.collectionLabel('bespoke') === 'bespoke');
+  const words = operations.OUTCOME_LABELS;
+  ok('each bulk outcome reads in plain words', same(words, { updated: 'Updated', conflict: 'Changed by someone else', not_found: 'Not found', unavailable: 'Temporarily unavailable', authorization_lost: 'Stopped: sign in again', not_attempted: 'Not attempted' }), show(words));
+  ok('a bulk selection holds at most 50', operations.BULK_LIMIT === 50);
+  ok('an enquiry received late on 10 December UTC was received on 11 December in Melbourne', dates.melbourneDate('2026-12-10T14:30:00Z') === '2026-12-11' && dates.melbourneDate('2026-12-10T12:59:00Z') === '2026-12-10', dates.melbourneDate('2026-12-10T14:30:00Z'));
+  const UNAVAILABLE = 'The studio is temporarily unavailable. Please try again.';
+  const load = (status, kind, m) => enquiries.enquiriesLoadMessage(new ApiError(status, kind, m));
+  ok('a list that cannot load shows the retry message when unavailable', load(503, 'unavailable', 'x') === UNAVAILABLE && load(0, 'unavailable', 'x') === UNAVAILABLE && load(502, 'other', 'Request failed (502)') === UNAVAILABLE);
+  ok('a refused cursor (422) never shows the backend\'s message', !/cursor|Refresh the inbox|422/.test(load(422, 'invalid', 'Invalid enquiry cursor. Refresh the inbox.')));
+  ok('a missing enquiry reads "This enquiry is no longer on file."', load(404, 'not_found', 'Enquiry not found.') === 'This enquiry is no longer on file.');
+  ok('other load errors never show a raw status', !/\d{3}|Request failed/.test(load(500, 'other', 'Request failed (500)')) && !/\d{3}/.test(enquiries.enquiriesLoadMessage(new Error('x'))));
+  const bulk = (status, kind, m) => operations.bulkErrorMessage(new ApiError(status, kind, m));
+  ok('a bulk triage that cannot reach the studio shows the retry message', bulk(0, 'unavailable', 'x') === UNAVAILABLE && bulk(503, 'unavailable', 'x') === UNAVAILABLE);
+  ok('a refused bulk triage shows the backend\'s words, never a raw status', bulk(422, 'invalid', 'Select each enquiry once.') === 'Select each enquiry once.' && !/\d{3}|Request failed/.test(bulk(500, 'other', 'Request failed (500)')) && !/\d{3}|Request failed/.test(bulk(422, 'invalid', 'Request failed (422)')));
 }
 
 // Task 9: the contacts endpoint module sends exactly the backend's routes, parameters and bodies.

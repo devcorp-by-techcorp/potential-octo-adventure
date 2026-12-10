@@ -38,7 +38,8 @@ function NavIcon({ item, on, size = 22 }: { item: NavItem; on: boolean; size?: n
     <View>
       <Icon name={item.icon} size={size} color={on ? theme.brand.gold : theme.ink.tertiary} />
       {item.badge ? (
-        <View style={{ position: "absolute", top: -2, right: -4, width: 8, height: 8, borderRadius: 4, backgroundColor: theme.brand.gold, borderWidth: 2, borderColor: theme.surface.raised }} />
+        // The dot shows no number; its label carries the count for assistive technology.
+        <View testID={`nav-badge-${item.name}`} accessibilityLabel={`${item.badge} new`} style={{ position: "absolute", top: -2, right: -4, width: 8, height: 8, borderRadius: 4, backgroundColor: theme.brand.gold, borderWidth: 2, borderColor: theme.surface.raised }} />
       ) : null}
     </View>
   );

@@ -19,6 +19,11 @@ export function melbourneToday(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 }
 
+/** The Melbourne calendar date of an instant (an ISO 8601 timestamp), `YYYY-MM-DD`. */
+export function melbourneDate(instant: string): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(instant));
+}
+
 /** `"2027-06-14"` → `"14 Jun 2027"`. */
 export function calendarLabel(iso: string): string {
   const [y, m, d] = parts(iso);

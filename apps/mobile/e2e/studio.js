@@ -1,6 +1,6 @@
-// Studio: the public enquiry sheet on the real backend (Task 4); then, still on seeded data until
-// Tasks 5–8 replace them, guarded studio transitions → confirmed booking everywhere; then the
-// Contacts clients view on the real backend (Task 9).
+// Studio: the public enquiry sheet on the real backend (Task 4); then a backend enquiry opened in
+// Inquiries (Task 5; Task 6 adds triage and the planning booking); then the Contacts clients view on
+// the real backend (Task 9).
 const { chromium } = require('playwright');
 const { attach } = require('./serve');
 const { reset, seed, STAFF, PASSWORD } = require('./fixtures');
@@ -155,50 +155,30 @@ const pageErrors = (pg) => {
     const nav = async (p) => { await pg.evaluate((p) => { history.pushState({}, '', p); window.dispatchEvent(new PopStateEvent('popstate')); }, p); await pg.waitForTimeout(600); };
     const text = () => bodyText(pg);
     const T = (x) => `[${sn}] ${x}`;
-    const n = (v) => parseInt(String(v).replace(/,/g, ''), 10);
     let t;
     try {
       // ── Public: Begin an enquiry (real backend) ──
       await publicEnquiry(pg, T, sn === 'tablet-land');
 
-      // ── Studio: guarded transitions (seeded until Tasks 5–6; starts from a seeded enquiry,
-      // because the public sheet no longer writes seeded records) ──
+      // ── Studio: Inquiries on the backend (Task 5) ──
+      // The seeded six-state transitions this section held left with the seeded list (Task 5);
+      // Task 6 adds triage and the planning booking here. The dashboard stays seeded until Task 10.
+      await reset(backend);
+      const inbox = await seed(backend, { enquiries: [{ name: 'Nile Bashir', email: 'nile.b@example.test', preferred_date: '2027-05-18', event_type: 'Editorial' }] });
       await nav('/sign-in'); await pg.getByText(/^studio$/i).first().click(); await pg.getByLabel('Email').fill('staff@example.test'); await pg.getByLabel('Password').fill('app-test-password'); await pg.getByText(/^Enter .* portal$/i).click(); await pg.waitForTimeout(700);
       t = await text();
       ok(T('dashboard counts the seeded tentative requests (2) and 6 contacts'), /NEW INQUIRIES\s*2/i.test(t) && /CONTACTS\s*6/i.test(t), t.slice(0, 200));
-      await nav('/finance'); const fin0 = n((((await text()).match(/INVOICED · FY 25.26\s*\$([\d,]+)/i)) || [])[1]);
       await nav('/inquiries');
-      await pg.getByRole('button', { name: /Nile Bashir, Tentative request/ }).click(); await pg.waitForTimeout(300);
+      const nile = pg.getByRole('button', { name: 'Nile Bashir, New' });
+      await nile.waitFor({ timeout: 10000 }).catch(() => {});
+      await nile.click();
+      await waitText(pg, new RegExp(inbox.enquiries[0].reference));
       t = await text();
-      ok(T('the seeded enquiry opens with its email and message'), /nile\.b@gmail\.com/.test(t) && /fine-art editorial session/.test(t));
-      ok(T('only allowed transitions are offered'), /TAKE INTO REVIEW/i.test(t) && /FLAG FOR A HUMAN/i.test(t) && /CLOSE REQUEST/i.test(t) && !/CONFIRM BOOKING/i.test(t));
-      await pg.getByRole('button', { name: /Take into review/i }).click(); await pg.waitForTimeout(300);
-      await pg.getByRole('button', { name: /Confirm booking/i }).click(); await pg.waitForTimeout(300);
-      t = await text();
-      ok(T('confirm is blocked without a linked client'), /A linked client is required — add Nile Bashir to Contacts first/.test(t) && /AWAITING STUDIO/i.test(t));
-      await pg.getByRole('button', { name: /Add to Contacts/i }).click(); await pg.waitForTimeout(300);
-      await pg.getByRole('button', { name: /Confirm booking/i }).click(); await pg.waitForTimeout(400);
-      t = await text();
-      ok(T('confirm creates the booking and records the audit trail'), /Booking confirmed and added to Bookings/.test(t) && /Tentative request → Awaiting studio/.test(t) && /Awaiting studio → Confirmed/.test(t) && /Your booking is confirmed/.test(t), t.slice(-400));
-      ok(T('a confirmed enquiry offers no further transitions'), !/CLOSE REQUEST|FLAG FOR A HUMAN/i.test(t));
-      await nav('/bookings'); t = await text();
-      ok(T('booking is on the schedule, surname-first, confirmed'), /Bashir · Nile/.test(t));
-      await nav('/dashboard'); t = await text();
-      ok(T('dashboard: 1 awaiting review, 7 contacts, 6 active bookings'), /NEW INQUIRIES\s*1/i.test(t) && /CONTACTS\s*7/i.test(t) && /ACTIVE BOOKINGS\s*6/i.test(t), t.slice(0, 200));
-      await nav('/finance'); const fin1 = n((((await text()).match(/INVOICED · FY 25.26\s*\$([\d,]+)/i)) || [])[1]);
-      ok(T('the confirmed booking raises its 30% retainer in Finance'), fin1 - fin0 === 1740, `${fin0} -> ${fin1}`);
-      await nav('/tracker'); ok(T('booking is on the shoot tracker'), /Bashir · Nile/.test(await text()));
-      await nav('/inquiries'); await nav('/dashboard'); await nav('/inquiries');
-      ok(T('enquiry state survives navigation'), (await pg.getByRole('button', { name: /Nile Bashir, Confirmed/ }).count()) === 1);
-      await pg.getByRole('button', { name: /Astrid Lindqvist, Tentative request/ }).click(); await pg.waitForTimeout(300);
-      await pg.getByRole('button', { name: /Close request/i }).click(); await pg.waitForTimeout(300);
-      // The dashboard's seeded activity feed names Astrid Lindqvist; a booking would read "Lindqvist · Astrid".
-      await nav('/dashboard'); t = await text();
-      const noBooking = !/Lindqvist · Astrid/.test(t);
-      await nav('/bookings');
-      ok(T('closing a request creates no booking'), /NEW INQUIRIES\s*0/i.test(t) && /ACTIVE BOOKINGS\s*6/i.test(t) && noBooking && !/Lindqvist · Astrid/.test(await text()), t.slice(0, 200));
-      await nav('/inquiries');
-      ok(T('the closed request shows as Closed'), (await pg.getByRole('button', { name: /Astrid Lindqvist, Closed/ }).count()) === 1);
+      ok(T('a backend enquiry opens with its reference, email and preferred date'), t.includes(inbox.enquiries[0].reference) && /nile\.b@example\.test/.test(t) && /18 May 2027/.test(t), t.slice(-400));
+      ok(T('no six-state transitions, confirm or "Add to Contacts" are offered'), !/TAKE INTO REVIEW|FLAG FOR A HUMAN|CLOSE REQUEST|CONFIRM BOOKING|ADD TO CONTACTS|Audit trail/i.test(t), t.slice(-400));
+      await nav('/dashboard'); await nav('/inquiries');
+      await pg.getByRole('button', { name: 'Nile Bashir, New' }).waitFor({ timeout: 10000 }).catch(() => {});
+      ok(T('the enquiry\'s status survives navigation'), (await pg.getByRole('button', { name: 'Nile Bashir, New' }).count()) === 1);
 
       // ── Contacts: the clients view (real backend, Task 9) ──
       // The Contacts (all) and Partners tabs, add contact, tags, the stage filter and the searches
