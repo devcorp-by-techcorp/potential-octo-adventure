@@ -1074,11 +1074,28 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         if (sn === 'phone') {
           const close = action(p, 'Close');
           ok(T('the booking sheet has a "Close" of at least 44×44'), (await close.count()) === 1 && (await big(close)));
+          // Unsaved detail edits are never dropped by closing the sheet.
+          await locationBox(p).fill('Unsaved place');
+          await close.click();
+          await p.waitForTimeout(400);
+          ok(T('"Close" with unsaved edits keeps the sheet open and says why'), (await locationBox(p).count()) === 1 && (await locationBox(p).inputValue()) === 'Unsaved place'
+            && (await bodyText(p)).includes('Save or discard your changes first.'));
+          await p.getByLabel('Close booking').click({ position: { x: 20, y: 20 } });
+          await p.waitForTimeout(400);
+          ok(T('a scrim tap with unsaved edits keeps the sheet open'), (await locationBox(p).count()) === 1 && (await locationBox(p).inputValue()) === 'Unsaved place');
+          await action(p, 'Discard changes').click();
+          for (let i = 0; i < 30 && (await bodyText(p)).includes('Save or discard your changes first.'); i++) await p.waitForTimeout(100);
+          ok(T('discarding clears the close notice'), !(await bodyText(p)).includes('Save or discard your changes first.'));
           await close.click();
           await bookingRows(p).first().waitFor({ timeout: 10000 }).catch(() => {});
           ok(T('closing the sheet shows the bookings list'), (await locationBox(p).count()) === 0 && (await bookingRows(p).count()) === 2);
         }
         ok(T('booking from an enquiry: no horizontal overflow'), (await overflow(p)) <= 0, String(await overflow(p)));
+        // A link whose id is not a booking id: the backend refuses it (422); no retry can help.
+        await p.goto(`${base}/bookings?id=not-a-booking`);
+        await waitText(p, /This booking link is invalid\./);
+        ok(T('a malformed booking link reads "This booking link is invalid." with no retry'), (await detailText(p)).includes('This booking link is invalid.')
+          && (await detailPane(p).getByRole('button', { name: 'Try again', exact: true }).count()) === 0, await detailText(p));
       } finally {
         ok(T('booking from an enquiry: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
         await c.close();
@@ -1145,9 +1162,78 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         t = await bodyText(p);
         ok(T('a dropped booking save keeps the draft and never claims "saved"'), t.includes(UNAVAILABLE) && !/Booking details saved/.test(t) && (await locationBox(p).inputValue()) === 'Dropped location');
         await p.unroute('**/api/studio/bookings/*');
+        // Review Focus 2: a double-clicked "Save booking details" sends one PATCH (the kept draft, revision 4).
+        const twice = bookingPatches(p);
+        await saveDetails(p).dblclick();
+        await waitText(p, /Booking details saved\./);
+        await p.waitForTimeout(400);
+        twice.stop();
+        held = await staff('GET', `/api/studio/bookings/${id}`);
+        ok(T('a double-clicked "Save booking details" sends one PATCH'), twice.sent.length === 1 && twice.sent[0].expected_revision === 4 && held.revision === 5 && held.location === 'Dropped location'
+          && !(await bodyText(p)).includes(RECONCILE), `patches=${twice.sent.length} ${JSON.stringify(held)}`);
+        // In a browser a real double click selects the label, and RN-web then drops the second
+        // click itself. Two clicks in the same tick, before any re-render, reach the save twice:
+        // only the mutation's own guard stops the second request.
+        await locationBox(p).fill('Same tick place');
+        const sameTick = bookingPatches(p);
+        await saveDetails(p).evaluate((el) => { el.click(); el.click(); });
+        await waitText(p, /Booking details saved\./);
+        await p.waitForTimeout(400);
+        sameTick.stop();
+        held = await staff('GET', `/api/studio/bookings/${id}`);
+        ok(T('two "Save booking details" clicks in the same tick send one PATCH'), sameTick.sent.length === 1 && held.revision === 6 && held.location === 'Same tick place'
+          && !(await bodyText(p)).includes(RECONCILE), `patches=${sameTick.sent.length} revision=${held.revision}`);
         ok(T('booking detail: no horizontal overflow'), (await overflow(p)) <= 0, String(await overflow(p)));
       } finally {
         ok(T('booking detail edits: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    await section('Booking reconcile after a failed refresh', async () => {
+      // After a 409 the booking is re-read. If that read fails, the cached copy is stale: neither
+      // choice, and no stage action, may act on it. The draft is kept throughout.
+      const { c, p, e } = await fresh();
+      try {
+        await reset(backend);
+        const seeded = await seed(backend, { enquiries: [{ name: 'Refresh Ola', preferred_date: '2027-03-09' }], bookings: [{ enquiry: 0, state: 'planning', scheduled_date: '2027-03-09' }] });
+        const id = seeded.bookings[0].id;
+        await signInStaff(p, base);
+        await openBookingById(p, id);
+        await staffNoteBox(p).fill('Draft through a failed refresh');
+        await staff('PATCH', `/api/studio/bookings/${id}`, { expected_revision: 0, staff_note: 'Saved before the refresh' });
+        const isDetail = (url) => new URL(url).pathname === `/api/studio/bookings/${id}`;
+        await p.route(isDetail, (route) => (route.request().method() === 'GET'
+          ? route.fulfill({ status: 503, json: { detail: 'Studio access is temporarily unavailable. Please try again.' } })
+          : route.continue()));
+        await saveDetails(p).click();
+        await waitText(p, /This changed\. Review the latest version\./);
+        const panel = p.getByTestId('reconcile-panel');
+        const retry = panel.getByRole('button', { name: 'Try again', exact: true });
+        await retry.waitFor({ timeout: 15000 }).catch(() => {});
+        let t = (await panel.count()) ? await panel.innerText() : '';
+        ok(T('a failed booking refresh after a 409 shows the load error in the reconcile panel, with "Try again"'), t.includes(UNAVAILABLE) && (await retry.count()) === 1, t);
+        ok(T('a failed booking refresh leaves both reconcile choices disabled'), (await disabled(action(p, KEEP))) && (await disabled(action(p, USE_SAVED))));
+        ok(T('a failed booking refresh keeps the draft'), (await staffNoteBox(p).inputValue()) === 'Draft through a failed refresh');
+        ok(T('a failed booking refresh leaves the stage actions disabled'), (await disabled(action(p, 'Confirm booking'))) && (await disabled(action(p, 'Cancel booking'))));
+        if (sn === 'phone' && (await retry.count())) ok(T('the booking reconcile "Try again" is at least 44×44'), await big(retry));
+        await p.unroute(isDetail);
+        if (await retry.count()) await retry.click();
+        await waitText(p, /Saved before the refresh/);
+        for (let i = 0; i < 50 && (await disabled(action(p, KEEP))); i++) await p.waitForTimeout(100);
+        t = (await panel.count()) ? await panel.innerText() : '';
+        ok(T('"Try again" loads the saved booking and enables both choices'), /Saved before the refresh/.test(t) && /revision 1\b/i.test(t) && !t.includes(UNAVAILABLE)
+          && !(await disabled(action(p, KEEP))) && !(await disabled(action(p, USE_SAVED))), t);
+        ok(T('the booking draft is still kept after the retry'), (await staffNoteBox(p).inputValue()) === 'Draft through a failed refresh');
+        await action(p, KEEP).click();
+        const counter = bookingPatches(p);
+        await saveDetails(p).click();
+        await waitText(p, /Booking details saved\./);
+        counter.stop();
+        const held = await staff('GET', `/api/studio/bookings/${id}`);
+        ok(T('then "Keep my draft" saves the booking against the fresh revision'), counter.sent.length === 1 && counter.sent[0].expected_revision === 1 && held.staff_note === 'Draft through a failed refresh', `${JSON.stringify(counter.sent)} ${JSON.stringify(held)}`);
+      } finally {
+        ok(T('booking reconcile after a failed refresh: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
         await c.close();
       }
     });
@@ -1193,13 +1279,14 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         const move = action(p, 'Move to Selected-gallery preparation');
         await move.waitFor({ timeout: 10000 });
         const twice = bookingPatches(p);
-        await move.dblclick();
+        // Two clicks in the same tick (a real double click's second click is dropped by RN-web).
+        await move.evaluate((el) => { el.click(); el.click(); });
         await waitText(p, /Booking moved to Selected-gallery preparation\./);
         await p.waitForTimeout(400);
         twice.stop();
         held = await staff('GET', `/api/studio/bookings/${rex}`);
         ok(T('a shoot booking moves to "Selected-gallery preparation"'), held.state === 'gallery_preparation' && /Selected-gallery preparation/.test(await detailText(p)), held.state);
-        ok(T('a double-clicked stage move sends one PATCH'), twice.sent.length === 1 && held.revision === 4, `patches=${twice.sent.length} revision=${held.revision}`);
+        ok(T('a double-clicked stage move (two clicks in the same tick) sends one PATCH'), twice.sent.length === 1 && held.revision === 4, `patches=${twice.sent.length} revision=${held.revision}`);
         ok(T('then the next move is "Move to Delivered"'), (await action(p, 'Move to Delivered').count()) === 1);
         // A dropped move never claims the move.
         await p.route('**/api/studio/bookings/*', (route) => (route.request().method() === 'PATCH' ? route.abort('connectionreset') : route.continue()));

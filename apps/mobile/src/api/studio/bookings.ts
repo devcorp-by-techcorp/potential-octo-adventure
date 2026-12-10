@@ -133,7 +133,8 @@ export function isCalendarDate(value: string): boolean {
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
   const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
   const days = mo === 2 ? (leap ? 29 : 28) : [4, 6, 9, 11].includes(mo) ? 30 : 31;
-  return mo >= 1 && mo <= 12 && d >= 1 && d <= days;
+  // Year 0000 is not a date (Python's date.fromisoformat refuses it, so the backend does).
+  return y >= 1 && mo >= 1 && mo <= 12 && d >= 1 && d <= days;
 }
 export const DATE_FORMAT_MESSAGE = "Enter the planned date as YYYY-MM-DD, for example 2027-06-14.";
 
@@ -198,6 +199,13 @@ export function bookingLookupMessage(error: unknown): string {
 const GONE = "This booking is no longer on file.";
 const SESSION_ENDED = "Your session has ended. Sign in again.";
 
+const INVALID_LINK = "This booking link is invalid.";
+
+/** A booking detail the backend refused to read (422: its id is not a booking id). No retry helps. */
+export function bookingLinkInvalid(error: unknown): boolean {
+  return error instanceof ApiError && error.kind === "invalid";
+}
+
 /**
  * What the bookings list or a booking detail that failed to load shows, beside its retry.
  * `cursorList`: the error is from the cursor-paged list, whose only 422 is a refused cursor.
@@ -207,10 +215,14 @@ export function bookingsLoadMessage(error: unknown, { cursorList = false }: { cu
     if (unreachable(error)) return UNAVAILABLE_MESSAGE;
     if (error.kind === "not_found") return GONE;
     if (error.kind === "unauthorized") return SESSION_ENDED;
-    if (error.kind === "invalid" && cursorList) return "This page of bookings is out of date. Start again from the first page.";
+    if (error.kind === "invalid") {
+      return cursorList ? "This page of bookings is out of date. Start again from the first page." : INVALID_LINK;
+    }
   }
   return "Bookings could not be loaded. Please try again.";
 }
+
+const INVALID_DETAILS = "Check the booking details. Use a valid calendar date and stay within the field limits.";
 
 /** What a detail save that failed shows (a 409 shows the reconcile panel instead). Never "saved". */
 export function bookingSaveMessage(error: unknown): string {
@@ -218,7 +230,8 @@ export function bookingSaveMessage(error: unknown): string {
     if (unreachable(error)) return UNAVAILABLE_MESSAGE;
     if (error.kind === "not_found") return GONE;
     if (error.kind === "unauthorized") return SESSION_ENDED;
-    if (error.kind === "invalid") return "Check the booking details. Use a valid calendar date and stay within the field limits.";
+    // The backend's validation words are shown as they are (client.ts joins a 422 list).
+    if (error.kind === "invalid") return error.message && !BARE_STATUS.test(error.message) ? error.message : INVALID_DETAILS;
     if (error.kind === "forbidden" && error.message && !BARE_STATUS.test(error.message)) return error.message;
   }
   return "The booking details could not be saved. Please try again.";

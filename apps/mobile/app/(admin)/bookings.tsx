@@ -58,6 +58,18 @@ export default function Bookings() {
 
   const activeId = chosen ?? (isWide ? rows[0]?.id ?? null : null);
 
+  // Unsaved detail edits are never dropped silently: closing the sheet or opening another booking
+  // waits until they are saved or discarded. While edits are open the shown booking is pinned, so a
+  // filter or page change cannot swap it out from under them.
+  const [dirty, setDirty] = React.useState(false);
+  const [leaveRefused, setLeaveRefused] = React.useState(false);
+  React.useEffect(() => { if (!dirty) setLeaveRefused(false); else if (!chosen && activeId) setChosen(activeId); }, [dirty]);
+  const open = (id: string | null) => {
+    if (dirty && id !== activeId) { setLeaveRefused(true); return; }
+    setChosen(id);
+  };
+  const leaveNotice = leaveRefused ? <Body size={12.5} style={{ color: theme.status.warning }}>Save or discard your changes first.</Body> : null;
+
   const List = (
     <View style={{ flex: isWide ? 1 : undefined, minWidth: 0, gap: 12 }}>
       <Eyebrow>All bookings</Eyebrow>
@@ -72,7 +84,7 @@ export default function Bookings() {
             <Button label={firstPage ? "Try again" : "First page"} variant="ghost" busy={list.isFetching} onPress={() => { if (firstPage) list.refetch(); else goFirst(); }} />
           </View>
         ) : null}
-        {rows.map((b) => <BookingRow key={b.id} b={b} on={isWide && activeId === b.id} onPress={() => setChosen(b.id)} />)}
+        {rows.map((b) => <BookingRow key={b.id} b={b} on={isWide && activeId === b.id} onPress={() => open(b.id)} />)}
         {list.isSuccess && !rows.length ? (
           <Card style={{ padding: 36, alignItems: "center", gap: 6 }}>
             <Display size={19}>{firstPage && !state ? "No bookings yet." : "No bookings match this filter."}</Display>
@@ -95,13 +107,18 @@ export default function Bookings() {
       <ScrollView contentContainerStyle={{ padding: gutter }}>
         <View style={{ flexDirection: "row", gap: space.s5, alignItems: "flex-start" }}>
           {List}
-          {activeId ? <View style={{ flex: 1.1, minWidth: 0 }}><BookingDetail key={activeId} id={activeId} /></View> : null}
+          {activeId ? (
+            <View style={{ flex: 1.1, minWidth: 0, gap: 8 }}>
+              {leaveNotice ? <View accessibilityRole="alert">{leaveNotice}</View> : null}
+              <BookingDetail key={activeId} id={activeId} onDirtyChange={setDirty} />
+            </View>
+          ) : null}
         </View>
       </ScrollView>
     );
   }
 
-  const close = () => setChosen(null);
+  const close = () => open(null);
   return (
     <>
       <ScrollView contentContainerStyle={{ padding: gutter }}>{List}</ScrollView>
@@ -111,13 +128,14 @@ export default function Bookings() {
             <View style={{ alignItems: "center", paddingTop: 10 }}>
               <View style={{ width: 40, height: 4, borderRadius: 2, backgroundColor: theme.border.default }} />
             </View>
-            <View style={{ flexDirection: "row", justifyContent: "flex-end", paddingHorizontal: 8 }}>
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 8, paddingHorizontal: 8, paddingLeft: gutter }}>
+              {leaveNotice ? <View accessibilityRole="alert" style={{ flex: 1, minWidth: 0 }}>{leaveNotice}</View> : null}
               <Pressable onPress={close} accessibilityRole="button" accessibilityLabel="Close" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
                 <Icon name="close" size={18} color={theme.ink.secondary} />
               </Pressable>
             </View>
             <ScrollView contentContainerStyle={{ padding: gutter, paddingTop: 0 }}>
-              {activeId ? <BookingDetail key={activeId} id={activeId} /> : null}
+              {activeId ? <BookingDetail key={activeId} id={activeId} onDirtyChange={setDirty} /> : null}
             </ScrollView>
           </Pressable>
         </Pressable>

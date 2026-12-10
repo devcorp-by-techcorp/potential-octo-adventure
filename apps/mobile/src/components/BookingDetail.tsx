@@ -16,7 +16,7 @@
 import React from "react";
 import { View, Text, TextInput, ActivityIndicator } from "react-native";
 import { useTokens } from "~/theme/useTokens";
-import { Eyebrow, Display, Body, Card, Badge, Button } from "~/components/ui";
+import { Eyebrow, Display, Body, Card, Button } from "~/components/ui";
 import { ReconcilePanel } from "~/components/ReconcilePanel";
 import { ApiError } from "~/api/client";
 import { useSession } from "~/state/session";
@@ -25,7 +25,7 @@ import type { BookingState } from "~/query/keys";
 import { useStudioQuery, useStudioMutation } from "~/query/QueryProvider";
 import { calendarLabel, daysBetween, melbourneDateTime, melbourneToday } from "~/data/dates";
 import {
-  getBooking, updateBooking, stageActions, bookingChanges, bookingSavedSummary, isCalendarDate, bookingsLoadMessage,
+  getBooking, updateBooking, stageActions, bookingChanges, bookingSavedSummary, isCalendarDate, bookingsLoadMessage, bookingLinkInvalid,
   bookingSaveMessage, bookingMoveMessage, BOOKING_STATE_LABELS, DATE_FORMAT_MESSAGE, LOCATION_LIMIT, STAFF_NOTE_LIMIT,
   type BookingDetail as Booking, type BookingBase, type BookingDraft, type BookingUpdate,
 } from "~/api/studio/bookings";
@@ -51,7 +51,11 @@ function countdown(iso: string): string {
 const newer = (cached: Booking | undefined, written: Booking | null): Booking | undefined =>
   written && written.id === cached?.id && written.revision > cached.revision ? written : cached ?? undefined;
 
-export function BookingDetail({ id }: { id: string }) {
+/**
+ * `onDirtyChange` hears whether the booking holds unsaved detail edits (or a conflict being
+ * reconciled), so the screen can refuse to close or switch away from them.
+ */
+export function BookingDetail({ id, onDirtyChange }: { id: string; onDirtyChange?: (dirty: boolean) => void }) {
   const { theme } = useTokens();
   const { api } = useSession();
   const q = useStudioQuery(keys.bookingDetail(id), () => getBooking(api, id));
@@ -66,7 +70,8 @@ export function BookingDetail({ id }: { id: string }) {
         {q.isError ? (
           <View style={{ gap: 10 }}>
             <Alert text={bookingsLoadMessage(q.error)} />
-            <Button label="Try again" variant="ghost" busy={q.isFetching} onPress={() => { q.refetch(); }} />
+            {/* A link the backend refuses (not a booking id) cannot load on a retry. */}
+            {bookingLinkInvalid(q.error) ? null : <Button label="Try again" variant="ghost" busy={q.isFetching} onPress={() => { q.refetch(); }} />}
           </View>
         ) : null}
       </View>
@@ -109,7 +114,7 @@ export function BookingDetail({ id }: { id: string }) {
         </View>
       </Card>
 
-      <Editor key={b.id} saved={b} reload={q.refetch} onWritten={setWritten} />
+      <Editor key={b.id} saved={b} reload={q.refetch} onWritten={setWritten} onDirtyChange={onDirtyChange} />
 
       <Card style={{ padding: 16, gap: 8 }}>
         <Label>History</Label>
@@ -136,10 +141,11 @@ const draftOf = (b: BookingBase): BookingDraft => ({ scheduled_date: b.scheduled
  * unsaved change and no conflict is being reconciled; a failed save keeps the draft and says why,
  * and "Booking details saved." shows only once the backend has saved it.
  */
-function Editor({ saved, reload, onWritten }: {
+function Editor({ saved, reload, onWritten, onDirtyChange }: {
   saved: Booking;
   reload: () => Promise<{ isError: boolean; error: unknown }>;
   onWritten: (b: Booking) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { theme, radius } = useTokens();
   const { api } = useSession();
@@ -196,6 +202,8 @@ function Editor({ saved, reload, onWritten }: {
   };
   const takeSaved = () => { setBase(saved); setDraft(draftOf(saved)); setConflict(null); setNotice(null); };
   const blocked = !clean || !!conflict;
+  React.useEffect(() => { onDirtyChange?.(blocked); }, [blocked, onDirtyChange]);
+  React.useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const changeStage = (to: BookingState) => {
     if (blocked) return;
     const started = move.mutate({ to, revision: saved.revision }, {
@@ -247,10 +255,7 @@ function Editor({ saved, reload, onWritten }: {
       </Card>
 
       <Card style={{ padding: 16, gap: 10 }}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <Label>Booking stage</Label>
-          <Badge label={stageLabel(saved.state)} tone={stageTone(saved.state)} />
-        </View>
+        <Label>Change the stage</Label>
         {blocked ? <Body muted size={12.5}>Save or discard your detail changes before changing the booking stage.</Body> : null}
         {moveNotice && !moveNotice.ok ? <Alert text={moveNotice.text} /> : null}
         {moveNotice && moveNotice.ok ? (
