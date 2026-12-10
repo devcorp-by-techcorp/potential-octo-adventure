@@ -675,12 +675,21 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         await noteBox(p).fill('Kept through a drop');
         const isPatch = (url) => /\/api\/studio\/enquiries\/[^/?]+$/.test(new URL(url).pathname);
         let mode = 'abort';
+        // Each failure is held for 1.5 s first, so a "Changes saved." shown while the save is
+        // still pending (an optimistic claim) is seen by the polling below.
         await p.route(isPatch, async (route) => {
           if (route.request().method() !== 'PATCH') return route.continue();
+          await new Promise((r) => setTimeout(r, 1500));
           if (mode === 'abort') return route.abort('connectionreset');
           return route.fulfill({ status: 503, json: { detail: 'Studio access is temporarily unavailable. Please try again.' } });
         });
+        const neverSaved = async () => {
+          let seen = 0;
+          for (let i = 0; i < 14; i++) { if ((await bodyText(p)).includes(SAVED)) seen++; await p.waitForTimeout(100); }
+          return seen === 0;
+        };
         await saveBtn(p).click();
+        ok(T('while a dropped save is pending, "Changes saved." never shows'), await neverSaved());
         await waitText(p, new RegExp(UNAVAILABLE.replace(/\./g, '\\.')));
         let t = await bodyText(p);
         const alerts = await p.getByRole('alert').allInnerTexts();
@@ -690,7 +699,9 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         ok(T('a dropped save can be retried'), !(await disabled(saveBtn(p))));
         mode = '503';
         await saveBtn(p).click();
-        await p.waitForTimeout(800);
+        ok(T('while a save answered 503 is pending, "Changes saved." never shows'), await neverSaved());
+        await waitText(p, new RegExp(UNAVAILABLE.replace(/\./g, '\\.')));
+        await p.waitForTimeout(300);
         t = await bodyText(p);
         ok(T('a 503 save shows the unavailable message, never a raw status, and keeps the draft'), t.includes(UNAVAILABLE) && !/\b503\b|Request failed/.test(t) && !t.includes(SAVED) && (await noteBox(p).inputValue()) === 'Kept through a drop', t.slice(0, 600));
         let held = await staff('GET', `/api/studio/enquiries/${id}`);
@@ -703,6 +714,100 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         ok(T('retrying once the studio answers saves the draft'), t.includes(SAVED) && !t.includes(UNAVAILABLE) && held.studio_note === 'Kept through a drop' && held.studio_status === 'in_review' && held.studio_revision === 1, JSON.stringify(held));
       } finally {
         ok(T('inquiry save network drop: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    await section('Inquiry reconcile keeps a colleague\'s change', async () => {
+      // "Keep my draft" keeps only what the user changed: a field they never touched takes the
+      // colleague's saved value, so the next save cannot revert it.
+      const { c, p, e, go } = await fresh();
+      try {
+        await reset(backend);
+        const seeded = await seed(backend, { enquiries: [{ name: 'Keep Ivy', preferred_date: '2027-03-03', studio_status: 'legacy_waiting' }, { name: 'Keep Hal', preferred_date: '2027-03-04' }] });
+        const [ivy, hal] = seeded.enquiries;
+        await signInStaff(p, base);
+        await openEnquiry(p, go, 'Keep Hal');
+        await noteBox(p).fill('My note only');
+        await staff('PATCH', `/api/studio/enquiries/${hal.id}`, { expected_revision: 0, studio_status: 'archived' });
+        await saveBtn(p).click();
+        await waitText(p, /This changed\. Review the latest version\./);
+        await p.getByRole('button', { name: KEEP }).waitFor({ timeout: 10000 });
+        for (let i = 0; i < 50 && (await disabled(p.getByRole('button', { name: KEEP }))); i++) await p.waitForTimeout(100);
+        const panelBox = await p.getByTestId('reconcile-panel').boundingBox();
+        const saveBox = await saveBtn(p).boundingBox();
+        ok(T('the reconcile panel sits above "Save changes"'), !!panelBox && !!saveBox && panelBox.y < saveBox.y, `${panelBox && panelBox.y} vs ${saveBox && saveBox.y}`);
+        await p.getByRole('button', { name: KEEP }).click();
+        ok(T('"Keep my draft" takes the colleague\'s status for a field the user never touched'), (await radio(p, 'Archived').getAttribute('aria-checked')) === 'true' && (await noteBox(p).inputValue()) === 'My note only');
+        let counter = patchCounter(p);
+        await saveBtn(p).click();
+        await waitText(p, /Changes saved\./);
+        counter.stop();
+        let held = await staff('GET', `/api/studio/enquiries/${hal.id}`);
+        ok(T('the save after "Keep my draft" sends only the note'), counter.sent.length === 1 && JSON.stringify(counter.sent[0]) === JSON.stringify({ expected_revision: 1, studio_note: 'My note only' }), JSON.stringify(counter.sent));
+        ok(T('the backend holds the colleague\'s Archived and the user\'s note'), held.studio_status === 'archived' && held.studio_note === 'My note only' && held.studio_revision === 2, JSON.stringify(held));
+        // A legacy status: the "Stored as" hint goes once a rebase brings a triage status.
+        await openEnquiry(p, go, 'Keep Ivy');
+        ok(T('a legacy status shows the "Stored as" hint'), /Stored as "legacy_waiting"/.test(await bodyText(p)));
+        await noteBox(p).fill('Legacy note');
+        await staff('PATCH', `/api/studio/enquiries/${ivy.id}`, { expected_revision: 0, studio_status: 'in_review' });
+        await saveBtn(p).click();
+        await waitText(p, /This changed\. Review the latest version\./);
+        for (let i = 0; i < 50 && (await disabled(p.getByRole('button', { name: KEEP }))); i++) await p.waitForTimeout(100);
+        await p.getByRole('button', { name: KEEP }).click();
+        ok(T('after the rebase the stale "Stored as" hint is gone and In review is chosen'), !/Stored as "legacy_waiting"/.test(await bodyText(p)) && (await radio(p, 'In review').getAttribute('aria-checked')) === 'true');
+        counter = patchCounter(p);
+        await saveBtn(p).click();
+        await waitText(p, /Changes saved\./);
+        counter.stop();
+        held = await staff('GET', `/api/studio/enquiries/${ivy.id}`);
+        ok(T('the legacy enquiry keeps the colleague\'s In review and gains the note'), counter.sent.length === 1 && !('studio_status' in counter.sent[0]) && held.studio_status === 'in_review' && held.studio_note === 'Legacy note', `${JSON.stringify(counter.sent)} ${JSON.stringify(held)}`);
+      } finally {
+        ok(T('inquiry reconcile keeps a colleague\'s change: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    await section('Inquiry fresh data and the draft', async () => {
+      // A refetch of the detail (here the one creating the planning booking triggers) replaces the
+      // form only while it holds no unsaved change.
+      const { c, p, e, go } = await fresh();
+      try {
+        await reset(backend);
+        const seeded = await seed(backend, { enquiries: [{ name: 'Fresh Jo', preferred_date: '2027-02-02' }, { name: 'Fresh Kit', preferred_date: '2027-02-03' }] });
+        const [jo, kit] = seeded.enquiries;
+        await signInStaff(p, base);
+        const refetchedTo = async (rev) => { for (let i = 0; i < 80 && !new RegExp(`Revision\\s*${rev}\\b`, 'i').test(await bodyText(p)); i++) await p.waitForTimeout(100); return new RegExp(`Revision\\s*${rev}\\b`, 'i').test(await bodyText(p)); };
+        await openEnquiry(p, go, 'Fresh Kit');
+        await noteBox(p).fill('Unsaved draft');
+        await staff('PATCH', `/api/studio/enquiries/${kit.id}`, { expected_revision: 0, studio_status: 'in_review', studio_note: 'Colleague note' });
+        await createBtn(p).waitFor({ timeout: 10000 });
+        await createBtn(p).click();
+        await openBtn(p).waitFor({ timeout: 10000 }).catch(() => {});
+        const fetched = await refetchedTo(1);
+        ok(T('a refetch while the note holds an unsaved change keeps the draft'), fetched && (await noteBox(p).inputValue()) === 'Unsaved draft', `refetched=${fetched} note=${await noteBox(p).inputValue()}`);
+        await saveBtn(p).click();
+        await waitText(p, /This changed\. Review the latest version\./);
+        const t = await bodyText(p);
+        ok(T('saving that draft opens the reconcile panel, not a silent overwrite'), t.includes(RECONCILE) && !t.includes(SAVED) && (await staff('GET', `/api/studio/enquiries/${kit.id}`)).studio_note === 'Colleague note', t.slice(0, 600));
+        // A draft undone back to what it started from is clean: the form takes the newer version.
+        await openEnquiry(p, go, 'Fresh Jo');
+        await noteBox(p).fill('temporary');
+        await staff('PATCH', `/api/studio/enquiries/${jo.id}`, { expected_revision: 0, studio_status: 'archived' });
+        await createBtn(p).waitFor({ timeout: 10000 });
+        await createBtn(p).click();
+        await openBtn(p).waitFor({ timeout: 10000 }).catch(() => {});
+        await refetchedTo(1);
+        await noteBox(p).fill('');
+        for (let i = 0; i < 30 && (await radio(p, 'Archived').getAttribute('aria-checked')) !== 'true'; i++) await p.waitForTimeout(100);
+        ok(T('an undone draft takes the newer saved version, with nothing to save'), (await radio(p, 'Archived').getAttribute('aria-checked')) === 'true' && (await disabled(saveBtn(p))));
+        await noteBox(p).fill('after');
+        await saveBtn(p).click();
+        await waitText(p, /Changes saved\.|This changed\./);
+        const held = await staff('GET', `/api/studio/enquiries/${jo.id}`);
+        ok(T('and the next save lands on the newer revision'), (await bodyText(p)).includes(SAVED) && held.studio_status === 'archived' && held.studio_note === 'after' && held.studio_revision === 2, JSON.stringify(held));
+      } finally {
+        ok(T('inquiry fresh data and the draft: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
         await c.close();
       }
     });

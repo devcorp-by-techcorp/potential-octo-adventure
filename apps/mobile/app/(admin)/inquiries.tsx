@@ -404,13 +404,16 @@ function Triage({ id, saved, reload }: { id: string; saved: EnquiryDetail; reloa
   const busy = save.isPending;
 
   // A newer saved version (a refetch on focus, after a save, after a 409) replaces the form only
-  // while it holds no unsaved change and no conflict is being reconciled.
+  // while it holds no unsaved change and no conflict is being reconciled. It also runs when a draft
+  // becomes clean again (undone by hand), so the form never sits on an older base with nothing to save.
+  const clean = changes === null;
   React.useEffect(() => {
-    if (conflict || changes) return;
+    // Never step back: right after a save the cached copy can still be the older revision.
+    if (conflict || !clean || saved.studio_revision < base.studio_revision) return;
     setBase(saved);
     setDraft({ status: saved.studio_status, note: saved.studio_note });
-    // Only a new saved version runs this; the draft and conflict are read as they are now.
-  }, [saved]);
+    // The draft and base are read as they are now; only these three should run it.
+  }, [saved, clean, conflict]);
 
   const edit = (next: Partial<TriageDraft>) => { setDraft((d) => ({ ...d, ...next })); setNotice(null); };
   const submit = () => {
@@ -432,43 +435,49 @@ function Triage({ id, saved, reload }: { id: string; saved: EnquiryDetail; reloa
       },
     });
   };
-  const keepDraft = () => { setBase(saved); setConflict(null); setNotice(null); };
+  // Keep only what the user changed: a field still equal to the base they started from takes the
+  // saved value, so the next save cannot revert a colleague's change to it.
+  const keepDraft = () => {
+    setDraft((d) => ({
+      status: d.status === base.studio_status ? saved.studio_status : d.status,
+      note: d.note === base.studio_note ? saved.studio_note : d.note,
+    }));
+    setBase(saved); setConflict(null); setNotice(null);
+  };
   const takeSaved = () => { setBase(saved); setDraft({ status: saved.studio_status, note: saved.studio_note }); setConflict(null); setNotice(null); };
   const legacy = !Object.prototype.hasOwnProperty.call(TRIAGE_LABELS, draft.status);
 
   return (
-    <>
-      <Card style={{ padding: 20, gap: 12 }}>
-        <View>
-          <Eyebrow>Studio triage</Eyebrow>
-          <Body muted size={12.5} style={{ marginTop: 6 }}>Private to the studio. Triage does not confirm a booking, reserve a date or send a reply.</Body>
+    <Card style={{ padding: 20, gap: 12 }}>
+      <View>
+        <Eyebrow>Studio triage</Eyebrow>
+        <Body muted size={12.5} style={{ marginTop: 6 }}>Private to the studio. Triage does not confirm a booking, reserve a date or send a reply.</Body>
+      </View>
+      <Label>Internal status</Label>
+      <View accessibilityRole="radiogroup" accessibilityLabel="Internal status" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+        {STATUSES.map((s) => (
+          <StatusChoice key={s} label={TRIAGE_LABELS[s]} a11yLabel={`Internal status: ${TRIAGE_LABELS[s]}`} on={draft.status === s}
+            disabled={busy} onPress={() => edit({ status: s })} />
+        ))}
+      </View>
+      {legacy ? <Body muted size={12}>{`Stored as "${draft.status}". Choose a status to correct it.`}</Body> : null}
+      <Label>Private studio note</Label>
+      <TextInput value={draft.note} onChangeText={(note) => edit({ note })} editable={!busy} multiline numberOfLines={5} maxLength={NOTE_LIMIT}
+        accessibilityLabel="Private studio note" placeholder="Shared with studio staff only" placeholderTextColor={theme.ink.tertiary}
+        style={{ minHeight: 120, padding: 12, textAlignVertical: "top", borderWidth: 1, borderColor: theme.border.default, borderRadius: radius.xs, backgroundColor: theme.surface.raised, color: theme.ink.primary, fontSize: 15 }} />
+      <Body muted size={12}>{`${grouped(draft.note.length)} / ${grouped(NOTE_LIMIT)}`}</Body>
+      {notice && !notice.saved ? <Alert text={notice.text} /> : null}
+      {notice && notice.saved ? (
+        <View accessibilityLiveRegion="polite">
+          <Body size={13} style={{ color: theme.status.success }}>{notice.text}</Body>
         </View>
-        <Label>Internal status</Label>
-        <View accessibilityRole="radiogroup" accessibilityLabel="Internal status" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-          {STATUSES.map((s) => (
-            <StatusChoice key={s} label={TRIAGE_LABELS[s]} a11yLabel={`Internal status: ${TRIAGE_LABELS[s]}`} on={draft.status === s}
-              disabled={busy} onPress={() => edit({ status: s })} />
-          ))}
-        </View>
-        {legacy ? <Body muted size={12}>{`Stored as "${draft.status}". Choose a status to correct it.`}</Body> : null}
-        <Label>Private studio note</Label>
-        <TextInput value={draft.note} onChangeText={(note) => edit({ note })} editable={!busy} multiline numberOfLines={5} maxLength={NOTE_LIMIT}
-          accessibilityLabel="Private studio note" placeholder="Shared with studio staff only" placeholderTextColor={theme.ink.tertiary}
-          style={{ minHeight: 120, padding: 12, textAlignVertical: "top", borderWidth: 1, borderColor: theme.border.default, borderRadius: radius.xs, backgroundColor: theme.surface.raised, color: theme.ink.primary, fontSize: 15 }} />
-        <Body muted size={12}>{`${grouped(draft.note.length)} / ${grouped(NOTE_LIMIT)}`}</Body>
-        {notice && !notice.saved ? <Alert text={notice.text} /> : null}
-        {notice && notice.saved ? (
-          <View accessibilityLiveRegion="polite">
-            <Body size={13} style={{ color: theme.status.success }}>{notice.text}</Body>
-          </View>
-        ) : null}
-        <Button label="Save changes" onPress={submit} busy={busy} disabled={!changes || !!conflict} />
-      </Card>
+      ) : null}
       {conflict ? (
         <ReconcilePanel busy={conflict.loading} onKeepDraft={keepDraft} onUseSaved={takeSaved}
           savedSummary={conflict.loading ? "Loading the saved version…" : conflict.failed ? enquiriesLoadMessage(conflict.failed) : savedSummary(saved)} />
       ) : null}
-    </>
+      <Button label="Save changes" onPress={submit} busy={busy} disabled={!changes || !!conflict} />
+    </Card>
   );
 }
 
@@ -512,7 +521,7 @@ function PlanningBooking({ enquiryId }: { enquiryId: string }) {
         </>
       ) : (
         <>
-          <Body muted size={12.5}>No booking yet. A planning booking takes the enquiry's date and venue for studio planning; nothing is confirmed with the client.</Body>
+          <Body muted size={12.5}>No booking found. A planning booking takes the enquiry's date and venue for studio planning; nothing is confirmed with the client.</Body>
           <Button label="Create planning booking" onPress={start} busy={create.isPending} />
         </>
       )}
