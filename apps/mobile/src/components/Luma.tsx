@@ -76,7 +76,7 @@ const LumaDrawer: React.FC<{ visible: boolean; onClose: () => void }> = ({ visib
                 <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: 20, color: theme.ink.primary }}>Luma</Text>
                 <Text style={{ fontFamily: "Inter_400Regular", fontSize: 10.5, letterSpacing: 1.4, textTransform: "uppercase", color: theme.ink.tertiary }}>AI concierge</Text>
               </View>
-              <Pressable onPress={onClose} hitSlop={10} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+              <Pressable onPress={onClose} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close Luma" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
                 <Icon name="close" size={20} color={theme.ink.tertiary} />
               </Pressable>
             </View>

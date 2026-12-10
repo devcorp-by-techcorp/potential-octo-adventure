@@ -88,14 +88,17 @@ export function collectionLabel(value: string): string {
 export const UNAVAILABLE_MESSAGE = "The studio is temporarily unavailable. Please try again.";
 export const unreachable = (e: ApiError) => e.kind === "unavailable" || e.status === 502 || e.status === 504;
 
-/** What a list, search or detail that failed to load shows, beside its retry. Never a raw status. */
-export function enquiriesLoadMessage(error: unknown): string {
+/**
+ * What a list, search or detail that failed to load shows, beside its retry. Never a raw status.
+ * `cursorList`: the error is from the cursor-paged list, whose only 422 is a refused cursor.
+ */
+export function enquiriesLoadMessage(error: unknown, { cursorList = false }: { cursorList?: boolean } = {}): string {
   if (error instanceof ApiError) {
     if (unreachable(error)) return UNAVAILABLE_MESSAGE;
     if (error.kind === "not_found") return "This enquiry is no longer on file.";
     if (error.kind === "unauthorized") return "Your session has ended. Sign in again.";
     // A cursor the backend refuses (it is tied to its filter): never its message, only a way back.
-    if (error.kind === "invalid") return "This page of enquiries is out of date. Start again from the first page.";
+    if (error.kind === "invalid" && cursorList) return "This page of enquiries is out of date. Start again from the first page.";
   }
   return "Enquiries could not be loaded. Please try again.";
 }

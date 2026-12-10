@@ -164,7 +164,7 @@ export default function Inquiries() {
       <View style={{ gap: 8 }}>
         {active.isPending ? <Loading label={firstPage ? "Loading enquiries" : "Loading the next page"} /> : null}
         {active.isError ? (
-          <LoadError error={active.error} busy={active.isFetching}
+          <LoadError error={active.error} busy={active.isFetching} cursorList={!searching}
             onRetry={() => { if (firstPage) active.refetch(); else goFirst(); }} retryLabel={firstPage ? "Try again" : "First page"} />
         ) : null}
         {rows.map((r) => (
@@ -370,10 +370,10 @@ function Loading({ label }: { label: string }) {
   );
 }
 
-function LoadError({ error, onRetry, busy, retryLabel }: { error: unknown; onRetry: () => void; busy: boolean; retryLabel: string }) {
+function LoadError({ error, onRetry, busy, retryLabel, cursorList = false }: { error: unknown; onRetry: () => void; busy: boolean; retryLabel: string; cursorList?: boolean }) {
   return (
     <View style={{ width: "100%", gap: 10 }}>
-      <Alert text={enquiriesLoadMessage(error)} />
+      <Alert text={enquiriesLoadMessage(error, { cursorList })} />
       <Button label={retryLabel} variant="ghost" onPress={onRetry} busy={busy} />
     </View>
   );

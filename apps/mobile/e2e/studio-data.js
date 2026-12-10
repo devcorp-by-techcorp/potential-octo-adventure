@@ -346,22 +346,25 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
       try {
         await reset(backend);
         const seeded = await seed(backend, { enquiries: INBOX });
+        // One picked row (index 21) is saved twice before the page loads, so it is at revision 2 and
+        // the bulk body must carry that row's own revision, not a constant.
+        for (const rev of [0, 1]) await staff('PATCH', `/api/studio/enquiries/${seeded.enquiries[21].id}`, { expected_revision: rev, studio_note: `Note ${rev + 1}` });
         await signInStaff(p, base);
+        await p.evaluate(() => { window.__noReload = true; });
         const before = await reportedNew();
         await waitBadge(p, before);
         ok(T('the nav badge count equals the reporting new_enquiries'), before === INBOX_NEW && (await badgeCount(p)) === before, `badge=${await badgeCount(p)} reported=${before}`);
         await p.getByLabel('Ask Luma').click();
         await waitText(p, new RegExp(`${before} new inquiries waiting`));
         ok(T('the Luma greeting shows the same number'), new RegExp(`${before} new inquiries waiting`).test(await bodyText(p)), (await bodyText(p)).slice(-400));
-        // The studio Luma drawer's close control has no accessible name; loading Site Content afresh
-        // closes it. The no-reload check below starts after this.
-        await p.goto(base + '/content');
+        await p.getByRole('button', { name: 'Close Luma' }).click();
+        await p.getByRole('button', { name: 'Close Luma' }).waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+        await go('/content');
         await waitText(p, new RegExp(`${before} new inquiries waiting`));
         ok(T('Site Content shows the same number'), new RegExp(`${before} new inquiries waiting`).test(await bodyText(p)), (await bodyText(p)).slice(0, 300));
 
         await go('/inquiries');
         await waitRows(p, 25);
-        await p.evaluate(() => { window.__noReload = true; });
         ok(T('bulk triage: no horizontal overflow'), (await overflow(p)) <= 0, String(await overflow(p)));
         await p.getByRole('button', { name: 'Select', exact: true }).click();
         // Three new enquiries on page 1: indexes 27, 24 and 21.
@@ -375,8 +378,8 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         const stale = seeded.enquiries[24];
         await staff('PATCH', `/api/studio/enquiries/${stale.id}`, { expected_revision: 0, studio_note: 'Changed elsewhere' });
         await p.getByRole('radio', { name: 'In review', exact: true }).click();
-        let posts = 0;
-        const count = (r) => { if (r.method() === 'POST' && /\/api\/studio\/operations\/bulk-triage$/.test(r.url())) posts++; };
+        let posts = 0; let sentBody = null;
+        const count = (r) => { if (r.method() === 'POST' && /\/api\/studio\/operations\/bulk-triage$/.test(r.url())) { posts++; sentBody = r.postDataJSON(); } };
         p.on('request', count);
         const apply = p.getByRole('button', { name: 'Apply', exact: true });
         if (sn === 'phone') ok(T('"Apply" is at least 44×44'), await big(apply));
@@ -390,6 +393,9 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         const line = async (i) => { const l = p.getByTestId(`bulk-result-${seeded.enquiries[i].id}`); return (await l.count()) ? l.innerText() : ''; };
         ok(T('the stale row is the one "Changed by someone else"'), /Changed by someone else/.test(await line(24)) && /Updated/.test(await line(27)) && /Updated/.test(await line(21)), `${await line(27)} | ${await line(24)} | ${await line(21)}`);
         if (sn === 'desktop') ok(T('a double click on "Apply" sends exactly one request'), posts === 1, `posts=${posts}`);
+        // Each item carries the revision its row showed when selected: 0, 0 (stale since) and 2.
+        const wantItems = picks.map((i) => ({ id: seeded.enquiries[i].id, expected_revision: i === 21 ? 2 : 0 }));
+        ok(T('each bulk item sends its row\'s studio_revision as expected_revision'), !!sentBody && sentBody.studio_status === 'in_review' && JSON.stringify(sentBody.items) === JSON.stringify(wantItems), JSON.stringify(sentBody));
         const saved = await staff('GET', `/api/studio/enquiries/${seeded.enquiries[27].id}`);
         const kept = await staff('GET', `/api/studio/enquiries/${stale.id}`);
         ok(T('the backend holds the two updates and leaves the stale one new'), saved.studio_status === 'in_review' && kept.studio_status === 'new', `${saved.studio_status} ${kept.studio_status}`);
@@ -404,6 +410,114 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
       } finally {
         ok(T('inquiries bulk triage: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
         await c.close();
+      }
+    });
+
+    if (sn === 'desktop') await section('Inquiries selection cap', async () => {
+      // 55 enquiries: 25 + 25 + 5 over three pages. Selecting across pages stops at 50.
+      const { c, p, e, go } = await fresh();
+      try {
+        await reset(backend);
+        const cap = Array.from({ length: 55 }, (_, i) => ({ name: `Cap Case ${String(i + 1).padStart(2, '0')}`, preferred_date: '2027-10-01' }));
+        await seed(backend, { enquiries: cap });
+        await signInStaff(p, base);
+        await go('/inquiries');
+        const boxes = p.getByRole('checkbox', { name: /^Select Cap Case/ });
+        await p.getByRole('button', { name: /^Cap Case 55, / }).waitFor({ timeout: 10000 }).catch(() => {});
+        await p.getByRole('button', { name: 'Select', exact: true }).click();
+        const selectPage = async () => { const n = await boxes.count(); for (let i = 0; i < n; i++) await boxes.nth(i).click(); };
+        await selectPage();
+        await p.getByRole('button', { name: 'Next page' }).click();
+        await p.getByRole('checkbox', { name: 'Select Cap Case 30' }).waitFor({ timeout: 10000 }).catch(() => {});
+        await selectPage();
+        ok(T('selecting across pages stops at "50 selected"'), /50 selected/i.test(await bodyText(p)), (await bodyText(p)).slice(0, 400));
+        await p.getByRole('button', { name: 'Next page' }).click();
+        await p.getByRole('checkbox', { name: 'Select Cap Case 05' }).waitFor({ timeout: 10000 }).catch(() => {});
+        const extra = p.getByRole('checkbox', { name: 'Select Cap Case 05' });
+        await extra.click({ force: true, timeout: 2000 }).catch(() => {});
+        const states = await boxes.evaluateAll((els) => els.map((el) => [el.getAttribute('aria-checked'), el.getAttribute('aria-disabled')]));
+        ok(T('past 50, further rows are disabled and stay unchecked'), states.length === 5 && states.every(([checked, disabled]) => checked === 'false' && disabled === 'true') && /50 selected/i.test(await bodyText(p)), JSON.stringify(states));
+        let body = null;
+        p.on('request', (r) => { if (r.method() === 'POST' && /bulk-triage$/.test(r.url())) body = r.postDataJSON(); });
+        await p.getByRole('radio', { name: 'Archived', exact: true }).click();
+        await p.getByRole('button', { name: 'Apply', exact: true }).click();
+        await p.getByTestId('bulk-results').waitFor({ timeout: 15000 }).catch(() => {});
+        ok(T('the bulk POST carries exactly 50 items'), !!body && body.items.length === 50 && new Set(body.items.map((x) => x.id)).size === 50, body ? String(body.items.length) : 'no request');
+        ok(T('all 50 are updated'), /50 of 50 changed/.test(await bodyText(p)));
+      } finally {
+        ok(T('inquiries selection cap: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    if (sn === 'desktop') await section('Inquiries failure paths', async () => {
+      await reset(backend);
+      await seed(backend, { enquiries: INBOX.slice(20) });
+      // A bulk triage stopped by lost authorization re-reads the session; an ended session goes to sign-in.
+      {
+        const { c, p, e, go } = await fresh();
+        try {
+          await signInStaff(p, base);
+          await go('/inquiries');
+          await waitRows(p, 10);
+          await p.route('**/api/studio/operations/bulk-triage', async (route) => {
+            const items = route.request().postDataJSON().items;
+            await route.fulfill({ json: { results: items.map((x, i) => ({ id: x.id, outcome: i === 0 ? 'authorization_lost' : 'not_attempted' })), authorization_lost: true } });
+          });
+          await p.route('**/api/auth/session', (route) => route.fulfill({ status: 401, json: { detail: 'Your session has expired. Please sign in again.' } }));
+          await p.getByRole('button', { name: 'Select', exact: true }).click();
+          await p.getByRole('checkbox', { name: `Select ${INBOX[29].name}` }).click();
+          await p.getByRole('radio', { name: 'Archived', exact: true }).click();
+          await p.getByRole('button', { name: 'Apply', exact: true }).click();
+          await p.waitForFunction(() => location.pathname === '/sign-in', null, { timeout: 10000 }).catch(() => {});
+          await waitText(p, /Your session has expired/);
+          const where = await p.evaluate(() => location.pathname + location.search);
+          ok(T('authorization_lost re-reads the session and an ended one lands on /sign-in?role=staff with the expiry message'), where === '/sign-in?role=staff' && /Your session has expired\. Please sign in again\./.test(await bodyText(p)), `${where} ${(await bodyText(p)).slice(0, 200)}`);
+        } finally {
+          ok(T('authorization_lost: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+          await c.close();
+        }
+      }
+      // A list that answers 503 shows the alert after its retries; "Try again" recovers.
+      {
+        const { c, p, e, go } = await fresh();
+        try {
+          await signInStaff(p, base);
+          const isList = (url) => new URL(url).pathname === '/api/studio/enquiries';
+          await p.route(isList, (route) => route.fulfill({ status: 503, json: { detail: 'The database is unavailable.' } }));
+          await go('/inquiries');
+          const alert = p.getByRole('alert');
+          await alert.waitFor({ timeout: 15000 }).catch(() => {});
+          const at = (await alert.count()) ? await alert.innerText() : '';
+          ok(T('a list that answers 503 shows the unavailable alert, never the raw status'), at.includes(UNAVAILABLE) && !/503|database/i.test(at), at);
+          await p.unroute(isList);
+          await p.getByRole('button', { name: 'Try again' }).click();
+          await waitRows(p, 10);
+          ok(T('"Try again" loads the list'), (await rows(p).count()) === 10 && (await p.getByRole('alert').count()) === 0);
+        } finally {
+          ok(T('list 503: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+          await c.close();
+        }
+      }
+      // While reporting has not answered, the badge is hidden and the greeting uses the 0 wording.
+      {
+        const { c, p, e } = await fresh();
+        let release = () => {};
+        const held = new Promise((r) => { release = r; });
+        try {
+          await p.route('**/api/studio/reporting', async (route) => { await held; await route.abort().catch(() => {}); });
+          await signInStaff(p, base);
+          await p.waitForTimeout(1500);
+          ok(T('while reporting is unanswered, no badge shows'), (await badgeCount(p)) === null);
+          await p.getByLabel('Ask Luma').click();
+          await waitText(p, /No new inquiries waiting/);
+          ok(T('while reporting is unanswered, the Luma greeting uses the 0 wording'), /No new inquiries waiting/.test(await bodyText(p)));
+        } finally {
+          release();
+          await p.waitForTimeout(200);
+          ok(T('reporting held: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+          await c.close();
+        }
       }
     });
 

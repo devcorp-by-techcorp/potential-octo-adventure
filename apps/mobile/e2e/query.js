@@ -235,7 +235,10 @@ const invalidates = (prefix, key) => matchQuery({ queryKey: prefix }, { queryKey
   const UNAVAILABLE = 'The studio is temporarily unavailable. Please try again.';
   const load = (status, kind, m) => enquiries.enquiriesLoadMessage(new ApiError(status, kind, m));
   ok('a list that cannot load shows the retry message when unavailable', load(503, 'unavailable', 'x') === UNAVAILABLE && load(0, 'unavailable', 'x') === UNAVAILABLE && load(502, 'other', 'Request failed (502)') === UNAVAILABLE);
-  ok('a refused cursor (422) never shows the backend\'s message', !/cursor|Refresh the inbox|422/.test(load(422, 'invalid', 'Invalid enquiry cursor. Refresh the inbox.')));
+  const listLoad = (e) => enquiries.enquiriesLoadMessage(e, { cursorList: true });
+  const refused = new ApiError(422, 'invalid', 'Invalid enquiry cursor. Refresh the inbox.');
+  ok('a refused cursor (422) on the paged list reads "out of date", never the backend\'s message', /out of date/.test(listLoad(refused)) && !/cursor|Refresh the inbox|422/.test(listLoad(refused)), listLoad(refused));
+  ok('a search or detail 422 gets the generic message, not "out of date"', load(422, 'invalid', 'Enter search words or clear the search field.') === 'Enquiries could not be loaded. Please try again.', load(422, 'invalid', 'x'));
   ok('a missing enquiry reads "This enquiry is no longer on file."', load(404, 'not_found', 'Enquiry not found.') === 'This enquiry is no longer on file.');
   ok('other load errors never show a raw status', !/\d{3}|Request failed/.test(load(500, 'other', 'Request failed (500)')) && !/\d{3}/.test(enquiries.enquiriesLoadMessage(new Error('x'))));
   const bulk = (status, kind, m) => operations.bulkErrorMessage(new ApiError(status, kind, m));
