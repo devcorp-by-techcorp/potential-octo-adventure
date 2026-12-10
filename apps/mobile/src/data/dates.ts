@@ -24,6 +24,14 @@ export function melbourneDate(instant: string): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(instant));
 }
 
+/** An instant as a Melbourne date and time: `"2026-12-10T14:30:00Z"` → `"11 Dec 2026, 1:30 am"`. */
+export function melbourneDateTime(instant: string): string {
+  const clock = new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Melbourne", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(instant));
+  const [, hh = "0", minute = "00"] = /(\d{1,2})\D+(\d{2})/.exec(clock) ?? [];
+  const hour = Number(hh) % 24;
+  return `${calendarLabel(melbourneDate(instant))}, ${hour % 12 || 12}:${minute} ${hour < 12 ? "am" : "pm"}`;
+}
+
 /** `"2027-06-14"` → `"14 Jun 2027"`. */
 export function calendarLabel(iso: string): string {
   const [y, m, d] = parts(iso);

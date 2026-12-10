@@ -6,28 +6,39 @@
  * offset. Select mode changes the status of up to 50 enquiries at once (bulk triage), each with its
  * own outcome. A stored legacy status is shown as it is, so staff can correct it.
  *
- * Trimmed in step 2 (plan Task 5): the six-state enquiry machine's labels, tones and chips in the
- * list, and the "N tentative requests" wording. The detail is read-only here; triage, the private
- * note and the planning booking come with plan Task 6.
+ * The detail (plan Task 6) shows every enquiry field, saves triage (the internal status and a
+ * private note) against the revision the draft started from, reconciles a stale save (409) with
+ * ReconcilePanel, and creates or opens the enquiry's planning booking.
+ *
+ * Trimmed in step 2: the six-state enquiry machine's labels, tones and chips in the list, and the
+ * "N tentative requests" wording (Task 5); the six-state transitions, audit trail, "Client sees",
+ * the linked client and "Add to Contacts" in the detail (Tasks 5 and 6).
  */
 import React from "react";
 import { View, Text, ScrollView, Pressable, TextInput, ActivityIndicator } from "react-native";
-import { useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useTokens } from "~/theme/useTokens";
 import { useResponsive } from "~/hooks/useResponsive";
 import { Eyebrow, Display, Body, Card, Badge, Button } from "~/components/ui";
 import { Icon } from "~/components/Icon";
 import { KidsOverview } from "~/components/KidsOverview";
+import { ReconcilePanel } from "~/components/ReconcilePanel";
+import { ApiError } from "~/api/client";
 import { useSession } from "~/state/session";
 import { readSession } from "~/api/auth";
 import { keys } from "~/query/keys";
 import type { TriageStatus } from "~/query/keys";
 import { useStudioQuery, useStudioMutation } from "~/query/QueryProvider";
-import { calendarLabel, melbourneDate } from "~/data/dates";
+import { calendarLabel, melbourneDate, melbourneDateTime } from "~/data/dates";
 import {
-  listEnquiries, getEnquiry, statusLabel, collectionLabel, enquiriesLoadMessage, TRIAGE_LABELS,
-  type EnquirySummary,
+  listEnquiries, getEnquiry, updateEnquiry, statusLabel, collectionLabel, enquiriesLoadMessage, triageChanges, savedSummary,
+  triageSaveMessage, TRIAGE_LABELS, NOTE_LIMIT,
+  type EnquirySummary, type EnquiryDetail, type TriageBase, type TriageDraft, type TriageUpdate,
 } from "~/api/studio/enquiries";
+import {
+  listBookings, createBooking, bookingForEnquiry, createBookingMessage, bookingLookupMessage, BOOKING_LOOKUP_LIMIT,
+  type BookingSummary,
+} from "~/api/studio/bookings";
 import {
   searchEnquiries, bulkTriage, bulkErrorMessage, OUTCOME_LABELS, BULK_LIMIT,
   type BulkOutcome, type BulkTriageBody,
@@ -232,11 +243,12 @@ function FilterTab({ label, on, onPress }: { label: string; on: boolean; onPress
   );
 }
 
-function StatusChoice({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
+function StatusChoice({ label, a11yLabel, on, disabled = false, onPress }: { label: string; a11yLabel?: string; on: boolean; disabled?: boolean; onPress: () => void }) {
   const { theme } = useTokens();
   return (
-    <Pressable onPress={onPress} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ checked: on }} aria-checked={on}
-      style={{ minHeight: 44, paddingHorizontal: 14, justifyContent: "center", borderRadius: 9999, borderWidth: 1, borderColor: on ? theme.brand.gold : theme.border.default, backgroundColor: on ? theme.brand.gold : theme.surface.raised }}>
+    <Pressable onPress={disabled ? undefined : onPress} disabled={disabled} accessibilityRole="radio" accessibilityLabel={a11yLabel ?? label}
+      accessibilityState={{ checked: on, disabled }} aria-checked={on}
+      style={{ minHeight: 44, minWidth: 44, paddingHorizontal: 14, justifyContent: "center", alignItems: "center", opacity: disabled ? 0.6 : 1, borderRadius: 9999, borderWidth: 1, borderColor: on ? theme.brand.gold : theme.border.default, backgroundColor: on ? theme.brand.gold : theme.surface.raised }}>
       <Text style={{ fontFamily: "Inter_600SemiBold", fontSize: 11.5, letterSpacing: 0.4, color: on ? theme.ink.inverse : theme.ink.secondary }}>{label}</Text>
     </Pressable>
   );
@@ -301,7 +313,10 @@ function BulkOutcomes({ outcome, onDismiss }: { outcome: Outcome; onDismiss: () 
   );
 }
 
-/** The enquiry, read from the backend. Triage and booking arrive with plan Task 6. */
+/**
+ * The enquiry from the backend, its triage (internal status and private note, saved against the
+ * revision the draft started from) and its planning booking.
+ */
 function EnquiryReader({ id, twoPanel, onBack }: { id: string; twoPanel: boolean; onBack: () => void }) {
   const { theme } = useTokens();
   const { fs } = useResponsive();
@@ -310,9 +325,13 @@ function EnquiryReader({ id, twoPanel, onBack }: { id: string; twoPanel: boolean
   const e = q.data;
   const facts: [string, string][] = [];
   if (e) {
-    facts.push(["Preferred date", calendarLabel(e.preferred_date)], ["Session", e.event_type], ["Email", e.email], ["Phone", e.phone || "Not supplied"]);
-    if (e.venue) facts.push(["Venue", e.venue]);
-    facts.push(["Collection", collectionLabel(e.collection)]);
+    facts.push(
+      ["Preferred date", calendarLabel(e.preferred_date)], ["Session", e.event_type], ["Email", e.email], ["Phone", e.phone || "Not supplied"],
+      ["Venue", e.venue || "Not supplied"], ["Collection", collectionLabel(e.collection)], ["Consent", e.consent ? "Given" : "Not given"],
+      ["Received", melbourneDateTime(e.created_at)],
+      ["Last studio update", e.studio_updated_at ? melbourneDateTime(e.studio_updated_at) : "No studio updates yet"],
+      ["Revision", String(e.studio_revision)],
+    );
   }
   return (
     <View style={{ flex: 1, minWidth: 0, gap: 12, width: twoPanel ? undefined : "100%" }}>
@@ -323,35 +342,182 @@ function EnquiryReader({ id, twoPanel, onBack }: { id: string; twoPanel: boolean
         </Pressable>
       ) : null}
       {q.isPending ? <Loading label="Loading enquiry" /> : null}
-      {q.isError ? <LoadError error={q.error} onRetry={() => { q.refetch(); }} busy={q.isFetching} retryLabel="Try again" /> : null}
+      {q.isError && !e ? <LoadError error={q.error} onRetry={() => { q.refetch(); }} busy={q.isFetching} retryLabel="Try again" /> : null}
       {e ? (
-        <Card style={{ padding: 24 }}>
-          <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Label>{`Received ${calendarLabel(melbourneDate(e.created_at))} · ${e.reference}`}</Label>
-              <Display size={26} style={{ marginTop: 6 }}>{e.name}</Display>
-              <Text selectable style={{ fontFamily: "JetBrainsMono_400Regular", fontSize: 11, color: theme.ink.tertiary, marginTop: 4 }}>{e.email}</Text>
-            </View>
-            <Badge label={statusLabel(e.studio_status)} tone={tone(e.studio_status)} />
-          </View>
-          <View style={{ height: 1, backgroundColor: theme.border.subtle, marginVertical: 18 }} />
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 16 }}>
-            {facts.map(([k, v]) => (
-              <View key={k} style={{ minWidth: 140, flexGrow: 1 }}>
-                <Label>{k}</Label>
-                <Text style={{ fontFamily: "Inter_400Regular", fontSize: 13, color: theme.brand.gold, marginTop: 3 }}>{v}</Text>
+        <>
+          <Card style={{ padding: 24 }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Label>{`Received ${calendarLabel(melbourneDate(e.created_at))} · ${e.reference}`}</Label>
+                <Display size={26} style={{ marginTop: 6 }}>{e.name}</Display>
+                <Text selectable style={{ fontFamily: "JetBrainsMono_400Regular", fontSize: 11, color: theme.ink.tertiary, marginTop: 4 }}>{e.email}</Text>
               </View>
-            ))}
-          </View>
-          {e.message ? (
-            <>
-              <View style={{ height: 1, backgroundColor: theme.border.subtle, marginVertical: 18 }} />
-              <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: fs(17), lineHeight: fs(17) * 1.55, color: theme.ink.primary }}>{e.message}</Text>
-            </>
-          ) : null}
-        </Card>
+              <Badge label={statusLabel(e.studio_status)} tone={tone(e.studio_status)} />
+            </View>
+            <View style={{ height: 1, backgroundColor: theme.border.subtle, marginVertical: 18 }} />
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 16 }}>
+              {facts.map(([k, v]) => (
+                <View key={k} style={{ minWidth: 140, flexGrow: 1 }}>
+                  <Label>{k}</Label>
+                  <Text style={{ fontFamily: "Inter_400Regular", fontSize: 13, color: theme.brand.gold, marginTop: 3 }}>{v}</Text>
+                </View>
+              ))}
+            </View>
+            {e.message ? (
+              <>
+                <View style={{ height: 1, backgroundColor: theme.border.subtle, marginVertical: 18 }} />
+                <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: fs(17), lineHeight: fs(17) * 1.55, color: theme.ink.primary }}>{e.message}</Text>
+              </>
+            ) : null}
+          </Card>
+          <Triage id={id} saved={e} reload={q.refetch} />
+          <PlanningBooking enquiryId={id} />
+        </>
       ) : null}
     </View>
+  );
+}
+
+/** "2000" -> "2,000", without Intl (Hermes). */
+const grouped = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
+interface Conflict { loading: boolean; failed: unknown }
+
+/**
+ * Triage: the internal status and the private note. The draft is saved against the revision it
+ * started from (`expected_revision`). Fresh data from the backend replaces the form only while it
+ * holds no unsaved change. A 409 keeps the draft and shows the reconcile panel; a failed save keeps
+ * the draft and says why, and "Changes saved." shows only once the backend has saved it.
+ */
+function Triage({ id, saved, reload }: { id: string; saved: EnquiryDetail; reload: () => Promise<{ isError: boolean; error: unknown }> }) {
+  const { theme, radius } = useTokens();
+  const { api } = useSession();
+  const [base, setBase] = React.useState<TriageBase>(saved);
+  const [draft, setDraft] = React.useState<TriageDraft>({ status: saved.studio_status, note: saved.studio_note });
+  const [conflict, setConflict] = React.useState<Conflict | null>(null);
+  const [notice, setNotice] = React.useState<{ saved: boolean; text: string } | null>(null);
+  const changes = triageChanges(base, draft);
+  const save = useStudioMutation(
+    (body: TriageUpdate) => updateEnquiry(api, id, body),
+    () => ({ kind: "triageSave", enquiryId: id })
+  );
+  const busy = save.isPending;
+
+  // A newer saved version (a refetch on focus, after a save, after a 409) replaces the form only
+  // while it holds no unsaved change and no conflict is being reconciled.
+  React.useEffect(() => {
+    if (conflict || changes) return;
+    setBase(saved);
+    setDraft({ status: saved.studio_status, note: saved.studio_note });
+    // Only a new saved version runs this; the draft and conflict are read as they are now.
+  }, [saved]);
+
+  const edit = (next: Partial<TriageDraft>) => { setDraft((d) => ({ ...d, ...next })); setNotice(null); };
+  const submit = () => {
+    if (!changes || conflict) return;
+    setNotice(null);
+    save.mutate(changes, {
+      onSuccess: (result) => {
+        setBase(result);
+        setDraft({ status: result.studio_status, note: result.studio_note });
+        setNotice({ saved: true, text: "Changes saved." });
+      },
+      onError: (error) => {
+        if (error instanceof ApiError && error.kind === "conflict") {
+          setConflict({ loading: true, failed: null });
+          reload().then((r) => setConflict((c) => (c ? { loading: false, failed: r.isError ? r.error : null } : c)));
+        } else {
+          setNotice({ saved: false, text: triageSaveMessage(error) });
+        }
+      },
+    });
+  };
+  const keepDraft = () => { setBase(saved); setConflict(null); setNotice(null); };
+  const takeSaved = () => { setBase(saved); setDraft({ status: saved.studio_status, note: saved.studio_note }); setConflict(null); setNotice(null); };
+  const legacy = !Object.prototype.hasOwnProperty.call(TRIAGE_LABELS, draft.status);
+
+  return (
+    <>
+      <Card style={{ padding: 20, gap: 12 }}>
+        <View>
+          <Eyebrow>Studio triage</Eyebrow>
+          <Body muted size={12.5} style={{ marginTop: 6 }}>Private to the studio. Triage does not confirm a booking, reserve a date or send a reply.</Body>
+        </View>
+        <Label>Internal status</Label>
+        <View accessibilityRole="radiogroup" accessibilityLabel="Internal status" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          {STATUSES.map((s) => (
+            <StatusChoice key={s} label={TRIAGE_LABELS[s]} a11yLabel={`Internal status: ${TRIAGE_LABELS[s]}`} on={draft.status === s}
+              disabled={busy} onPress={() => edit({ status: s })} />
+          ))}
+        </View>
+        {legacy ? <Body muted size={12}>{`Stored as "${draft.status}". Choose a status to correct it.`}</Body> : null}
+        <Label>Private studio note</Label>
+        <TextInput value={draft.note} onChangeText={(note) => edit({ note })} editable={!busy} multiline numberOfLines={5} maxLength={NOTE_LIMIT}
+          accessibilityLabel="Private studio note" placeholder="Shared with studio staff only" placeholderTextColor={theme.ink.tertiary}
+          style={{ minHeight: 120, padding: 12, textAlignVertical: "top", borderWidth: 1, borderColor: theme.border.default, borderRadius: radius.xs, backgroundColor: theme.surface.raised, color: theme.ink.primary, fontSize: 15 }} />
+        <Body muted size={12}>{`${grouped(draft.note.length)} / ${grouped(NOTE_LIMIT)}`}</Body>
+        {notice && !notice.saved ? <Alert text={notice.text} /> : null}
+        {notice && notice.saved ? (
+          <View accessibilityLiveRegion="polite">
+            <Body size={13} style={{ color: theme.status.success }}>{notice.text}</Body>
+          </View>
+        ) : null}
+        <Button label="Save changes" onPress={submit} busy={busy} disabled={!changes || !!conflict} />
+      </Card>
+      {conflict ? (
+        <ReconcilePanel busy={conflict.loading} onKeepDraft={keepDraft} onUseSaved={takeSaved}
+          savedSummary={conflict.loading ? "Loading the saved version…" : conflict.failed ? enquiriesLoadMessage(conflict.failed) : savedSummary(saved)} />
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * The planning booking: "Open booking" when the bookings list (newest updated first, one page of
+ * 100) holds one made from this enquiry, otherwise "Create planning booking". The create is
+ * idempotent, so a booking the capped list missed is returned, not duplicated.
+ */
+function PlanningBooking({ enquiryId }: { enquiryId: string }) {
+  const { api } = useSession();
+  const router = useRouter();
+  const params = { order: "updated" as const, limit: BOOKING_LOOKUP_LIMIT };
+  const lookup = useStudioQuery(keys.bookingList(params), () => listBookings(api, params));
+  const [made, setMade] = React.useState<BookingSummary | null>(null);
+  const [error, setError] = React.useState("");
+  const create = useStudioMutation(
+    (eid: string) => createBooking(api, eid),
+    (eid) => ({ kind: "createBooking", enquiryId: eid })
+  );
+  const found = made ?? bookingForEnquiry(lookup.data, enquiryId);
+  const start = () => {
+    setError("");
+    create.mutate(enquiryId, { onSuccess: (b) => setMade(b), onError: (e) => setError(createBookingMessage(e)) });
+  };
+  const open = (b: BookingSummary) => router.push({ pathname: "/(admin)/bookings", params: { id: b.id } });
+
+  return (
+    <Card style={{ padding: 20, gap: 12 }}>
+      <Eyebrow>Planning booking</Eyebrow>
+      {found ? (
+        <>
+          <Body muted size={12.5}>{`${found.reference} has a booking. Planning bookings are not confirmed with the client.`}</Body>
+          <Button label="Open booking" icon="arrow" onPress={() => open(found)} />
+        </>
+      ) : lookup.isPending ? (
+        <Loading label="Checking for a booking" />
+      ) : lookup.isError ? (
+        <>
+          <Alert text={bookingLookupMessage(lookup.error)} />
+          <Button label="Check again" variant="ghost" busy={lookup.isFetching} onPress={() => { lookup.refetch(); }} />
+        </>
+      ) : (
+        <>
+          <Body muted size={12.5}>No booking yet. A planning booking takes the enquiry's date and venue for studio planning; nothing is confirmed with the client.</Body>
+          <Button label="Create planning booking" onPress={start} busy={create.isPending} />
+        </>
+      )}
+      {error && !found ? <Alert text={error} /> : null}
+    </Card>
   );
 }
 

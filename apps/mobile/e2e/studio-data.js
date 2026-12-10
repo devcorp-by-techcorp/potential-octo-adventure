@@ -1,7 +1,8 @@
 // Studio data: the step-2 studio screens on real backend data, at phone and desktop widths.
 // Sections so far: Contacts (Task 9); the Inquiries list, search, bulk triage and the new-enquiry
-// count (Task 5). Later tasks add their screens. Every section starts from `reset` and seeds what it
-// reads through `seed`; the Inquiries sections also sign in from a fresh browser context.
+// count (Task 5); the inquiry detail: triage save, conflict reconcile, a dropped save and the
+// planning booking (Task 6). Later tasks add their screens. Every section starts from `reset` and
+// seeds what it reads through `seed`; the Inquiries sections also sign in from a fresh browser context.
 const { chromium } = require('playwright');
 const { attach } = require('./serve');
 const { reset, seed, signInStaff, STAFF, PASSWORD } = require('./fixtures');
@@ -518,6 +519,300 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
           ok(T('reporting held: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
           await c.close();
         }
+      }
+    });
+
+    // ── Inquiry detail: triage, conflict reconcile and the planning booking (Task 6) ──
+    // Each section seeds its own enquiries and signs in from a fresh context. The detail's status
+    // radios are named "Internal status: <status>", apart from the bulk triage radios.
+    const radio = (p, label) => p.getByRole('radio', { name: `Internal status: ${label}`, exact: true });
+    const noteBox = (p) => p.getByRole('textbox', { name: 'Private studio note' });
+    const saveBtn = (p) => p.getByRole('button', { name: 'Save changes', exact: true });
+    const createBtn = (p) => p.getByRole('button', { name: 'Create planning booking', exact: true });
+    const openBtn = (p) => p.getByRole('button', { name: 'Open booking', exact: true });
+    const RECONCILE = 'This changed. Review the latest version.';
+    const KEEP = 'Keep my draft against the latest';
+    const USE_SAVED = 'Use the saved version';
+    const SAVED = 'Changes saved.';
+    const openEnquiry = async (p, go, name) => {
+      await go('/inquiries');
+      const row = p.getByRole('button', { name: new RegExp(`^${name}, `) });
+      await row.waitFor({ timeout: 10000 });
+      await row.click();
+      await noteBox(p).waitFor({ timeout: 10000 });
+    };
+    const disabled = async (loc) => (await loc.getAttribute('aria-disabled')) === 'true';
+    const patchCounter = (p) => {
+      const sent = [];
+      const on = (r) => { if (r.method() === 'PATCH' && /\/api\/studio\/enquiries\/[^/?]+$/.test(r.url())) sent.push(r.postDataJSON()); };
+      p.on('request', on);
+      return { sent, stop: () => p.off('request', on) };
+    };
+    const bookingsFor = async (enquiryId) => (await staff('GET', '/api/studio/bookings?limit=100')).items.filter((x) => x.source_enquiry_id === enquiryId);
+
+    await section('Inquiry triage save', async () => {
+      const { c, p, e, go } = await fresh();
+      try {
+        await reset(backend);
+        const seeded = await seed(backend, { enquiries: [{ name: 'Triage Ada', preferred_date: '2027-06-14', event_type: 'Portrait' }] });
+        const id = seeded.enquiries[0].id;
+        await signInStaff(p, base);
+        await openEnquiry(p, go, 'Triage Ada');
+        let t = await bodyText(p);
+        ok(T('detail: reference, email, preferred date, event and collection'), t.includes(seeded.enquiries[0].reference) && /enquiry1@example\.test/.test(t) && /14 Jun 2027/.test(t) && /Portrait/.test(t) && /Signature/.test(t), t.slice(0, 600));
+        ok(T('detail: phone and venue read "Not supplied", consent "Given"'), /Phone\s*Not supplied/i.test(t) && /Venue\s*Not supplied/i.test(t) && /Consent\s*Given/i.test(t), t.slice(0, 600));
+        ok(T('detail: no studio update yet, revision 0'), /Last studio update\s*No studio updates yet/i.test(t) && /Revision\s*0\b/i.test(t), t.slice(0, 600));
+        ok(T('detail: the internal status shows the stored one'), (await radio(p, 'New').getAttribute('aria-checked')) === 'true' && (await radio(p, 'In review').getAttribute('aria-checked')) === 'false');
+        ok(T('"Save changes" is disabled until something changes'), await disabled(saveBtn(p)));
+        if (sn === 'phone') {
+          ok(T('each internal status choice is at least 44×44'), (await Promise.all(['New', 'In review', 'Archived'].map((n) => big(radio(p, n))))).every(Boolean));
+          ok(T('"Save changes" is at least 44×44'), await big(saveBtn(p)));
+        }
+        const note = 'Called back; wants a June date.';
+        await radio(p, 'In review').click();
+        await noteBox(p).fill(note);
+        ok(T('the chosen status is aria-checked'), (await radio(p, 'In review').getAttribute('aria-checked')) === 'true' && (await radio(p, 'New').getAttribute('aria-checked')) === 'false');
+        ok(T('the note shows a character counter'), (await bodyText(p)).includes(`${note.length} / 2,000`), (await bodyText(p)).slice(0, 800));
+        // Review Focus 2: a double click on "Save changes" sends exactly one PATCH.
+        const counter = patchCounter(p);
+        await saveBtn(p).dblclick();
+        await waitText(p, /Changes saved\./);
+        await p.waitForTimeout(400); // room for a second request, if one were sent
+        counter.stop();
+        t = await bodyText(p);
+        ok(T('a triage save shows "Changes saved."'), t.includes(SAVED), t.slice(0, 600));
+        ok(T('a double click on "Save changes" sends exactly one PATCH'), counter.sent.length === 1, `patches=${counter.sent.length}`);
+        ok(T('the PATCH sends expected_revision (studio_revision), the status and the note'), counter.sent.length >= 1 && JSON.stringify(counter.sent[0]) === JSON.stringify({ expected_revision: 0, studio_status: 'in_review', studio_note: note }), JSON.stringify(counter.sent));
+        const held = await staff('GET', `/api/studio/enquiries/${id}`);
+        ok(T('the backend holds the status and the note at revision 1'), held.studio_status === 'in_review' && held.studio_note === note && held.studio_revision === 1, JSON.stringify(held));
+        await waitText(p, /Revision\s*1\b/);
+        ok(T('the detail shows revision 1 and a last studio update'), /Revision\s*1\b/i.test(await bodyText(p)) && !/No studio updates yet/i.test(await bodyText(p)), (await bodyText(p)).slice(0, 600));
+        ok(T('after saving, nothing is left to save'), await disabled(saveBtn(p)));
+        // The saved triage persists across a reload.
+        await p.goto(`${base}/inquiries?inquiry=${id}`);
+        await noteBox(p).waitFor({ timeout: 10000 });
+        for (let i = 0; i < 50 && (await noteBox(p).inputValue()) !== note; i++) await p.waitForTimeout(100);
+        t = await bodyText(p);
+        ok(T('after a reload the note and status are still saved'), (await noteBox(p).inputValue()) === note && (await radio(p, 'In review').getAttribute('aria-checked')) === 'true', await noteBox(p).inputValue());
+        ok(T('after a reload "Changes saved." is not claimed again'), !t.includes(SAVED));
+        // The note stops at 2,000 characters.
+        await noteBox(p).fill('x'.repeat(2001));
+        ok(T('the note stops at 2,000 characters'), (await noteBox(p).inputValue()).length === 2000 && (await bodyText(p)).includes('2,000 / 2,000'));
+        ok(T('triage: no horizontal overflow'), (await overflow(p)) <= 0, String(await overflow(p)));
+      } finally {
+        ok(T('inquiry triage save: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    await section('Inquiry conflict reconcile', async () => {
+      const { c, p, e, go } = await fresh();
+      try {
+        await reset(backend);
+        const seeded = await seed(backend, { enquiries: [{ name: 'Conflict Bo', preferred_date: '2027-07-02' }] });
+        const id = seeded.enquiries[0].id;
+        await signInStaff(p, base);
+        await openEnquiry(p, go, 'Conflict Bo');
+        await radio(p, 'Archived').click();
+        await noteBox(p).fill('My draft note');
+        // Another session saves first, so the revision this draft started from is stale.
+        await staff('PATCH', `/api/studio/enquiries/${id}`, { expected_revision: 0, studio_status: 'in_review', studio_note: 'Saved elsewhere' });
+        await saveBtn(p).click();
+        await waitText(p, /This changed\. Review the latest version\./);
+        await waitText(p, /Saved elsewhere/);
+        let t = await bodyText(p);
+        ok(T('a stale save shows the reconcile panel'), t.includes(RECONCILE) && (await p.getByRole('button', { name: KEEP }).count()) === 1 && (await p.getByRole('button', { name: USE_SAVED }).count()) === 1, t.slice(0, 800));
+        ok(T('the reconcile panel summarises the saved version'), /Saved elsewhere/.test(t) && /In review/.test(t) && /revision 1\b/i.test(t), t.slice(0, 800));
+        ok(T('a stale save keeps the draft (note and status)'), (await noteBox(p).inputValue()) === 'My draft note' && (await radio(p, 'Archived').getAttribute('aria-checked')) === 'true');
+        ok(T('a stale save never claims "Changes saved."'), !t.includes(SAVED));
+        ok(T('"Save changes" waits for a reconcile choice'), await disabled(saveBtn(p)));
+        if (sn === 'phone') ok(T('both reconcile choices are at least 44×44'), (await big(p.getByRole('button', { name: KEEP }))) && (await big(p.getByRole('button', { name: USE_SAVED }))));
+        // "Keep my draft against the latest" rebases the draft onto revision 1; the next save lands.
+        await p.getByRole('button', { name: KEEP }).click();
+        ok(T('"Keep my draft" closes the panel and keeps the draft'), !(await bodyText(p)).includes(RECONCILE) && (await noteBox(p).inputValue()) === 'My draft note' && (await radio(p, 'Archived').getAttribute('aria-checked')) === 'true');
+        const counter = patchCounter(p);
+        await saveBtn(p).click();
+        await waitText(p, /Changes saved\./);
+        counter.stop();
+        let held = await staff('GET', `/api/studio/enquiries/${id}`);
+        ok(T('"Keep my draft" then save writes the draft against the latest revision'), (await bodyText(p)).includes(SAVED) && counter.sent.length === 1 && counter.sent[0].expected_revision === 1
+          && held.studio_note === 'My draft note' && held.studio_status === 'archived' && held.studio_revision === 2, `${JSON.stringify(counter.sent)} ${JSON.stringify(held)}`);
+        // "Use the saved version" replaces the draft with what is saved, and writes nothing.
+        await waitText(p, /Revision\s*2\b/);
+        await noteBox(p).fill('Second draft');
+        ok(T('editing again clears "Changes saved."'), !(await bodyText(p)).includes(SAVED));
+        await staff('PATCH', `/api/studio/enquiries/${id}`, { expected_revision: 2, studio_note: 'Saved again' });
+        await saveBtn(p).click();
+        await waitText(p, /This changed\. Review the latest version\./);
+        await waitText(p, /Saved again/);
+        const second = patchCounter(p);
+        await p.getByRole('button', { name: USE_SAVED }).click();
+        await p.waitForTimeout(300);
+        second.stop();
+        t = await bodyText(p);
+        held = await staff('GET', `/api/studio/enquiries/${id}`);
+        ok(T('"Use the saved version" replaces the draft with the saved note and status'), !t.includes(RECONCILE) && (await noteBox(p).inputValue()) === 'Saved again' && (await radio(p, 'Archived').getAttribute('aria-checked')) === 'true', await noteBox(p).inputValue());
+        ok(T('"Use the saved version" writes nothing and claims nothing'), second.sent.length === 0 && held.studio_revision === 3 && held.studio_note === 'Saved again' && !t.includes(SAVED), JSON.stringify(held));
+        ok(T('after "Use the saved version" there is nothing to save'), await disabled(saveBtn(p)));
+        ok(T('reconcile: no horizontal overflow'), (await overflow(p)) <= 0, String(await overflow(p)));
+      } finally {
+        ok(T('inquiry conflict reconcile: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    await section('Inquiry save network drop', async () => {
+      // Review Focus 4: a save that never reaches the backend keeps the draft, shows the retryable
+      // message and never claims "Changes saved."
+      const { c, p, e, go } = await fresh();
+      try {
+        await reset(backend);
+        const seeded = await seed(backend, { enquiries: [{ name: 'Drop Cy', preferred_date: '2027-09-09' }] });
+        const id = seeded.enquiries[0].id;
+        await signInStaff(p, base);
+        await openEnquiry(p, go, 'Drop Cy');
+        await radio(p, 'In review').click();
+        await noteBox(p).fill('Kept through a drop');
+        const isPatch = (url) => /\/api\/studio\/enquiries\/[^/?]+$/.test(new URL(url).pathname);
+        let mode = 'abort';
+        await p.route(isPatch, async (route) => {
+          if (route.request().method() !== 'PATCH') return route.continue();
+          if (mode === 'abort') return route.abort('connectionreset');
+          return route.fulfill({ status: 503, json: { detail: 'Studio access is temporarily unavailable. Please try again.' } });
+        });
+        await saveBtn(p).click();
+        await waitText(p, new RegExp(UNAVAILABLE.replace(/\./g, '\\.')));
+        let t = await bodyText(p);
+        const alerts = await p.getByRole('alert').allInnerTexts();
+        ok(T('a dropped save shows the retryable unavailable message as an alert'), alerts.some((a) => a.includes(UNAVAILABLE)), JSON.stringify(alerts));
+        ok(T('a dropped save keeps the draft'), (await noteBox(p).inputValue()) === 'Kept through a drop' && (await radio(p, 'In review').getAttribute('aria-checked')) === 'true');
+        ok(T('a dropped save never claims "Changes saved."'), !t.includes(SAVED), t.slice(0, 600));
+        ok(T('a dropped save can be retried'), !(await disabled(saveBtn(p))));
+        mode = '503';
+        await saveBtn(p).click();
+        await p.waitForTimeout(800);
+        t = await bodyText(p);
+        ok(T('a 503 save shows the unavailable message, never a raw status, and keeps the draft'), t.includes(UNAVAILABLE) && !/\b503\b|Request failed/.test(t) && !t.includes(SAVED) && (await noteBox(p).inputValue()) === 'Kept through a drop', t.slice(0, 600));
+        let held = await staff('GET', `/api/studio/enquiries/${id}`);
+        ok(T('nothing was saved by the failed requests'), held.studio_revision === 0 && held.studio_note === '' && held.studio_status === 'new', JSON.stringify(held));
+        await p.unroute(isPatch);
+        await saveBtn(p).click();
+        await waitText(p, /Changes saved\./);
+        t = await bodyText(p);
+        held = await staff('GET', `/api/studio/enquiries/${id}`);
+        ok(T('retrying once the studio answers saves the draft'), t.includes(SAVED) && !t.includes(UNAVAILABLE) && held.studio_note === 'Kept through a drop' && held.studio_status === 'in_review' && held.studio_revision === 1, JSON.stringify(held));
+      } finally {
+        ok(T('inquiry save network drop: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    await section('Inquiry planning booking', async () => {
+      const { c, p, e, go } = await fresh();
+      try {
+        await reset(backend);
+        // Booking Eve already has a planning booking; Booking Di has none.
+        const seeded = await seed(backend, {
+          enquiries: [{ name: 'Booking Di', preferred_date: '2027-08-21', event_type: 'Family' }, { name: 'Booking Eve', preferred_date: '2027-10-03' }],
+          bookings: [{ enquiry: 1, state: 'planning', scheduled_date: '2027-10-03' }],
+        });
+        const [di, eve] = seeded.enquiries;
+        const eveBooking = seeded.bookings[0].id;
+        await signInStaff(p, base);
+        const listUrls = [];
+        p.on('request', (r) => { if (r.method() === 'GET' && new URL(r.url()).pathname === '/api/studio/bookings') listUrls.push(new URL(r.url()).search); });
+        await openEnquiry(p, go, 'Booking Di');
+        await createBtn(p).waitFor({ timeout: 10000 }).catch(() => {});
+        ok(T('an enquiry with no booking offers "Create planning booking", not "Open booking"'), (await createBtn(p).count()) === 1 && (await openBtn(p).count()) === 0);
+        ok(T('the booking lookup reads the bookings list by update, 100 to a page'), listUrls.length >= 1 && listUrls.every((s) => /order=updated/.test(s) && /limit=100/.test(s)), JSON.stringify(listUrls));
+        if (sn === 'phone') ok(T('"Create planning booking" is at least 44×44'), await big(createBtn(p)));
+        // Review Focus 2: a double click creates exactly one booking.
+        let posts = 0; const created = [];
+        const count = async (r) => { if (r.method() === 'POST' && /\/api\/studio\/enquiries\/[^/]+\/booking$/.test(r.url())) { posts++; } };
+        const answer = async (r) => { if (r.request().method() === 'POST' && /\/booking$/.test(r.url()) && r.ok()) created.push((await r.json()).id); };
+        p.on('request', count); p.on('response', answer);
+        await createBtn(p).dblclick();
+        await openBtn(p).waitFor({ timeout: 10000 }).catch(() => {});
+        await p.waitForTimeout(400);
+        p.off('request', count); p.off('response', answer);
+        const mine = await bookingsFor(di.id);
+        ok(T('a double click on "Create planning booking" sends one request and creates one booking'), posts === 1 && mine.length === 1, `posts=${posts} bookings=${mine.length}`);
+        ok(T('the new booking is a planning booking on the enquiry\'s date'), mine.length === 1 && mine[0].state === 'planning' && mine[0].scheduled_date === '2027-08-21' && mine[0].reference === di.reference, JSON.stringify(mine));
+        ok(T('then "Open booking" shows instead of "Create planning booking"'), (await openBtn(p).count()) === 1 && (await createBtn(p).count()) === 0);
+        // The backend's create is idempotent: a repeated create returns the same booking.
+        const again = await staff('POST', `/api/studio/enquiries/${di.id}/booking`, {});
+        ok(T('a repeated create returns the same booking'), mine.length === 1 && again.id === mine[0].id && created[0] === mine[0].id && (await bookingsFor(di.id)).length === 1, `${again.id} vs ${mine[0] && mine[0].id}`);
+        if (sn === 'phone') ok(T('"Open booking" is at least 44×44'), await big(openBtn(p)));
+        await openBtn(p).click();
+        await p.waitForFunction(() => location.pathname === '/bookings', null, { timeout: 10000 }).catch(() => {});
+        const where = await p.evaluate(() => location.pathname + location.search);
+        ok(T('"Open booking" goes to /bookings?id=<booking id>'), mine.length === 1 && where === `/bookings?id=${mine[0].id}`, where);
+        // Reopened from a full reload, the enquiry finds its booking in the bookings list.
+        await p.goto(`${base}/inquiries?inquiry=${di.id}`);
+        await noteBox(p).waitFor({ timeout: 10000 });
+        await openBtn(p).waitFor({ timeout: 10000 }).catch(() => {});
+        ok(T('reopening the enquiry shows "Open booking", not "Create"'), (await openBtn(p).count()) === 1 && (await createBtn(p).count()) === 0);
+        // A seeded booking is found the same way.
+        await p.goto(`${base}/inquiries?inquiry=${eve.id}`);
+        await noteBox(p).waitFor({ timeout: 10000 });
+        await openBtn(p).waitFor({ timeout: 10000 }).catch(() => {});
+        ok(T('an enquiry with an existing booking shows "Open booking"'), (await openBtn(p).count()) === 1 && (await createBtn(p).count()) === 0);
+        await openBtn(p).click();
+        await p.waitForFunction(() => location.pathname === '/bookings', null, { timeout: 10000 }).catch(() => {});
+        ok(T('"Open booking" opens the existing booking\'s id'), (await p.evaluate(() => location.search)) === `?id=${eveBooking}`, await p.evaluate(() => location.search));
+        // When the capped list misses the booking, "Create" returns the existing one: no duplicate.
+        const isList = (url) => new URL(url).pathname === '/api/studio/bookings';
+        await p.route(isList, (route) => route.fulfill({ json: { items: [], next_cursor: null } }));
+        await p.goto(`${base}/inquiries?inquiry=${eve.id}`);
+        await noteBox(p).waitFor({ timeout: 10000 });
+        await createBtn(p).waitFor({ timeout: 10000 }).catch(() => {});
+        await createBtn(p).click();
+        await openBtn(p).waitFor({ timeout: 10000 }).catch(() => {});
+        const eves = await bookingsFor(eve.id);
+        ok(T('a create for a booking the list missed returns that booking, with no duplicate'), (await openBtn(p).count()) === 1 && eves.length === 1 && eves[0].id === eveBooking, JSON.stringify(eves));
+        await openBtn(p).click();
+        await p.waitForFunction(() => location.pathname === '/bookings', null, { timeout: 10000 }).catch(() => {});
+        ok(T('and "Open booking" opens it'), (await p.evaluate(() => location.search)) === `?id=${eveBooking}`, await p.evaluate(() => location.search));
+        await p.unroute(isList);
+      } finally {
+        ok(T('inquiry planning booking: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    if (sn === 'desktop') await section('Inquiry booking failure paths', async () => {
+      const { c, p, e, go } = await fresh();
+      try {
+        await reset(backend);
+        const seeded = await seed(backend, { enquiries: [{ name: 'Booking Fay', preferred_date: '2027-11-11' }] });
+        await signInStaff(p, base);
+        // A dropped create shows the retry message and never claims a booking.
+        await p.route('**/api/studio/enquiries/*/booking', (route) => route.abort('connectionreset'));
+        await openEnquiry(p, go, 'Booking Fay');
+        await createBtn(p).waitFor({ timeout: 10000 });
+        await createBtn(p).click();
+        await waitText(p, new RegExp(UNAVAILABLE.replace(/\./g, '\\.')));
+        ok(T('a dropped create shows the unavailable message and keeps "Create planning booking"'), (await bodyText(p)).includes(UNAVAILABLE) && (await createBtn(p).count()) === 1 && (await openBtn(p).count()) === 0);
+        await p.unroute('**/api/studio/enquiries/*/booking');
+        await createBtn(p).click();
+        await openBtn(p).waitFor({ timeout: 10000 }).catch(() => {});
+        ok(T('retrying the create then shows "Open booking"'), (await openBtn(p).count()) === 1 && !(await bodyText(p)).includes(UNAVAILABLE) && (await bookingsFor(seeded.enquiries[0].id)).length === 1);
+        // A bookings list that cannot load says so, with a retry, and offers no booking action.
+        await reset(backend);
+        const other = await seed(backend, { enquiries: [{ name: 'Booking Gus', preferred_date: '2027-11-12' }] });
+        const isList = (url) => new URL(url).pathname === '/api/studio/bookings';
+        await p.route(isList, (route) => route.fulfill({ status: 503, json: { detail: 'Studio access is temporarily unavailable. Please try again.' } }));
+        await p.goto(`${base}/inquiries?inquiry=${other.enquiries[0].id}`);
+        await noteBox(p).waitFor({ timeout: 10000 });
+        await waitText(p, new RegExp(UNAVAILABLE.replace(/\./g, '\\.')));
+        ok(T('a bookings list that answers 503 shows the unavailable message, not a raw status'), (await bodyText(p)).includes(UNAVAILABLE) && !/\b503\b/.test(await bodyText(p)) && (await openBtn(p).count()) === 0);
+        await p.unroute(isList);
+        await p.getByRole('button', { name: 'Check again', exact: true }).click();
+        await createBtn(p).waitFor({ timeout: 10000 }).catch(() => {});
+        ok(T('"Check again" loads the booking lookup'), (await createBtn(p).count()) === 1);
+      } finally {
+        ok(T('inquiry booking failure paths: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
       }
     });
 

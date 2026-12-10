@@ -18,8 +18,9 @@ export const keys = {
   enquirySearch: ({ query, status, offset }: { query: string; status?: TriageStatus; offset: number }) =>
     ["enquiries", "search", { query, status, offset }] as const,
   enquiryDetail: (id: string) => ["enquiries", "detail", id] as const,
-  bookingList: ({ state, order, from, cursor }: { state?: BookingState; order: "updated" | "scheduled"; from?: string; cursor?: string }) =>
-    ["bookings", "list", { state, order, from, cursor }] as const,
+  /** `limit` is part of the key: pages of different sizes are different results. */
+  bookingList: ({ state, order, from, cursor, limit }: { state?: BookingState; order: "updated" | "scheduled"; from?: string; cursor?: string; limit?: number }) =>
+    ["bookings", "list", { state, order, from, cursor, limit }] as const,
   bookingDetail: (id: string) => ["bookings", "detail", id] as const,
   contactList: ({ after }: { after?: string }) => ["contacts", "list", { after }] as const,
   contactDetail: (id: string, { after }: { after?: string }) => ["contacts", "detail", id, { after }] as const,

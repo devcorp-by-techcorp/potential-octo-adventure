@@ -1,11 +1,12 @@
 // Data-layer checks: query keys, the invalidation map, retry policy and identity-rooted keys; the
 // public enquiry mapping and the calendar-date helpers (Task 4); the contacts endpoint module (Task 9);
-// the enquiries, operations and reporting endpoint modules (Task 5).
+// the enquiries, operations and reporting endpoint modules (Task 5); triage saves, the bookings
+// module and the planning-booking lookup (Task 6).
 // Transpiles the TypeScript modules that import nothing from react-native or expo; needs only `typescript`.
 const ts = require('typescript'), fs = require('fs'), path = require('path'), os = require('os');
 const assert = require('assert');
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'query-'));
-const sources = [['api', 'client'], ['query', 'keys'], ['query', 'invalidation'], ['query', 'retry'], ['query', 'placeholder'], ['api', 'publicEnquiry'], ['data', 'dates'], ['api/studio', 'contacts'], ['query', 'transition'], ['api/studio', 'enquiries'], ['api/studio', 'operations'], ['api/studio', 'reporting']];
+const sources = [['api', 'client'], ['query', 'keys'], ['query', 'invalidation'], ['query', 'retry'], ['query', 'placeholder'], ['api', 'publicEnquiry'], ['data', 'dates'], ['api/studio', 'contacts'], ['query', 'transition'], ['api/studio', 'enquiries'], ['api/studio', 'operations'], ['api/studio', 'reporting'], ['api/studio', 'bookings']];
 for (const [dir, f] of sources) {
   const src = fs.readFileSync(path.join(__dirname, '../src', dir, f + '.ts'), 'utf8')
     .replace(/(["'])~\/api\/client\1/g, '"./client"') // the transpiled files sit side by side
@@ -26,6 +27,7 @@ const { dropOtherIdentities } = require(path.join(out, 'transition.js'));
 const enquiries = require(path.join(out, 'enquiries.js'));
 const operations = require(path.join(out, 'operations.js'));
 const reporting = require(path.join(out, 'reporting.js'));
+const bookings = require(path.join(out, 'bookings.js'));
 // TanStack's own matcher (what invalidateQueries uses) and observer, from the installed query-core.
 const { QueryClient, QueryObserver, keepPreviousData, matchQuery } = require('@tanstack/query-core');
 const { invalidationsFor } = require(path.join(out, 'invalidation.js'));
@@ -61,7 +63,8 @@ const pending = []; // async checks started above, awaited before the report
     ['enquiryList', keys.enquiryList({ status: 'new', cursor: 'c' }), ['enquiries', 'list', { status: 'new', cursor: 'c' }]],
     ['enquirySearch', keys.enquirySearch({ query: 'ada', status: 'in_review', offset: 20 }), ['enquiries', 'search', { query: 'ada', status: 'in_review', offset: 20 }]],
     ['enquiryDetail', keys.enquiryDetail('e1'), ['enquiries', 'detail', 'e1']],
-    ['bookingList', keys.bookingList({ state: 'planning', order: 'scheduled', from: '2027-01-01', cursor: 'c' }), ['bookings', 'list', { state: 'planning', order: 'scheduled', from: '2027-01-01', cursor: 'c' }]],
+    ['bookingList', keys.bookingList({ state: 'planning', order: 'scheduled', from: '2027-01-01', cursor: 'c', limit: 25 }), ['bookings', 'list', { state: 'planning', order: 'scheduled', from: '2027-01-01', cursor: 'c', limit: 25 }]],
+    ['bookingList (the enquiry detail\'s booking lookup)', keys.bookingList({ order: 'updated', limit: 100 }), ['bookings', 'list', { state: undefined, order: 'updated', from: undefined, cursor: undefined, limit: 100 }]],
     ['bookingDetail', keys.bookingDetail('b1'), ['bookings', 'detail', 'b1']],
     ['contactList', keys.contactList({ after: 'a' }), ['contacts', 'list', { after: 'a' }]],
     ['contactDetail', keys.contactDetail('c1', { after: 'a' }), ['contacts', 'detail', 'c1', { after: 'a' }]],
@@ -244,6 +247,59 @@ const invalidates = (prefix, key) => matchQuery({ queryKey: prefix }, { queryKey
   const bulk = (status, kind, m) => operations.bulkErrorMessage(new ApiError(status, kind, m));
   ok('a bulk triage that cannot reach the studio shows the retry message', bulk(0, 'unavailable', 'x') === UNAVAILABLE && bulk(503, 'unavailable', 'x') === UNAVAILABLE);
   ok('a refused bulk triage shows the backend\'s words, never a raw status', bulk(422, 'invalid', 'Select each enquiry once.') === 'Select each enquiry once.' && !/\d{3}|Request failed/.test(bulk(500, 'other', 'Request failed (500)')) && !/\d{3}|Request failed/.test(bulk(422, 'invalid', 'Request failed (422)')));
+}
+
+// Task 6: triage saves send only what changed, with the revision the draft started from; the
+// bookings module sends the backend's routes; failures never show a raw status.
+{
+  const calls = [];
+  const api = { request: async (method, p, body) => { calls.push([method, p, body]); return { items: [], next_cursor: null }; }, resetUnauthorized() {} };
+  const last = () => calls[calls.length - 1];
+  const run = async () => {
+    await bookings.createBooking(api, 'e1');
+    ok('createBooking sends POST /api/studio/enquiries/{id}/booking with body {}', same(last(), ['POST', '/api/studio/enquiries/e1/booking', {}]), show(last()));
+    await bookings.createBooking(api, 'a/b');
+    ok('createBooking encodes the enquiry id', last()[1] === '/api/studio/enquiries/a%2Fb/booking', show(last()));
+    await bookings.listBookings(api, {});
+    ok('listBookings() sends GET /api/studio/bookings', same(last(), ['GET', '/api/studio/bookings', undefined]), show(last()));
+    await bookings.listBookings(api, { order: 'updated', limit: 100 });
+    ok('listBookings({ order: "updated", limit: 100 }) sends exactly those parameters', same(last(), ['GET', '/api/studio/bookings?order=updated&limit=100', undefined]), show(last()));
+    await bookings.listBookings(api, { state: 'planning', order: 'scheduled', from: '2027-01-01', cursor: 'c1', limit: 25 });
+    ok('listBookings passes state, order, from, cursor and limit', same(last(), ['GET', '/api/studio/bookings?state=planning&order=scheduled&from=2027-01-01&cursor=c1&limit=25', undefined]), show(last()));
+  };
+  pending.push(run());
+  ok('the lookup page holds 100 bookings, the backend maximum', bookings.BOOKING_LOOKUP_LIMIT === 100);
+  const page = { items: [{ id: 'b1', source_enquiry_id: 'e1' }, { id: 'b2', source_enquiry_id: 'e2' }], next_cursor: null };
+  ok('bookingForEnquiry finds the booking whose source_enquiry_id is the enquiry', bookings.bookingForEnquiry(page, 'e2') === page.items[1] && bookings.bookingForEnquiry(page, 'e3') === null && bookings.bookingForEnquiry(undefined, 'e1') === null);
+
+  const base = { studio_status: 'new', studio_note: '', studio_revision: 4 };
+  ok('an unchanged draft has nothing to save', enquiries.triageChanges(base, { status: 'new', note: '' }) === null);
+  ok('a changed status and note are sent with the draft\'s revision', same(enquiries.triageChanges(base, { status: 'archived', note: 'Called' }), { expected_revision: 4, studio_status: 'archived', studio_note: 'Called' }));
+  ok('only what changed is sent', same(enquiries.triageChanges(base, { status: 'new', note: 'Called' }), { expected_revision: 4, studio_note: 'Called' }) && same(enquiries.triageChanges(base, { status: 'in_review', note: '' }), { expected_revision: 4, studio_status: 'in_review' }));
+  ok('clearing a note sends the empty note', same(enquiries.triageChanges({ ...base, studio_note: 'old' }, { status: 'new', note: '' }), { expected_revision: 4, studio_note: '' }));
+  const legacy = { studio_status: 'legacy_waiting', studio_note: '', studio_revision: 0 };
+  ok('a legacy status is never sent back', same(enquiries.triageChanges(legacy, { status: 'legacy_waiting', note: 'x' }), { expected_revision: 0, studio_note: 'x' }) && enquiries.triageChanges(legacy, { status: 'legacy_waiting', note: '' }) === null);
+  ok('a legacy status can be corrected to a triage status', same(enquiries.triageChanges(legacy, { status: 'in_review', note: '' }), { expected_revision: 0, studio_status: 'in_review' }));
+  ok('the private note holds at most 2,000 characters', enquiries.NOTE_LIMIT === 2000);
+  ok('the saved version is summarised with its revision, status and note', enquiries.savedSummary({ studio_revision: 3, studio_status: 'in_review', studio_note: 'Saved elsewhere' }) === 'Saved revision 3 · In review · “Saved elsewhere”'
+    && enquiries.savedSummary({ studio_revision: 1, studio_status: 'legacy_waiting', studio_note: '' }) === 'Saved revision 1 · legacy_waiting · No note', enquiries.savedSummary({ studio_revision: 3, studio_status: 'in_review', studio_note: 'Saved elsewhere' }));
+
+  const UNAVAILABLE = 'The studio is temporarily unavailable. Please try again.';
+  const noStatus = (m) => !/\d{3}|Request failed/.test(m);
+  const save = (status, kind, m) => enquiries.triageSaveMessage(new ApiError(status, kind, m));
+  ok('a save that cannot reach the studio shows the retry message', save(0, 'unavailable', 'Could not reach the server') === UNAVAILABLE && save(503, 'unavailable', 'Studio access is temporarily unavailable. Please try again.') === UNAVAILABLE && save(502, 'other', 'Request failed (502)') === UNAVAILABLE && save(504, 'other', 'x') === UNAVAILABLE);
+  ok('a save of a missing enquiry reads "This enquiry is no longer on file."', save(404, 'not_found', 'Enquiry not found.') === 'This enquiry is no longer on file.');
+  ok('a refused save shows the backend\'s words', save(422, 'invalid', 'Provide a status or note.') === 'Provide a status or note.' && save(403, 'forbidden', 'Request verification failed. Reload and try again.') === 'Request verification failed. Reload and try again.');
+  ok('a save error never shows a raw status', noStatus(save(500, 'other', 'Request failed (500)')) && noStatus(save(422, 'invalid', 'Request failed (422)')) && noStatus(enquiries.triageSaveMessage(new Error('boom'))) && save(401, 'unauthorized', 'x') === 'Your session has ended. Sign in again.');
+  const create = (status, kind, m) => bookings.createBookingMessage(new ApiError(status, kind, m));
+  ok('a create that cannot reach the studio shows the retry message', create(0, 'unavailable', 'x') === UNAVAILABLE && create(503, 'unavailable', 'x') === UNAVAILABLE && create(502, 'other', 'Request failed (502)') === UNAVAILABLE);
+  ok('a create for a missing enquiry reads "This enquiry is no longer on file."', create(404, 'not_found', 'Enquiry not found.') === 'This enquiry is no longer on file.');
+  ok('a create refused by the request check shows the backend\'s words', create(403, 'forbidden', 'Request verification failed. Reload and try again.') === 'Request verification failed. Reload and try again.');
+  ok('a create conflict or other error asks to try again, never a raw status', create(409, 'conflict', 'Access changed. Sign in and check your enquiries.') === 'The planning booking could not be created. Please try again.'
+    && noStatus(create(500, 'other', 'Request failed (500)')) && noStatus(create(403, 'forbidden', 'Request failed (403)')) && noStatus(bookings.createBookingMessage(new Error('x'))));
+  const lookup = (status, kind, m) => bookings.bookingLookupMessage(new ApiError(status, kind, m));
+  ok('a booking lookup that cannot load shows the retry message, never a raw status', lookup(503, 'unavailable', 'x') === UNAVAILABLE && noStatus(lookup(500, 'other', 'Request failed (500)')));
+  ok('a studio timestamp reads in Melbourne time', dates.melbourneDateTime('2026-12-10T14:30:00Z') === '11 Dec 2026, 1:30 am' && dates.melbourneDateTime('2026-07-01T02:05:00Z') === '1 Jul 2026, 12:05 pm' && dates.melbourneDateTime('2026-12-10T13:00:00Z') === '11 Dec 2026, 12:00 am', dates.melbourneDateTime('2026-12-10T14:30:00Z'));
 }
 
 // Task 9: the contacts endpoint module sends exactly the backend's routes, parameters and bodies.

@@ -1,5 +1,7 @@
 /**
- * Enquiry state machine — shared by Illuminate Studios and Illuminate Kids.
+ * Enquiry state machine — Illuminate Kids' (seeded until step 4). On the studio side only the
+ * seeded Dashboard still reads it (inqState, until plan Task 10): studio enquiries are on the
+ * backend, which holds triage status only.
  * Mirrors the studio backend's domain rules: an enquiry is a tentative request,
  * the studio moves it only through allowed transitions, and nothing is booked
  * or held until the studio confirms.
@@ -40,7 +42,6 @@ export const INQ_MESSAGES: Record<InquiryState, string> = {
 };
 export const inqState = (q: { status: string }): InquiryState =>
   LEGACY_STATE[q.status] ?? (q.status in INQ_LABELS ? (q.status as InquiryState) : "tentative_request");
-export const canTransition = (from: InquiryState, to: InquiryState) => (INQ_FLOW[from] ?? []).includes(to);
 /** The studio's label for moving an enquiry into `to` from `from`. */
 export const transitionLabel = (from: InquiryState, to: InquiryState, other = "client", confirm = "Confirm booking"): string =>
   ({
@@ -51,6 +52,4 @@ export const transitionLabel = (from: InquiryState, to: InquiryState, other = "c
     abandoned: "Close request",
     tentative_request: "Reopen",
   })[to];
-export const inqTone = (s: InquiryState): "success" | "gold" | "muted" | "warning" =>
-  s === "confirmed" ? "success" : s === "tentative_request" ? "gold" : s === "abandoned" ? "muted" : "warning";
 
