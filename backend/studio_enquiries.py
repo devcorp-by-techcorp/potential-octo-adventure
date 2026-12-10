@@ -49,7 +49,9 @@ class EnquirySummary(BaseModel):
     preferred_date: str
     collection: str
     created_at: datetime
-    studio_status: Status = "new"
+    # Reads carry any stored status text, so legacy values stay visible for correction
+    # (owner decision, 10 December). Writes and the list filter accept only Status.
+    studio_status: str = "new"
     studio_revision: int = 0
 
 

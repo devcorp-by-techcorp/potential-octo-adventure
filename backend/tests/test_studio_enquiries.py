@@ -583,3 +583,49 @@ async def test_note_boundaries_literal_and_luma_privacy(client, authorized, monk
     assert response.status_code == 200
     assert response.json()["booking_state"] == "awaiting_studio_confirmation"
     assert "studio_note" not in response.text and "studio_status" not in response.text
+
+
+async def test_legacy_status_reads_raw_writes_and_filters_stay_strict(client, authorized):
+    # Owner decision, 10 December: reads carry any stored status text; writes stay strict.
+    legacy = await seed(studio_status="contacted")
+    await get_database().booking_requests.insert_one(record(index=2, studio_status="in_review"))
+    await get_database().booking_requests.insert_one(record(index=3))
+    listed = await client.get("/api/studio/enquiries")
+    assert listed.status_code == 200, listed.text
+    statuses = {item["id"]: item["studio_status"] for item in listed.json()["items"]}
+    assert statuses == {
+        str(UUID(int=1)): "contacted",
+        str(UUID(int=2)): "in_review",
+        str(UUID(int=3)): "new",
+    }
+    detail = await client.get(legacy)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["studio_status"] == "contacted"
+    for status, expected in (("new", [3]), ("in_review", [2]), ("archived", [])):
+        page = await client.get("/api/studio/enquiries", params={"status": status})
+        assert page.status_code == 200
+        assert [item["id"] for item in page.json()["items"]] == [
+            str(UUID(int=index)) for index in expected
+        ]
+    assert (
+        await client.get("/api/studio/enquiries", params={"status": "contacted"})
+    ).status_code == 422
+    before = await get_database().booking_requests.find_one({"_id": str(UUID(int=1))})
+    response = await client.patch(
+        legacy, headers=authorized, json={"expected_revision": 0, "studio_status": "contacted"}
+    )
+    assert response.status_code == 422
+    response = await client.post(
+        "/api/studio/operations/bulk-triage",
+        headers=authorized,
+        json={
+            "studio_status": "contacted",
+            "items": [{"id": str(UUID(int=1)), "expected_revision": 0}],
+        },
+    )
+    assert response.status_code == 422
+    assert await get_database().booking_requests.find_one({"_id": str(UUID(int=1))}) == before
+    saved = await client.patch(
+        legacy, headers=authorized, json={"expected_revision": 0, "studio_status": "archived"}
+    )
+    assert saved.status_code == 200 and saved.json()["studio_status"] == "archived"
