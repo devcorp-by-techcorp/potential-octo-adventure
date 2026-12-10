@@ -80,10 +80,13 @@ report:
   `client_invitations` record and a `client_invitation_heads` entry, and bumps the client's
   `access_revision`; `/__test/studio-reset` also clears `client_invitation_heads`. A granted
   enquiry's email must normalise to the fixture client's email (otherwise 422).
-- **Known backend limit before Task 5:** `GET /api/studio/enquiries` (no status filter) and
-  enquiry detail return 500 when a stored `studio_status` is outside new / in review / archived.
-  Task 5's "All" filter and its `legacy_waiting` seed hit this. Owner decision pending: a
-  read-only response fix, or drop "All" and record it as a trim.
+- **Legacy enquiry statuses (owner decision, 10 December):** `GET /api/studio/enquiries` (no
+  status filter) and enquiry detail returned 500 when a stored `studio_status` was outside new /
+  in review / archived, which Task 5's "All" filter and its `legacy_waiting` seed hit. The owner
+  approved a **read-only backend fix**: the list and detail responses carry any stored status
+  text; writes (triage, bulk triage) still accept only new / in_review / archived, and the list's
+  `status` filter is unchanged. This is the one approved exception to "backend business behaviour
+  does not change". The app shows an unknown status as its raw value.
 
 ### Review notes carried to the final review
 
