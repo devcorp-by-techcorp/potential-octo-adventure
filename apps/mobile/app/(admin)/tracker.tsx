@@ -36,7 +36,8 @@ const PAGE = 25;
 const NOTE = "New bookings stay at Inquiry Received until confirmation checks are available.";
 
 interface Move { id: string; to: BookingState; revision: number }
-type Notice = { ok: boolean; text: string } | null;
+/** `revision`: the booking's revision the notice speaks for (a success: the move's result). */
+type Notice = { ok: boolean; text: string; revision: number } | null;
 
 /** The booking's one move along the ladder (or the reopen), in the spec's words; never "Cancel booking". */
 const nextMove = (state: BookingState) => {
@@ -70,7 +71,9 @@ export default function Tracker() {
 
   // One move at a time across the tracker. Each booking keeps its own notice, held here by booking
   // id, so it survives the card moving between the ladder and the Cancelled group, and a move on one
-  // booking never clears another's.
+  // booking never clears another's. A success holds only while the row still shows the revision it
+  // reported: once the booking changes elsewhere, "Moved to …" would be stale. An error stays (after a
+  // stale 409 the refetch raises the revision, and the backend's words must remain).
   const [notices, setNotices] = React.useState<Record<string, Notice>>({});
   const setNotice = (id: string, notice: Notice) => setNotices((n) => ({ ...n, [id]: notice }));
   const [moving, setMoving] = React.useState<string | null>(null);
@@ -82,10 +85,10 @@ export default function Tracker() {
     const started = move.mutate({ id: b.id, to, revision: b.revision }, {
       onSuccess: (result) => {
         setWritten((w) => ({ ...w, [result.id]: result }));
-        setNotice(b.id, { ok: true, text: `Moved to ${phaseFor(result.state).label}.` });
+        setNotice(b.id, { ok: true, text: `Moved to ${phaseFor(result.state).label}.`, revision: result.revision });
       },
       onError: (error) => {
-        setNotice(b.id, { ok: false, text: bookingMoveMessage(error) });
+        setNotice(b.id, { ok: false, text: bookingMoveMessage(error), revision: b.revision });
         // Show the bookings as the backend holds them: after a refused or stale move (409), or when
         // the booking is gone (404).
         if (error instanceof ApiError && (error.kind === "conflict" || error.kind === "not_found")) list.refetch();
@@ -95,9 +98,13 @@ export default function Tracker() {
     if (started) { setMoving(b.id); setNotice(b.id, null); }
   };
 
+  const noticeFor = (b: BookingSummary): Notice => {
+    const n = notices[b.id] ?? null;
+    return n && n.ok && n.revision !== b.revision ? null : n;
+  };
   const card = (b: BookingSummary) => (
     <TrackerCard key={b.id} b={b} focused={showAside && focus?.id === b.id} onFocus={showAside ? () => setFocusId(b.id) : undefined}
-      busy={moving === b.id} disabled={move.isPending} notice={notices[b.id] ?? null} onMove={(to) => advance(b, to)} />
+      busy={moving === b.id} disabled={move.isPending} notice={noticeFor(b)} onMove={(to) => advance(b, to)} />
   );
 
   return (

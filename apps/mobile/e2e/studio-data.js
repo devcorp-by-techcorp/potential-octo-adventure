@@ -1503,6 +1503,38 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
       }
     });
 
+    await section('Shoot Tracker stale notice', async () => {
+      // A success notice belongs to the revision it reported: once the booking changes elsewhere
+      // and the list shows the newer revision, "Moved to …" must not linger on it.
+      const { c, p, e } = await fresh();
+      try {
+        await reset(backend);
+        const seeded = await seed(backend, {
+          enquiries: [{ name: 'Track Bea', preferred_date: '2027-05-01' }, { name: 'Track Cal', preferred_date: '2027-05-02' }],
+          bookings: [{ enquiry: 0, state: 'preparation', scheduled_date: '2027-05-01' }, { enquiry: 1, state: 'confirmed', scheduled_date: '2027-05-02' }],
+        });
+        const [bea, cal] = seeded.bookings.map((x) => x.id);
+        await signInStaff(p, base);
+        await p.goto(`${base}/tracker`);
+        await waitTrack(p, async () => (await trackCard(p, cal).count()) === 1);
+        await trackCard(p, bea).getByRole('button', { name: NEXT_ACTION.preparation, exact: true }).click();
+        await waitTrack(p, async () => /Moved to Shoot Day\./.test(await trackText(p, bea)));
+        ok(T('a move says "Moved to Shoot Day."'), /Moved to Shoot Day\./.test(await trackText(p, bea)));
+        // Cancelled elsewhere; then another move refetches the list.
+        const held = await staff('GET', `/api/studio/bookings/${bea}`);
+        await staff('PATCH', `/api/studio/bookings/${bea}`, { expected_revision: held.revision, state: 'cancelled' });
+        await trackCard(p, cal).getByRole('button', { name: NEXT_ACTION.confirmed, exact: true }).click();
+        await waitTrack(p, () => inCancelled(p, bea));
+        await waitTrack(p, async () => /Moved to Date Confirmed/.test(await trackText(p, cal)));
+        const bt = await trackText(p, bea);
+        ok(T('after a change elsewhere the old "Moved to" notice is gone from that booking'), (await inCancelled(p, bea)) && !/Moved to/.test(bt), bt.slice(0, 300));
+        ok(T('the other booking keeps its own "Moved to" notice'), /Moved to Date Confirmed \(pre-shoot consultation\)\./.test(await trackText(p, cal)), await trackText(p, cal));
+      } finally {
+        ok(T('tracker stale notice: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
     await section('Bookings in Los Angeles', async () => {
       // Review Focus 5: a viewer in Los Angeles sees the planned date exactly as stored.
       const c = await b.newContext({ viewport: { width: w, height: h }, timezoneId: 'America/Los_Angeles' }); const p = await c.newPage(); p.setDefaultTimeout(8000);
