@@ -1361,7 +1361,7 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
     // each holds its phase ("Phase n of 5: <label>") and the booking's one next move.
     const PHASE = { planning: 'Inquiry Received', confirmed: 'Date Confirmed', preparation: 'Date Confirmed (pre-shoot consultation)', shoot: 'Shoot Day', gallery_preparation: 'Curating Your Gallery', delivered: 'Gallery Delivered' };
     const PHASE_AT = { planning: 1, confirmed: 2, preparation: 2, shoot: 3, gallery_preparation: 4, delivered: 5 };
-    const NEXT_ACTION = { planning: 'Confirm booking', confirmed: 'Move to Preparation', preparation: 'Move to Shoot', shoot: 'Move to Selected-gallery preparation', gallery_preparation: 'Move to Delivered', cancelled: 'Reopen to planning' };
+    const NEXT_ACTION = { planning: 'Confirm booking', confirmed: 'Move to preparation', preparation: 'Move to shoot', shoot: 'Move to gallery preparation', gallery_preparation: 'Mark delivered', cancelled: 'Reopen to planning' };
     const TRACKER_NOTE = 'New bookings stay at Inquiry Received until confirmation checks are available.';
     const TRIMMED_PHASES = /Agreement Sent|Deposit Pending|Archived/i;
     const trackCard = (p, id) => p.getByTestId(`tracker-booking-${id}`);
@@ -1404,7 +1404,7 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         }
         ok(T('each booking offers only its next move (none when delivered, reopen when cancelled)'), actions, shown.join(' '));
         if (sn === 'phone') {
-          ok(T('the tracker\'s move buttons are at least 44×44'), await big(trackCard(p, id.preparation).getByRole('button', { name: 'Move to Shoot', exact: true })) && await big(trackCard(p, id.cancelled).getByRole('button', { name: 'Reopen to planning', exact: true })));
+          ok(T('the tracker\'s move buttons are at least 44×44'), await big(trackCard(p, id.preparation).getByRole('button', { name: NEXT_ACTION.preparation, exact: true })) && await big(trackCard(p, id.cancelled).getByRole('button', { name: NEXT_ACTION.cancelled, exact: true })));
         }
         ok(T('tracker: no horizontal overflow'), (await overflow(p)) <= 0, String(await overflow(p)));
         // Paging by planned date: page 2 holds the last two.
@@ -1453,26 +1453,27 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         // any re-render can disable the button, send one PATCH (only the mutation's guard stops it).
         const before = await staff('GET', `/api/studio/bookings/${rex}`);
         const twice = bookingPatches(p);
-        await trackCard(p, rex).getByRole('button', { name: 'Move to Shoot', exact: true }).evaluate((el) => { el.click(); el.click(); });
+        await trackCard(p, rex).getByRole('button', { name: NEXT_ACTION.preparation, exact: true }).evaluate((el) => { el.click(); el.click(); });
         await waitTrack(p, async () => (await ladderAt(p, rex, 3, 'Shoot Day').count()) === 1);
         await p.waitForTimeout(400);
         twice.stop();
         held = await staff('GET', `/api/studio/bookings/${rex}`);
+        ok(T('the refusal on one booking stays shown after another booking moves'), (await trackCard(p, pia).getByRole('alert').allInnerTexts()).some((a) => a.includes(CONFIRM_REFUSED)));
         ok(T('advancing a preparation booking moves it to Shoot Day'), held.state === 'shoot' && (await ladderAt(p, rex, 3, 'Shoot Day').count()) === 1 && /Moved to Shoot Day\./.test(await trackText(p, rex)), held.state);
         ok(T('a double-clicked tracker move (two clicks in the same tick) sends one PATCH'), twice.sent.length === 1 && JSON.stringify(twice.sent[0]) === JSON.stringify({ expected_revision: before.revision, state: 'shoot' }) && held.revision === before.revision + 1, `patches=${twice.sent.length} revision=${held.revision}`);
-        ok(T('then its next move is "Move to Selected-gallery preparation"'), (await trackCard(p, rex).getByRole('button', { name: 'Move to Selected-gallery preparation', exact: true }).count()) === 1);
+        ok(T('then its next move is "Move to gallery preparation"'), (await trackCard(p, rex).getByRole('button', { name: NEXT_ACTION.shoot, exact: true }).count()) === 1);
         await p.reload();
         await waitTrack(p, async () => (await trackCard(p, rex).count()) === 1);
         ok(T('the move to Shoot Day persists across a reload'), (await ladderAt(p, rex, 3, 'Shoot Day').count()) === 1, await trackText(p, rex));
         // A cancelled booking reopens to Inquiry Received, back on the ladder.
-        await trackCard(p, uma).getByRole('button', { name: 'Reopen to planning', exact: true }).click();
+        await trackCard(p, uma).getByRole('button', { name: NEXT_ACTION.cancelled, exact: true }).click();
         await waitTrack(p, async () => !(await inCancelled(p, uma)) && (await ladderAt(p, uma, 1, 'Inquiry Received').count()) === 1);
         held = await staff('GET', `/api/studio/bookings/${uma}`);
         ok(T('a cancelled booking reopens to Inquiry Received'), held.state === 'planning' && !(await inCancelled(p, uma)) && (await ladderAt(p, uma, 1, 'Inquiry Received').count()) === 1 && /Moved to Inquiry Received\./.test(await trackText(p, uma)), held.state);
         ok(T('with none cancelled, no "Cancelled" group shows'), (await p.getByTestId('tracker-cancelled').count()) === 0);
         // A dropped move never claims the move.
         await p.route('**/api/studio/bookings/*', (route) => (route.request().method() === 'PATCH' ? route.abort('connectionreset') : route.continue()));
-        await trackCard(p, rex).getByRole('button', { name: 'Move to Selected-gallery preparation', exact: true }).click();
+        await trackCard(p, rex).getByRole('button', { name: NEXT_ACTION.shoot, exact: true }).click();
         await waitText(p, new RegExp(UNAVAILABLE.replace(/\./g, '\\.')));
         held = await staff('GET', `/api/studio/bookings/${rex}`);
         const rt = await trackText(p, rex);
@@ -1480,7 +1481,7 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         await p.unroute('**/api/studio/bookings/*');
         // A stale move (changed elsewhere) shows the backend's message, then the stage it holds.
         await staff('PATCH', `/api/studio/bookings/${rex}`, { expected_revision: held.revision, state: 'cancelled' });
-        await trackCard(p, rex).getByRole('button', { name: 'Move to Selected-gallery preparation', exact: true }).click();
+        await trackCard(p, rex).getByRole('button', { name: NEXT_ACTION.shoot, exact: true }).click();
         await waitText(p, /This booking changed\. Review the latest version before saving\./);
         await waitTrack(p, () => inCancelled(p, rex));
         ok(T('a stale tracker move shows the backend\'s message, then the booking as the backend holds it'), (await inCancelled(p, rex)) && /This booking changed\./.test(await bodyText(p)));
@@ -1493,6 +1494,7 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
           const aside = p.getByTestId('tracker-summary');
           await waitTrack(p, async () => /Fitzroy Gardens/.test((await aside.count()) ? await aside.innerText() : ''));
           const at = (await aside.count()) ? await aside.innerText() : '';
+          ok(T('the summary is headed "Phase history"'), /Phase history/i.test(at) && (await aside.getByText('Phase history', { exact: true }).count()) === 1, at.slice(0, 400));
           ok(T('the summary shows the chosen booking, its location and its phase\'s words'), at.includes('Track Pia') && /1 Apr 2027/.test(at) && /Fitzroy Gardens/.test(at) && at.includes('We\'ve received your enquiry and are reviewing dates.') && !TRIMMED_PHASES.test(at), at.slice(0, 400));
         }
       } finally {

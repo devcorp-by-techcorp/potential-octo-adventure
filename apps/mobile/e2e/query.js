@@ -381,6 +381,9 @@ const invalidates = (prefix, key) => matchQuery({ queryKey: prefix }, { queryKey
   };
   for (const [state, phase] of Object.entries(want)) ok(`phaseFor("${state}") is ${show(phase)}`, same(phaseFor(state), phase), show(phaseFor(state)));
   ok('every booking stage has a phase', Object.keys(bookings.BOOKING_STATE_LABELS).every((s) => Object.prototype.hasOwnProperty.call(want, s)));
+  // The tracker's move words are the spec's "Studio action on the tracker" column; the target is NEXT_STATE.
+  ok('TRACKER_ACTIONS are exactly the spec\'s tracker actions (none when delivered)', same(shootPhases.TRACKER_ACTIONS, { planning: 'Confirm booking', confirmed: 'Move to preparation', preparation: 'Move to shoot', shoot: 'Move to gallery preparation', gallery_preparation: 'Mark delivered', cancelled: 'Reopen to planning' }), show(shootPhases.TRACKER_ACTIONS));
+  ok('every tracker action has a NEXT_STATE target, and only those', same(Object.keys(shootPhases.TRACKER_ACTIONS || {}).sort(), Object.keys(bookings.NEXT_STATE).sort()), show(Object.keys(shootPhases.TRACKER_ACTIONS || {})));
 }
 
 // Task 9: the contacts endpoint module sends exactly the backend's routes, parameters and bodies.

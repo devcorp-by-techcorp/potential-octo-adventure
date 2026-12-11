@@ -27,19 +27,23 @@ import { keys } from "~/query/keys";
 import type { BookingState } from "~/query/keys";
 import { useStudioQuery, useStudioMutation } from "~/query/QueryProvider";
 import { calendarLabel } from "~/data/dates";
-import { LADDER, phaseFor } from "~/data/shootPhases";
+import { LADDER, TRACKER_ACTIONS, phaseFor } from "~/data/shootPhases";
 import {
-  listBookings, getBooking, updateBooking, stageActions, bookingsLoadMessage, bookingMoveMessage, type BookingSummary,
+  listBookings, getBooking, updateBooking, bookingsLoadMessage, bookingMoveMessage, NEXT_STATE, type BookingSummary,
 } from "~/api/studio/bookings";
 
 const PAGE = 25;
 const NOTE = "New bookings stay at Inquiry Received until confirmation checks are available.";
 
 interface Move { id: string; to: BookingState; revision: number }
-type Notice = { id: string; ok: boolean; text: string } | null;
+type Notice = { ok: boolean; text: string } | null;
 
-/** The booking's one move along the ladder (or the reopen), never "Cancel booking". */
-const nextMove = (state: BookingState) => stageActions(state).find((a) => a.primary) ?? null;
+/** The booking's one move along the ladder (or the reopen), in the spec's words; never "Cancel booking". */
+const nextMove = (state: BookingState) => {
+  const to = NEXT_STATE[state];
+  const label = TRACKER_ACTIONS[state];
+  return to && label ? { label, to } : null;
+};
 
 export default function Tracker() {
   const { theme, space } = useTokens();
@@ -64,9 +68,11 @@ export default function Tracker() {
   const [focusId, setFocusId] = React.useState<string | null>(null);
   const focus = rows.find((b) => b.id === focusId) ?? rows[0];
 
-  // One move at a time across the tracker; the notice is kept here, by booking, so it survives the
-  // card moving between the ladder and the Cancelled group.
-  const [notice, setNotice] = React.useState<Notice>(null);
+  // One move at a time across the tracker. Each booking keeps its own notice, held here by booking
+  // id, so it survives the card moving between the ladder and the Cancelled group, and a move on one
+  // booking never clears another's.
+  const [notices, setNotices] = React.useState<Record<string, Notice>>({});
+  const setNotice = (id: string, notice: Notice) => setNotices((n) => ({ ...n, [id]: notice }));
   const [moving, setMoving] = React.useState<string | null>(null);
   const move = useStudioMutation(
     (m: Move) => updateBooking(api, m.id, { expected_revision: m.revision, state: m.to }),
@@ -76,21 +82,22 @@ export default function Tracker() {
     const started = move.mutate({ id: b.id, to, revision: b.revision }, {
       onSuccess: (result) => {
         setWritten((w) => ({ ...w, [result.id]: result }));
-        setNotice({ id: b.id, ok: true, text: `Moved to ${phaseFor(result.state).label}.` });
+        setNotice(b.id, { ok: true, text: `Moved to ${phaseFor(result.state).label}.` });
       },
       onError: (error) => {
-        setNotice({ id: b.id, ok: false, text: bookingMoveMessage(error) });
-        // The backend kept the booking as it holds it (a refused or stale move): show that.
-        if (error instanceof ApiError && error.kind === "conflict") list.refetch();
+        setNotice(b.id, { ok: false, text: bookingMoveMessage(error) });
+        // Show the bookings as the backend holds them: after a refused or stale move (409), or when
+        // the booking is gone (404).
+        if (error instanceof ApiError && (error.kind === "conflict" || error.kind === "not_found")) list.refetch();
       },
       onSettled: () => setMoving(null),
     });
-    if (started) { setMoving(b.id); setNotice(null); }
+    if (started) { setMoving(b.id); setNotice(b.id, null); }
   };
 
   const card = (b: BookingSummary) => (
     <TrackerCard key={b.id} b={b} focused={showAside && focus?.id === b.id} onFocus={showAside ? () => setFocusId(b.id) : undefined}
-      busy={moving === b.id} disabled={move.isPending} notice={notice?.id === b.id ? notice : null} onMove={(to) => advance(b, to)} />
+      busy={moving === b.id} disabled={move.isPending} notice={notices[b.id] ?? null} onMove={(to) => advance(b, to)} />
   );
 
   return (
@@ -213,7 +220,7 @@ function Summary({ b }: { b: BookingSummary }) {
         {detail.isError ? <Body muted size={12} style={{ marginTop: 4 }}>The location could not be loaded.</Body> : null}
         <Text selectable style={{ fontFamily: "JetBrainsMono_400Regular", fontSize: 10.5, color: theme.ink.tertiary, marginTop: 4 }}>{b.reference}</Text>
         <View style={{ height: 1, backgroundColor: theme.border.subtle, marginVertical: 18 }} />
-        <Text style={[label, { marginBottom: 10 }]}>Phase</Text>
+        <Text style={[label, { marginBottom: 10 }]}>Phase history</Text>
         {phase.index === null ? (
           <Body muted size={12.5} style={{ marginBottom: 10 }}>Cancelled, apart from the ladder. Reopen it to planning to return it to Inquiry Received.</Body>
         ) : null}

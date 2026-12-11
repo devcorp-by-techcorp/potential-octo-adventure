@@ -37,3 +37,17 @@ export function phaseFor(state: BookingState): Phase {
   if (state === "preparation") return { index, label: "Date Confirmed (pre-shoot consultation)" };
   return { index, label: LADDER[index].label };
 }
+
+/**
+ * The studio's one action on the tracker for each state: the spec's "Studio action on the tracker"
+ * column, word for word. The move goes to `NEXT_STATE` (bookings.ts). Delivered has none, and the
+ * tracker never offers "Cancel booking" (that stays on the booking detail).
+ */
+export const TRACKER_ACTIONS: Partial<Record<BookingState, string>> = {
+  planning: "Confirm booking",
+  confirmed: "Move to preparation",
+  preparation: "Move to shoot",
+  shoot: "Move to gallery preparation",
+  gallery_preparation: "Mark delivered",
+  cancelled: "Reopen to planning",
+};
