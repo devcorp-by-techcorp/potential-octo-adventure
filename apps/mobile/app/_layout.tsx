@@ -1,8 +1,9 @@
 /**
  * Root layout — providers, fonts, and the top-level Stack.
- * Order matters: SafeAreaProvider → Theme → Session → Studio → Records → Portal → Kids → Luma → Stack.
+ * Order matters: SafeAreaProvider → Theme → Session → Query → Studio → Records → Portal → Kids → Luma → Stack.
  * Studio sits above Luma and the shell: both address the user by the identity
- * held in Site Content.
+ * held in Site Content. Query sits directly inside Session: its cache is keyed by, and cleared
+ * on every change of, the signed-in identity.
  */
 import React, { useEffect } from "react";
 import { Stack } from "expo-router";
@@ -15,6 +16,7 @@ import { Cinzel_600SemiBold } from "@expo-google-fonts/cinzel";
 import { JetBrainsMono_400Regular, JetBrainsMono_500Medium } from "@expo-google-fonts/jetbrains-mono";
 import { ThemeProvider } from "~/theme/ThemeProvider";
 import { SessionProvider } from "~/state/session";
+import { QueryProvider } from "~/query/QueryProvider";
 import { StudioProvider } from "~/state/studio";
 import { PortalProvider } from "~/state/portal";
 import { KidsProvider } from "~/state/kids";
@@ -37,6 +39,7 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <ThemeProvider>
         <SessionProvider>
+          <QueryProvider>
           <StudioProvider>
           <RecordsProvider>
             <PortalProvider>
@@ -49,6 +52,7 @@ export default function RootLayout() {
             </PortalProvider>
           </RecordsProvider>
           </StudioProvider>
+          </QueryProvider>
         </SessionProvider>
       </ThemeProvider>
     </SafeAreaProvider>

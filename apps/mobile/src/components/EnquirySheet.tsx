@@ -2,10 +2,14 @@
  * "Begin an enquiry" — the studio site's tentative-request flow as a three-step
  * sheet: the date and session → your details → received.
  *
- * Choosing a date reserves nothing. A submission is a real record: it lands in
- * the studio's Inquiries as a tentative request and is confirmed (or not) by
- * the studio. Dates that already carry a confirmed booking are struck through
- * and refused; past dates are refused. No pricing is shown.
+ * Choosing a date reserves nothing. A submission is a real record: it is sent to
+ * the backend (`POST /api/bookings`), lands in the studio's Inquiries as a new
+ * enquiry, and the backend's reference is shown. Dates before today in Melbourne
+ * are refused; the backend checks again. No pricing is shown. Booked dates are
+ * not struck through: there is no public availability endpoint (a recorded trim).
+ *
+ * One request_id per filled form, reused on every retry, so a resend after a lost
+ * response never makes a duplicate; a new one after success or after a 409.
  *
  * Bottom sheet on a handset, centred panel when there is width.
  */
@@ -14,77 +18,117 @@ import { View, Text, Pressable, Modal, ScrollView, TextInput, KeyboardAvoidingVi
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTokens } from "~/theme/useTokens";
 import { useResponsive } from "~/hooks/useResponsive";
-import { Button } from "~/components/ui";
+import { Body, Button } from "~/components/ui";
 import { Icon } from "~/components/Icon";
-import { PACKAGES, STUDIO_TODAY } from "~/data/seed";
-import { useRecords } from "~/state/records";
+import { useSession } from "~/state/session";
+import { ApiError } from "~/api/client";
+import { addMonths, longDateLabel, melbourneToday, monthGrid, monthLabel } from "~/data/dates";
+import {
+  COLLECTION_CHOICES, ENQUIRY_LIMITS, EVENT_TYPES, buildSubmission, enquiryErrorMessage, newRequestId, submitEnquiry,
+} from "~/api/publicEnquiry";
+import type { CollectionChoice, EventType } from "~/api/publicEnquiry";
 
-export const ENQUIRY_TYPES = ["Wedding", "Editorial", "Family", "Portrait", "Brand / Commercial"];
-const MONTH_MIN = "2026-05";
-const MONTH_MAX = "2027-12";
+/** How far ahead the calendar opens, in months after the current Melbourne month. */
+const MONTHS_AHEAD = 24;
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+/** The backend's own email rule (entry.py `email_valid`). */
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const pad2 = (n: number) => String(n).padStart(2, "0");
-const longDate = (iso: string) => new Date(iso + "T00:00:00").toLocaleDateString("en-AU", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 const BLANK = { name: "", email: "", phone: "", venue: "", message: "" };
+export const CONSENT_LABEL = "I agree to Illuminate Studios contacting me about this enquiry";
+const isChoice = (c: string | null | undefined): c is CollectionChoice => !!c && (COLLECTION_CHOICES as readonly string[]).includes(c);
 
 export const EnquirySheet: React.FC<{ visible: boolean; onClose: () => void; initialPackage?: string | null }> = ({ visible, onClose, initialPackage }) => {
   const { theme, radius } = useTokens();
   const { width, fs } = useResponsive();
   const insets = useSafeAreaInsets();
-  const { confirmedDates, submitEnquiry } = useRecords();
+  // The public endpoint needs no session; the client works signed out.
+  const { api } = useSession();
 
+  // Melbourne decides "today", wherever the viewer is; re-read each time the sheet opens.
+  const [today, setToday] = React.useState(melbourneToday);
   const [step, setStep] = React.useState<0 | 1 | 2>(0);
-  const [month, setMonth] = React.useState("2026-06");
+  const [month, setMonth] = React.useState(() => today.slice(0, 7));
   const [date, setDate] = React.useState<string | null>(null);
-  const [type, setType] = React.useState("Wedding");
-  const [pkg, setPkg] = React.useState("Signature");
+  const [type, setType] = React.useState<EventType>("Wedding");
+  const [pkg, setPkg] = React.useState<CollectionChoice>("Signature");
   const [v, setV] = React.useState(BLANK);
+  const [consent, setConsent] = React.useState(false);
   const [error, setError] = React.useState("");
   const [ref, setRef] = React.useState("");
+  const [sending, setSending] = React.useState(false);
+  // One id per filled form, kept across retries; set synchronously so a double tap sends once.
+  const [firstRequestId] = React.useState(newRequestId);
+  const requestId = React.useRef(firstRequestId);
+  const sendingRef = React.useRef(false);
+  // The date the backend actually received, shown on the receipt.
+  const [sentDate, setSentDate] = React.useState<string | null>(null);
 
   // Opening from a collection card preselects that collection.
-  React.useEffect(() => { if (visible && initialPackage) setPkg(initialPackage); }, [visible, initialPackage]);
+  React.useEffect(() => { if (visible && isChoice(initialPackage)) setPkg(initialPackage); }, [visible, initialPackage]);
+  React.useEffect(() => {
+    if (!visible) return;
+    const now = melbourneToday();
+    setToday(now);
+    setMonth((cur) => (cur < now.slice(0, 7) ? now.slice(0, 7) : cur));
+    setDate((cur) => (cur && cur < now ? null : cur));
+  }, [visible]);
 
   const close = () => {
+    // A pending send owns the form until it settles, so its outcome lands on the form it sent.
+    if (sendingRef.current) return;
     onClose();
     setError("");
-    if (step === 2) { setStep(0); setDate(null); setV(BLANK); setRef(""); } else setStep(0);
+    if (step === 2) { setStep(0); setDate(null); setV(BLANK); setConsent(false); setRef(""); setSentDate(null); } else setStep(0);
   };
 
-  const [y, m] = month.split("-").map(Number);
-  const first = new Date(y, m - 1, 1);
-  const lead = (first.getDay() + 6) % 7; // Monday-first
-  const days = new Date(y, m, 0).getDate();
+  const first = today.slice(0, 7);
+  const last = addMonths(first, MONTHS_AHEAD);
+  const { lead, days } = monthGrid(month);
   const shift = (n: number) => {
-    const d = new Date(y, m - 1 + n, 1);
-    const key = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
-    if (key < MONTH_MIN) return setError("The calendar opens from May 2026.");
-    if (key > MONTH_MAX) return setError("Dates past December 2027 are not open yet.");
+    const key = addMonths(month, n);
+    if (key < first) return setError("Earlier dates have already passed.");
+    if (key > last) return setError(`Dates after ${monthLabel(last)} are not open yet.`);
     setError(""); setMonth(key);
   };
-  const kindOf = (iso: string) => (iso <= STUDIO_TODAY ? "past" : confirmedDates.has(iso) ? "booked" : "open");
+  const kindOf = (iso: string) => (iso < today ? "past" : "open");
   const pick = (iso: string) => {
-    const k = kindOf(iso);
-    if (k === "past") return setError("That date has already passed.");
-    if (k === "booked") return setError(`${longDate(iso)} is unavailable — choose another.`);
+    if (kindOf(iso) === "past") return setError("That date has already passed.");
     setDate(iso); setError("");
+  };
+
+  const send = async () => {
+    if (sendingRef.current || !date) return;
+    sendingRef.current = true; setSending(true); setError("");
+    const submitted = date;
+    try {
+      const receipt = await submitEnquiry(api, buildSubmission({ ...v, eventType: type, date: submitted, collection: pkg }, requestId.current));
+      requestId.current = newRequestId();
+      setSentDate(submitted); setRef(receipt.reference); setStep(2);
+    } catch (e) {
+      // A 409 means this id was already used with other details: the next send is a new form.
+      if (e instanceof ApiError && e.kind === "conflict") requestId.current = newRequestId();
+      setError(enquiryErrorMessage(e));
+    } finally {
+      sendingRef.current = false; setSending(false);
+    }
   };
 
   const next = () => {
     if (step === 0) {
       if (!date) return setError("Choose a preferred date to continue.");
+      if (date < today) return setError("That date has already passed.");
       setError(""); return setStep(1);
     }
     if (step === 1) {
       if (!v.name.trim()) return setError("A name is required.");
       if (!EMAIL_RE.test(v.email.trim())) return setError("A valid email is required — the studio replies there.");
-      setRef(submitEnquiry({ date: date!, type, pkg, ...v }));
-      setError(""); return setStep(2);
+      if (!consent) return setError("Please confirm we may contact you.");
+      void send(); return;
     }
     close();
   };
-  const back = () => { if (step === 0) return close(); setError(""); setStep(0); };
+  const back = () => { if (sendingRef.current) return; if (step === 0) return close(); setError(""); setStep(0); };
 
   const wide = width >= 640;
   const cell = Math.max(40, Math.min(48, Math.floor((Math.min(width, 560) - 40 - 6 * 4) / 7)));
@@ -92,11 +136,11 @@ export const EnquirySheet: React.FC<{ visible: boolean; onClose: () => void; ini
   const input = { minHeight: 46, paddingVertical: 10, paddingHorizontal: 12, borderWidth: 1, borderColor: theme.border.default, borderRadius: radius.xs, backgroundColor: theme.surface.raised, fontFamily: "Inter_400Regular", fontSize: 15, color: theme.ink.primary };
   const chip = (on: boolean) => ({ minHeight: 44, paddingHorizontal: 14, justifyContent: "center" as const, borderRadius: 999, borderWidth: 1, borderColor: on ? theme.brand.gold : theme.border.default, backgroundColor: on ? theme.brand.gold : theme.surface.raised });
   const chipText = (on: boolean) => ({ fontFamily: "Inter_600SemiBold", fontSize: 11.5, letterSpacing: 0.4, color: on ? theme.ink.inverse : theme.ink.secondary });
-  const field = (k: keyof typeof BLANK, label: string, placeholder: string, opts: { keyboard?: "email-address" | "phone-pad"; caps?: "none" | "words"; half?: boolean } = {}) => (
+  const field = (k: Exclude<keyof typeof BLANK, "message">, label: string, placeholder: string, opts: { keyboard?: "email-address" | "phone-pad"; caps?: "none" | "words"; half?: boolean } = {}) => (
     <View style={{ flexBasis: opts.half && wide ? "47%" : "100%", flexGrow: 1, gap: 6 }}>
       <Text style={label9}>{label}</Text>
       <TextInput value={v[k]} onChangeText={(t) => { setV((s) => ({ ...s, [k]: t })); setError(""); }} placeholder={placeholder} placeholderTextColor={theme.ink.tertiary}
-        accessibilityLabel={label} keyboardType={opts.keyboard} autoCapitalize={opts.caps} autoCorrect={false} style={input} />
+        accessibilityLabel={label} keyboardType={opts.keyboard} autoCapitalize={opts.caps} autoCorrect={false} maxLength={ENQUIRY_LIMITS[k]} style={input} />
     </View>
   );
 
@@ -127,13 +171,13 @@ export const EnquirySheet: React.FC<{ visible: boolean; onClose: () => void; ini
               {step === 0 ? (
                 <>
                   <Text style={{ fontFamily: "Inter_400Regular", fontSize: 13, lineHeight: 20, color: theme.ink.secondary }}>
-                    Choosing a date sends a tentative request for studio review — no date is reserved, held or confirmed by this form. Struck-through dates already carry a confirmed booking.
+                    Choosing a date sends a tentative request for studio review — no date is reserved, held or confirmed by this form.
                   </Text>
                   <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
                     <Pressable onPress={() => shift(-1)} accessibilityRole="button" accessibilityLabel="Previous month" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.border.default, borderRadius: radius.xs }}>
                       <Icon name="chevronL" size={18} color={theme.ink.secondary} />
                     </Pressable>
-                    <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: 20, color: theme.ink.primary }}>{first.toLocaleDateString("en-AU", { month: "long", year: "numeric" })}</Text>
+                    <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: 20, color: theme.ink.primary }}>{monthLabel(month)}</Text>
                     <Pressable onPress={() => shift(1)} accessibilityRole="button" accessibilityLabel="Next month" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.border.default, borderRadius: radius.xs }}>
                       <Icon name="chevronR" size={18} color={theme.ink.secondary} />
                     </Pressable>
@@ -149,18 +193,18 @@ export const EnquirySheet: React.FC<{ visible: boolean; onClose: () => void; ini
                         const k = kindOf(iso), on = date === iso;
                         return (
                           <Pressable key={iso} onPress={() => pick(iso)} accessibilityRole="button" accessibilityState={{ selected: on, disabled: k !== "open" }}
-                            accessibilityLabel={`${longDate(iso)}${k === "booked" ? ", unavailable" : k === "past" ? ", past" : on ? ", selected" : ""}`}
+                            accessibilityLabel={`${longDateLabel(iso)}${k === "past" ? ", past" : on ? ", selected" : ""}`}
                             style={{ width: cell, height: cell, alignItems: "center", justifyContent: "center", borderRadius: radius.xs, borderWidth: 1,
                               borderColor: on ? theme.brand.gold : k === "open" ? theme.border.default : theme.border.subtle,
-                              backgroundColor: on ? theme.brand.gold : k === "booked" ? theme.surface.inset : k === "past" ? "transparent" : theme.surface.raised }}>
-                            <Text style={{ fontFamily: on ? "Inter_600SemiBold" : "Inter_400Regular", fontSize: 14, color: on ? theme.ink.inverse : k === "open" ? theme.ink.primary : theme.ink.tertiary, textDecorationLine: k === "booked" ? "line-through" : "none", opacity: k === "past" ? 0.55 : 1 }}>{i + 1}</Text>
+                              backgroundColor: on ? theme.brand.gold : k === "past" ? "transparent" : theme.surface.raised }}>
+                            <Text style={{ fontFamily: on ? "Inter_600SemiBold" : "Inter_400Regular", fontSize: 14, color: on ? theme.ink.inverse : k === "open" ? theme.ink.primary : theme.ink.tertiary, opacity: k === "past" ? 0.55 : 1 }}>{i + 1}</Text>
                           </Pressable>
                         );
                       })}
                     </View>
                   </View>
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 14, justifyContent: "center" }}>
-                    {([["Available", theme.surface.raised, theme.border.default], ["Unavailable", theme.surface.inset, theme.border.subtle], ["Past", "transparent", theme.border.subtle]] as const).map(([l, bg, bd]) => (
+                    {([["Available", theme.surface.raised, theme.border.default], ["Past", "transparent", theme.border.subtle]] as const).map(([l, bg, bd]) => (
                       <View key={l} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                         <View style={{ width: 9, height: 9, borderRadius: 2, backgroundColor: bg, borderWidth: 1, borderColor: bd }} />
                         <Text style={{ fontFamily: "Inter_400Regular", fontSize: 11, color: theme.ink.tertiary }}>{l}</Text>
@@ -171,7 +215,7 @@ export const EnquirySheet: React.FC<{ visible: boolean; onClose: () => void; ini
                   <View style={{ gap: 8 }}>
                     <Text style={label9}>What kind of session?</Text>
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                      {ENQUIRY_TYPES.map((t) => (
+                      {EVENT_TYPES.map((t) => (
                         <Pressable key={t} onPress={() => { setType(t); setError(""); }} accessibilityRole="button" accessibilityState={{ selected: type === t }} style={chip(type === t)}><Text style={chipText(type === t)}>{t}</Text></Pressable>
                       ))}
                     </View>
@@ -179,8 +223,8 @@ export const EnquirySheet: React.FC<{ visible: boolean; onClose: () => void; ini
                   <View style={{ gap: 8 }}>
                     <Text style={label9}>Collection you have in mind</Text>
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                      {PACKAGES.map((p) => (
-                        <Pressable key={p.name} onPress={() => { setPkg(p.name); setError(""); }} accessibilityRole="button" accessibilityState={{ selected: pkg === p.name }} accessibilityLabel={`${p.name} collection`} style={chip(pkg === p.name)}><Text style={chipText(pkg === p.name)}>{p.name}</Text></Pressable>
+                      {COLLECTION_CHOICES.map((p) => (
+                        <Pressable key={p} onPress={() => { setPkg(p); setError(""); }} accessibilityRole="button" accessibilityState={{ selected: pkg === p }} accessibilityLabel={`${p} collection`} style={chip(pkg === p)}><Text style={chipText(pkg === p)}>{p}</Text></Pressable>
                       ))}
                     </View>
                   </View>
@@ -190,7 +234,7 @@ export const EnquirySheet: React.FC<{ visible: boolean; onClose: () => void; ini
               {step === 1 ? (
                 <>
                   <View style={{ paddingVertical: 10, paddingHorizontal: 12, borderWidth: 1, borderColor: theme.border.gold, borderRadius: radius.xs, backgroundColor: theme.brand.goldMuted }}>
-                    <Text style={{ fontFamily: "Inter_500Medium", fontSize: 12.5, lineHeight: 18, color: theme.ink.primary }}>{[date ? longDate(date) : "No date chosen", type, pkg].join("  ·  ")}</Text>
+                    <Text style={{ fontFamily: "Inter_500Medium", fontSize: 12.5, lineHeight: 18, color: theme.ink.primary }}>{[date ? longDateLabel(date) : "No date chosen", type, pkg].join("  ·  ")}</Text>
                   </View>
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
                     {field("name", "Full name · required", "Who should we write to?", { caps: "words", half: true })}
@@ -201,8 +245,15 @@ export const EnquirySheet: React.FC<{ visible: boolean; onClose: () => void; ini
                   <View style={{ gap: 6 }}>
                     <Text style={label9}>A few words about the day</Text>
                     <TextInput value={v.message} onChangeText={(t) => setV((s) => ({ ...s, message: t }))} placeholder="Anything that would help us picture it…" placeholderTextColor={theme.ink.tertiary}
-                      accessibilityLabel="A few words about the day" multiline numberOfLines={4} style={[input, { minHeight: 96, textAlignVertical: "top" }]} />
+                      accessibilityLabel="A few words about the day" multiline numberOfLines={4} maxLength={ENQUIRY_LIMITS.message} style={[input, { minHeight: 96, textAlignVertical: "top" }]} />
                   </View>
+                  <Pressable onPress={() => { setConsent((c) => !c); setError(""); }} accessibilityRole="checkbox" accessibilityState={{ checked: consent }} aria-checked={consent}
+                    accessibilityLabel={CONSENT_LABEL} style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 44, paddingVertical: 6 }}>
+                    <View style={{ width: 22, height: 22, borderRadius: radius.xs, borderWidth: 1, borderColor: consent ? theme.brand.gold : theme.border.default, backgroundColor: consent ? theme.brand.gold : theme.surface.raised, alignItems: "center", justifyContent: "center" }}>
+                      {consent ? <Icon name="check" size={14} color={theme.ink.inverse} /> : null}
+                    </View>
+                    <Body size={13} style={{ flex: 1, minWidth: 0 }}>{CONSENT_LABEL}</Body>
+                  </Pressable>
                 </>
               ) : null}
 
@@ -213,7 +264,7 @@ export const EnquirySheet: React.FC<{ visible: boolean; onClose: () => void; ini
                   </View>
                   <Text selectable style={{ fontFamily: "JetBrainsMono_400Regular", fontSize: 18, letterSpacing: 1.5, color: theme.brand.gold }}>{ref}</Text>
                   <Text style={{ fontFamily: "Inter_400Regular", fontSize: 14, lineHeight: 22, color: theme.ink.secondary, textAlign: "center", maxWidth: 420 }}>
-                    {date ? `Your tentative request for ${longDate(date)} has been received for studio review. Nothing is reserved, held or confirmed until the studio confirms it with you.` : "Your tentative request has been received for studio review."}
+                    {sentDate ? `Your tentative request for ${longDateLabel(sentDate)} has been received for studio review. Nothing is reserved, held or confirmed until the studio confirms it with you.` : "Your tentative request has been received for studio review."}
                   </Text>
                 </View>
               ) : null}
@@ -226,8 +277,8 @@ export const EnquirySheet: React.FC<{ visible: boolean; onClose: () => void; ini
             </ScrollView>
 
             <View style={{ flexDirection: "row", gap: 10, justifyContent: "flex-end", paddingHorizontal: 20, paddingTop: 12, paddingBottom: 14 + (wide ? 0 : insets.bottom), borderTopWidth: 1, borderTopColor: theme.border.subtle }}>
-              {step < 2 ? <Button label={step === 0 ? "Cancel" : "Change date"} variant="ghost" onPress={back} /> : null}
-              <Button label={step === 0 ? "Continue" : step === 1 ? "Send tentative request" : "Close"} icon={step === 1 ? "arrow" : undefined} onPress={next} />
+              {step < 2 ? <Button label={step === 0 ? "Cancel" : "Change date"} variant="ghost" onPress={back} disabled={step === 1 && sending} /> : null}
+              <Button label={step === 0 ? "Continue" : step === 1 ? "Send tentative request" : "Close"} icon={step === 1 ? "arrow" : undefined} onPress={next} busy={step === 1 && sending} />
             </View>
           </Pressable>
         </Pressable>

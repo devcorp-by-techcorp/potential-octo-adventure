@@ -12,9 +12,10 @@ import { Icon } from "./Icon";
 import { lumaReply, LUMA_OPENERS, LUMA_QUICKS } from "~/data/seed";
 import { useSession } from "~/state/session";
 import { useStudio, adminGreeting } from "~/state/studio";
-import { useRecords } from "~/state/records";
+import { useNewEnquiryCount } from "~/api/studio/reporting";
 
-interface Msg { who: "you" | "luma"; text: string; }
+/** The opener's text follows the live new-enquiry count, so it is worked out when shown. */
+interface Msg { who: "you" | "luma"; text: string; opener?: true }
 const LumaContext = createContext<{ open: () => void }>({ open: () => {} });
 export const useLuma = () => useContext(LumaContext);
 
@@ -38,17 +39,18 @@ const LumaDrawer: React.FC<{ visible: boolean; onClose: () => void }> = ({ visib
   // Studio staff are greeted by the name held in Site Content, so a change
   // there is the name Luma uses on the next open.
   const { identity } = useStudio();
-  const { newInquiryCount } = useRecords();
+  // The live count from reporting; until it has loaded the greeting uses the "No new inquiries" wording.
+  const newEnquiries = useNewEnquiryCount() ?? 0;
   const openerFor = (p: typeof persona) =>
-    p === "admin" ? adminGreeting(identity, newInquiryCount) : LUMA_OPENERS[p];
+    p === "admin" ? adminGreeting(identity, newEnquiries) : LUMA_OPENERS[p];
   const [input, setInput] = useState("");
   // Opener is persona-resolved (public visitor / client / studio) — the drawer
   // is mounted app-wide, so it re-seeds when the persona changes.
-  const [msgs, setMsgs] = useState<Msg[]>([{ who: "luma", text: openerFor(persona) }]);
+  const [msgs, setMsgs] = useState<Msg[]>([{ who: "luma", text: "", opener: true }]);
   const lastPersona = useRef(persona);
   if (lastPersona.current !== persona) {
     lastPersona.current = persona;
-    setMsgs([{ who: "luma", text: openerFor(persona) }]);
+    setMsgs([{ who: "luma", text: "", opener: true }]);
   }
   const scroll = useRef<ScrollView>(null);
 
@@ -74,7 +76,7 @@ const LumaDrawer: React.FC<{ visible: boolean; onClose: () => void }> = ({ visib
                 <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: 20, color: theme.ink.primary }}>Luma</Text>
                 <Text style={{ fontFamily: "Inter_400Regular", fontSize: 10.5, letterSpacing: 1.4, textTransform: "uppercase", color: theme.ink.tertiary }}>AI concierge</Text>
               </View>
-              <Pressable onPress={onClose} hitSlop={10} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+              <Pressable onPress={onClose} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close Luma" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
                 <Icon name="close" size={20} color={theme.ink.tertiary} />
               </Pressable>
             </View>
@@ -91,7 +93,7 @@ const LumaDrawer: React.FC<{ visible: boolean; onClose: () => void }> = ({ visib
                       borderWidth: me ? 0 : 1, borderColor: theme.border.subtle,
                       paddingVertical: 11, paddingHorizontal: 14,
                       borderRadius: 12, borderBottomRightRadius: me ? 3 : 12, borderBottomLeftRadius: me ? 12 : 3,
-                    }}>{m.text}</Text>
+                    }}>{m.opener ? openerFor(persona) : m.text}</Text>
                   </View>
                 );
               })}

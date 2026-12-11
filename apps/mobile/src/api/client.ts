@@ -26,6 +26,16 @@ function kindFor(status: number): ApiErrorKind {
   }
 }
 
+/** A FastAPI 422 list: each `msg` without pydantic's "Value error, " prefix, as sentences. */
+function validationMessage(detail: unknown[]): string {
+  return detail
+    .map((item) => (item && typeof (item as { msg?: unknown }).msg === "string" ? (item as { msg: string }).msg : ""))
+    .map((msg) => msg.replace(/^Value error, /, "").trim())
+    .filter((msg) => msg.length > 0)
+    .map((msg) => (/[.!?]$/.test(msg) ? msg : msg + "."))
+    .join(" ");
+}
+
 export interface RequestOptions {
   /** A 401 still throws, but neither calls onUnauthorized nor arms the one-shot guard (sign-in requests). */
   skipUnauthorized?: boolean;
@@ -79,6 +89,7 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
       try {
         const data = JSON.parse(await response.text());
         if (data && typeof data.detail === "string") detail = data.detail;
+        else if (data && Array.isArray(data.detail)) detail = validationMessage(data.detail);
       } catch {
         // non-JSON error body
       }

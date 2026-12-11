@@ -1,7 +1,7 @@
 import React from "react";
 import { AppShell, NavItem } from "~/components/AppShell";
 import { FinanceProvider } from "~/state/finance";
-import { useRecords } from "~/state/records";
+import { useNewEnquiryCount } from "~/api/studio/reporting";
 import { SessionGate } from "~/components/SessionGate";
 
 /**
@@ -23,8 +23,9 @@ const NAV: NavItem[] = [
 ];
 
 export default function AdminLayout() {
-  const { newInquiryCount } = useRecords();
-  const items = React.useMemo(() => NAV.map((i) => (i.name === "inquiries" ? { ...i, badge: newInquiryCount } : i)), [newInquiryCount]);
+  // The live new-enquiry count from reporting; the badge is hidden until it has loaded.
+  const newEnquiries = useNewEnquiryCount();
+  const items = React.useMemo(() => NAV.map((i) => (i.name === "inquiries" ? { ...i, badge: newEnquiries ?? undefined } : i)), [newEnquiries]);
   return (
     <SessionGate require="staff">
       <FinanceProvider>

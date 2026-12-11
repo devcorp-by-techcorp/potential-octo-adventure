@@ -10,7 +10,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "e2e": "node e2e/build.js && node e2e/finance.js && node e2e/api-client.js && node e2e/session-state.js && node e2e/run.js"
+    "e2e": "node e2e/build.js && node e2e/finance.js && node e2e/api-client.js && node e2e/session-state.js && node e2e/query.js && node e2e/run.js"
   },
   "dependencies": {
     "@expo-google-fonts/cinzel": "^0.2.3",
@@ -19,6 +19,7 @@
     "@expo-google-fonts/jetbrains-mono": "^0.2.3",
     "@expo/metro-runtime": "~3.2.3",
     "@is/tokens": "workspace:*",
+    "@tanstack/react-query": "5.59.0",
     "expo": "~51.0.0",
     "expo-clipboard": "~6.0.3",
     "expo-constants": "~16.0.0",
