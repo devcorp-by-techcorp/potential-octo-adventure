@@ -307,3 +307,125 @@ async def test_selective_revoke_audits_and_immediately_hides_booking(client, set
     stored = await database.client_access.find_one({"_id": grant_id})
     assert stored["revoked_at"] and stored["revoked_by"]
     assert stored["history"][-1]["action"] == "revoked"
+
+
+async def seed_bookings(client, headers, dates, patch_states=None):
+    """Create bookings through the real create path, then PATCH their planned dates."""
+    ids = []
+    for index, planned in enumerate(dates, start=100):
+        await get_database().booking_requests.insert_one(record(index))
+        created = await client.post(
+            f"/api/studio/enquiries/{record(index)['_id']}/booking", headers=headers, json={}
+        )
+        assert created.status_code == 200
+        booking = created.json()
+        changes = {"expected_revision": 0, "scheduled_date": planned}
+        patched = await client.patch(
+            f"/api/studio/bookings/{booking['id']}", headers=headers, json=changes
+        )
+        assert patched.status_code == 200
+        ids.append(booking["id"])
+    return ids
+
+
+async def follow(client, params):
+    pages, cursor = [], None
+    while True:
+        query = {**params, **({"cursor": cursor} if cursor else {})}
+        response = await client.get("/api/studio/bookings", params=query)
+        assert response.status_code == 200
+        pages.append(response.json()["items"])
+        cursor = response.json()["next_cursor"]
+        if not cursor:
+            return pages
+
+
+SEVEN_DATES = [
+    "2027-03-05", "2027-01-10", "2027-03-05", "2027-02-01", "2027-03-05", "2027-01-10",
+    "2027-04-01",
+]
+
+
+async def test_list_default_order_unchanged(client, setup):
+    _, headers = setup
+    ids = await seed_bookings(client, headers, SEVEN_DATES[:3])
+    response = await client.get("/api/studio/bookings")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["next_cursor"] is None
+    stored = await get_database().bookings.find({}).sort(
+        [("updated_at", -1), ("_id", -1)]
+    ).to_list(length=None)
+    assert [item["id"] for item in body["items"]] == [item["_id"] for item in stored]
+    assert sorted(item["id"] for item in body["items"]) == sorted(ids)
+
+
+async def test_list_pages_updated_order_completely(client, setup):
+    _, headers = setup
+    ids = await seed_bookings(client, headers, SEVEN_DATES)
+    pages = await follow(client, {"limit": 3})
+    assert [len(page) for page in pages] == [3, 3, 1]
+    items = [item for page in pages for item in page]
+    assert sorted(item["id"] for item in items) == sorted(ids)
+    stamps = [item["updated_at"] for item in items]
+    assert stamps == sorted(stamps, reverse=True)
+
+
+async def test_list_pages_scheduled_order_completely(client, setup):
+    _, headers = setup
+    ids = await seed_bookings(client, headers, SEVEN_DATES)
+    pages = await follow(client, {"limit": 3, "order": "scheduled"})
+    assert [len(page) for page in pages] == [3, 3, 1]
+    items = [item for page in pages for item in page]
+    assert sorted(item["id"] for item in items) == sorted(ids)
+    keys = [(item["scheduled_date"], item["id"]) for item in items]
+    assert keys == sorted(keys)
+
+
+async def test_scheduled_from_filters(client, setup):
+    _, headers = setup
+    await seed_bookings(client, headers, SEVEN_DATES)
+    pages = await follow(client, {"order": "scheduled", "from": "2027-03-01", "limit": 2})
+    items = [item for page in pages for item in page]
+    assert len(items) == 4
+    assert all(item["scheduled_date"] >= "2027-03-01" for item in items)
+
+
+async def test_state_filter_with_paging(client, setup):
+    _, headers = setup
+    ids = await seed_bookings(client, headers, SEVEN_DATES[:5])
+    await get_database().bookings.update_many(
+        {"_id": {"$in": ids[:2]}}, {"$set": {"state": "cancelled"}}
+    )
+    pages = await follow(client, {"state": "planning", "limit": 2})
+    items = [item for page in pages for item in page]
+    assert [len(page) for page in pages] == [2, 1]
+    assert sorted(item["id"] for item in items) == sorted(ids[2:])
+    assert {item["state"] for item in items} == {"planning"}
+
+
+async def test_bad_cursor_refused(client, setup):
+    _, headers = setup
+    await seed_bookings(client, headers, SEVEN_DATES[:4])
+    message = "Invalid booking cursor. Refresh the list."
+    first = await client.get("/api/studio/bookings", params={"limit": 1, "state": "planning"})
+    cursor = first.json()["next_cursor"]
+    assert cursor
+    for params in (
+        {"cursor": "not-a-cursor"},
+        {"cursor": cursor, "state": "planning", "order": "scheduled"},
+        {"cursor": cursor, "state": "confirmed"},
+        {"cursor": cursor},
+    ):
+        response = await client.get("/api/studio/bookings", params={"limit": 1, **params})
+        assert response.status_code == 422
+        assert response.json()["detail"] == message
+
+
+async def test_from_requires_scheduled_order(client, setup):
+    response = await client.get("/api/studio/bookings", params={"from": "2027-03-01"})
+    assert response.status_code == 422
+    response = await client.get(
+        "/api/studio/bookings", params={"from": "2027-03-01", "order": "updated"}
+    )
+    assert response.status_code == 422
