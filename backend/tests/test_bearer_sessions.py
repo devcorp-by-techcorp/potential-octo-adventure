@@ -10,9 +10,11 @@ import auth
 import client_auth
 from clients import change_client
 from db import get_database
+from public_content import DEFAULTS
 from server import create_app
 from staff import change_staff
 from tests.test_auth import EMAIL, ORIGIN, PASSWORD, login
+from tests.test_booking_drafts import schedule
 from tests.test_client_invitations import ACCEPT, CLIENT_PASSWORD, RECIPIENT, accept
 from tests.test_client_invitations import issue as issue_invite
 from tests.test_client_invitations import setup as invitation_setup  # noqa: F401
@@ -353,3 +355,56 @@ async def test_invitation_accept_with_cookie_and_authorization_header_is_refused
         json={"token": token, "password": CLIENT_PASSWORD},
     )
     assert refused.status_code == 401
+
+
+DRAFT_PATH = "/api/studio/content/draft"
+
+
+def content_command():
+    return {"expected_revision": 0, "command_id": str(uuid4()), "content": DEFAULTS}
+
+
+async def seed_enquiry():
+    enquiry = record()
+    await get_database().booking_requests.insert_one(enquiry)
+    return f"/api/studio/enquiries/{enquiry['_id']}/booking-draft"
+
+
+async def test_token_responses_share_one_model(client, client_account):
+    staff_body = (await token_login(client)).json()
+    client_body = (await client_token_login(client)).json()
+    for body in (staff_body, client_body):
+        assert set(body) == {"identity", "token", "expires_at", "expires_in_seconds"}
+        assert set(body["identity"]) == {"id", "email", "name"}
+        assert body["expires_at"].endswith("+00:00")
+    schemas = []
+    for path in (TOKEN_PATH, CLIENT_TOKEN_PATH):
+        ref = create_app().openapi()["paths"][path]["post"]["responses"]["200"]
+        schemas.append(ref["content"]["application/json"]["schema"]["$ref"])
+    assert schemas[0] == schemas[1] and schemas[0].endswith("/TokenSessionResponse")
+
+
+async def test_bearer_write_through_public_content_fence(client, staff):
+    token = await issue(client)
+    response = await client.post(DRAFT_PATH, headers=bearer(token), json=content_command())
+    assert response.status_code == 200, response.text
+
+
+async def test_bearer_write_through_booking_drafts_fence(client, staff):
+    token = await issue(client)
+    path = await seed_enquiry()
+    response = await client.post(path, headers=bearer(token), json=schedule())
+    assert response.status_code == 200, response.text
+    assert await get_database().booking_drafts.count_documents({}) == 1
+
+
+async def test_bearer_write_fences_refuse_revoked_token(client, staff):
+    token = await issue(client)
+    path = await seed_enquiry()
+    await get_database().staff_sessions.update_one(
+        {"_id": auth.digest(token)}, {"$set": {"revoked_at": auth.now()}}
+    )
+    content = await client.post(DRAFT_PATH, headers=bearer(token), json=content_command())
+    draft = await client.post(path, headers=bearer(token), json=schedule())
+    assert content.status_code == 401 and draft.status_code == 401
+    assert await get_database().booking_drafts.count_documents({}) == 0

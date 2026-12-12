@@ -116,6 +116,19 @@ def public_identity(identity):
     return {"id": str(identity["_id"]), "email": identity["email"], "name": identity["name"]}
 
 
+class PublicIdentity(BaseModel):
+    id: str
+    email: str
+    name: str
+
+
+class TokenSessionResponse(BaseModel):
+    identity: PublicIdentity
+    token: str
+    expires_at: str
+    expires_in_seconds: int
+
+
 def clear_cookie(response):
     response.delete_cookie(
         cookie_name(), path="/", secure=get_settings().is_production, httponly=True, samesite="lax"
@@ -218,7 +231,7 @@ async def login(body: LoginBody, request: Request, response: Response):
     }
 
 
-@router.post("/auth/token")
+@router.post("/auth/token", response_model=TokenSessionResponse)
 async def token_login(body: LoginBody, request: Request):
     """Native clients: a bearer session, never a cookie, so no Origin or CSRF applies."""
     with database_errors():
