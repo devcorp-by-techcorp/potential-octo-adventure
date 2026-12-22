@@ -20,6 +20,7 @@ from pathlib import Path
 
 WORKFLOW = Path(__file__).parents[2] / ".github/workflows/release.yml"
 STEP = "      - name: Take exactly the files the jobs reported"
+FORBIDDEN = ["actions/checkout", "actions/download-artifact"]
 LIMIT = 100 * 1024 * 1024
 FILE = stat.S_IFREG | 0o644
 
@@ -32,20 +33,35 @@ NOT_EXACT = "artifact does not hold exactly the expected files."
 NOT_A_FILE = "The web artifact holds a link, folder or encrypted file."
 
 
-def block(lines, header, indent):
-    """The lines under the only `header` line, up to the next one indented by `indent` or less."""
+def block(lines, header, indent, past_comments=False):
+    """The lines under the only `header` line, up to the next one indented by `indent` or less.
+
+    YAML ignores the indent of a comment, so a job goes on after one: pass `past_comments`. The
+    text of a `run: |` script does end there.
+    """
     if lines.count(header) != 1:
         raise AssertionError(f"release.yml must have exactly one line {header!r}")
     body = lines[lines.index(header) + 1 :]
     for index, line in enumerate(body):
-        if line.strip() and len(line) - len(line.lstrip()) <= indent:
+        text = line.lstrip()
+        if past_comments and text.startswith("#"):
+            continue
+        if text and len(line) - len(text) <= indent:
             return body[:index]
     return body
 
 
+def publish_job(workflow):
+    return block(workflow.splitlines(), "  publish:", 2, past_comments=True)
+
+
+def forbidden_actions(workflow):
+    publish = "\n".join(publish_job(workflow)).lower()
+    return [action for action in FORBIDDEN if action in publish]
+
+
 def publish_script():
-    lines = block(WORKFLOW.read_text().splitlines(), "  publish:", 2)
-    shell, run, *script = block(lines, STEP, 6)
+    shell, run, *script = block(publish_job(WORKFLOW.read_text()), STEP, 6)
     if (shell, run) != ("        shell: python3 -I {0}", "        run: |"):
         raise AssertionError("The step's shell or run line changed; update this test to match.")
     return textwrap.dedent("\n".join(script))
@@ -99,6 +115,7 @@ class PublishTest(unittest.TestCase):
             "WEB_SHA256": sha256(b"web"),
             **hashes,
         }
+        shutil.rmtree(self.release, ignore_errors=True)  # from an earlier case
         before = self.outside()
         result = subprocess.run(
             [sys.executable, "-I", str(self.root / "step.py")],
@@ -106,6 +123,7 @@ class PublishTest(unittest.TestCase):
             env=env,
             capture_output=True,
             text=True,
+            timeout=60,
         )
         self.assertEqual(self.outside(), before, "something outside release/ changed")
         return result
@@ -139,11 +157,12 @@ class PublishTest(unittest.TestCase):
             "extra file": [GOOD_WEB, ("app.dmg", b"evil")],
             "duplicate": [GOOD_WEB, GOOD_WEB],
             "missing file": [],
+            # zipfile cuts a name at the NUL, which would leave exactly the expected name.
+            "name with a NUL": [(f"{WEB}\0/../../evil", b"web")],
         }
         for case, web in cases.items():
             with self.subTest(case):
                 self.refuses(f"The web {NOT_EXACT}", web=web)
-                shutil.rmtree(self.release)
 
     def test_refuses_a_missing_source_file(self):
         self.refuses(f"The source {NOT_EXACT}", source=SOURCE_FILES[:2])
@@ -177,13 +196,19 @@ class PublishTest(unittest.TestCase):
             with self.subTest(key):
                 reason = f"A file in the {job} artifact is not the one its job reported."
                 self.refuses(reason, **{key: sha256(b"other")})
-                shutil.rmtree(self.release)
 
     def test_publish_never_checks_out_or_unpacks(self):
-        publish = "\n".join(block(WORKFLOW.read_text().splitlines(), "  publish:", 2)).lower()
-        self.assertIn("actions/attest-build-provenance@", publish)
-        self.assertNotIn("actions/checkout", publish)
-        self.assertNotIn("actions/download-artifact", publish)
+        workflow = WORKFLOW.read_text()
+        self.assertIn("actions/attest-build-provenance@", "\n".join(publish_job(workflow)))
+        self.assertEqual(forbidden_actions(workflow), [])
+
+    def test_sees_forbidden_actions_after_a_comment(self):
+        workflow = WORKFLOW.read_text()
+        for comment in ("# note", "  # note"):
+            for action in FORBIDDEN:
+                with self.subTest(comment=comment, action=action):
+                    step = f"{comment}\n      - uses: {action}@v4\n{STEP}"
+                    self.assertEqual(forbidden_actions(workflow.replace(STEP, step)), [action])
 
 
 if __name__ == "__main__":
