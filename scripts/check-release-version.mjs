@@ -7,7 +7,9 @@ import { readFileSync } from "node:fs";
 
 const ROOT = new URL("../", import.meta.url);
 const NUMBER = "(?:0|[1-9]\\d*)";
-const TAG = new RegExp(`^v(${NUMBER}\\.${NUMBER}\\.${NUMBER})(?:-rc\\.${NUMBER})?$`);
+const VERSION = `${NUMBER}\\.${NUMBER}\\.${NUMBER}`;
+const TAG = new RegExp(`^v(${VERSION})(?:-rc\\.${NUMBER})?$`);
+const EXACT_VERSION = new RegExp(`^${VERSION}$`);
 const VERSION_FILES = [
   ["package.json", (json) => json?.version],
   ["web/package.json", (json) => json?.version],
@@ -38,6 +40,9 @@ function versionIn(file, pick) {
   }
   const version = pick(json);
   if (typeof version !== "string" || !version) fail(`${file} has no version string.`);
+  if (!EXACT_VERSION.test(version)) {
+    fail(`${file}: ${JSON.stringify(version)} is not a version (X.Y.Z, no leading zeros).`);
+  }
   return [file, version];
 }
 

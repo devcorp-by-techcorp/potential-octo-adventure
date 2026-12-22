@@ -13,18 +13,20 @@ format. Nothing has been released yet.
 - Client invitations, giving a client access to their own enquiry.
 - App (web, iOS and Android code): sign-in for staff and clients against the real backend,
   sessions that survive a restart, and screens restricted by role. The iOS and Android builds
-  have not yet been tested on a device, and most app screens still show sample data.
+  have not yet been tested on a device, and the studio and client screens still show sample data.
 - Bookings API: page through bookings by last update or by scheduled date.
 
 ### Changed
 
-- The app can issue client invitations once `PUBLIC_WEB_ORIGIN` is set.
+- The API can issue client invitations for app sign-ins once `PUBLIC_WEB_ORIGIN` is set. The app
+  has no screen for this yet.
 - The web server refuses request bodies over 11 MB.
 - Backend packages are installed from a lock file with hashes.
 
 ### Fixed
 
-- Issuing a client invitation from an app sign-in no longer saves the invitation and then fails.
+- An API request to issue a client invitation with an app sign-in no longer saves the invitation
+  and then fails.
 - Removed a "Revoke this accepted access" button that did not work. Revoke access from the
   "Client enquiry access" panel on the same page.
 

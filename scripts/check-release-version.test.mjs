@@ -90,24 +90,42 @@ test("more than one argument is refused", () => {
   fails(check(project(), "v1.2.3", "v1.2.3"), /Usage/);
 });
 
+const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const wrap = (file, body) => (file === APP ? `{ "expo": ${body} }` : body);
+
 for (const file of [...PACKAGES, APP]) {
   test(`${file} missing, unreadable or without a string version fails and names it`, () => {
-    const wrap = (body) => (file === APP ? `{ "expo": ${body} }` : body);
+    const noVersion = `^${escape(file)} has no version string\\.$`;
     const cases = [
-      null,
-      "{ not json",
-      "null",
-      wrap("{}"),
-      wrap('{ "version": 123 }'),
-      wrap('{ "version": "" }'),
+      [null, `^Cannot read ${escape(file)}: ENOENT$`],
+      ["{ not json", `^${escape(file)} is not valid JSON\\.$`],
+      ["null", noVersion],
+      [wrap(file, "{}"), noVersion],
+      [wrap(file, '{ "version": 123 }'), noVersion],
+      [wrap(file, '{ "version": "" }'), noVersion],
     ];
-    for (const content of cases) {
+    for (const [content, message] of cases) {
       const result = check(project({ [file]: content }));
-      fails(result, new RegExp(file.replaceAll(".", "\\.")));
+      fails(result, new RegExp(message, "m"));
       assert.doesNotMatch(result.stderr, /\n\s+at /, "no stack trace");
     }
   });
+
+  test(`a version in ${file} that is not exactly X.Y.Z fails and names it`, () => {
+    for (const version of ["banana", "0.1.0-rc.1", "01.2.3", "1.2.3 ", "v1.2.3"]) {
+      const content = wrap(file, JSON.stringify({ version }));
+      const message = `^${escape(file)}: ${escape(JSON.stringify(version))} is not a version`;
+      fails(check(project({ [file]: content })), new RegExp(message, "m"));
+    }
+  });
 }
+
+test("files that agree on something that is not a version still fail", () => {
+  for (const version of ["banana", "0.1.0-rc.1"]) {
+    const files = [...PACKAGES, APP].map((file) => [file, wrap(file, JSON.stringify({ version }))]);
+    fails(check(project(Object.fromEntries(files))), /^package\.json: .* is not a version/m);
+  }
+});
 
 test("a tag needs a whole changelog heading for its final version", () => {
   const wrong = [
