@@ -12,6 +12,14 @@
 	encode zstd gzip
 	header X-Content-Type-Options nosniff
 	header Referrer-Policy strict-origin-when-cross-origin
+	header Strict-Transport-Security "max-age=31536000"
+	header X-Frame-Options DENY
+	# The policy assumes the API is on this origin (VITE_BACKEND_URL empty).
+	header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://images.unsplash.com; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+	# Document uploads allow 10 MiB by default (DOCUMENT_MAX_BYTES), plus multipart wrapping.
+	request_body {
+		max_size 11MB
+	}
 
 	# Web liveness is independent of the API/database deployment order.
 	handle /healthz {
@@ -21,6 +29,11 @@
 	# Preserve /api and cookies; never rewrite API failures to the SPA.
 	@api path /api /api/*
 	handle @api {
+		# request_body only counts bytes as they stream to the API. Refuse a declared
+		# length over the same limit first, so the API never hears of the request.
+		# 11000000 is max_size in bytes: change the two together.
+		@oversize expression `{header.Content-Length} != "" && int({header.Content-Length}) > 11000000`
+		respond @oversize 413
 		reverse_proxy {$API_UPSTREAM} {
 			transport http {
 				dial_timeout 5s

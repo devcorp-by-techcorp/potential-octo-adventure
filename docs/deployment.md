@@ -245,6 +245,13 @@ The backend fails closed on any request that carries both a session cookie and a
 header, and refuses it. A proxy or HTTP Basic auth that adds `Authorization` in front of the web
 portals would therefore sign every cookie user out. Do not put HTTP Basic auth in front of the app.
 
+## Browser protections and request size
+
+Caddy sends HSTS, `X-Frame-Options: DENY` and a Content-Security-Policy on every response. The
+policy's `connect-src 'self'` assumes the API is on the web origin (`VITE_BACKEND_URL` empty, the
+default here); a separate API host would need adding to it. Request bodies over 11 MB (11,000,000
+bytes) get a 413.
+
 ## Verification and rollback
 
 PR CI retains real-MongoDB backend/browser regressions and adds the production
