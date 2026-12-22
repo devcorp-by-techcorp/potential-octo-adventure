@@ -1,7 +1,6 @@
 /**
- * Enquiry state machine — Illuminate Kids' (seeded until step 4). On the studio side only the
- * seeded Dashboard still reads it (inqState, until plan Task 10): studio enquiries are on the
- * backend, which holds triage status only.
+ * Enquiry state machine — Illuminate Kids' (seeded until step 4). Studio enquiries don't use it:
+ * they are on the backend, which holds triage status only.
  * Mirrors the studio backend's domain rules: an enquiry is a tentative request,
  * the studio moves it only through allowed transitions, and nothing is booked
  * or held until the studio confirms.
