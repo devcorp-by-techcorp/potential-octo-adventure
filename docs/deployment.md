@@ -105,6 +105,22 @@ Client invitation writes require a transaction-capable MongoDB replica set
 (or Atlas cluster); standalone MongoDB is unsupported. Configure Atlas network access for the backend's actual egress
 addresses, application read/write/index permissions, and production backups.
 
+## Updating backend dependencies
+
+Edit direct dependencies in `backend/requirements.in` (production) or
+`backend/requirements-dev.in` (development and CI). The two `.txt` files are generated lock
+files with hashes; never edit them by hand. Regenerate both from `backend/`, production first:
+
+```bash
+uv pip compile --universal --python-version 3.11 --generate-hashes requirements.in -o requirements.txt
+uv pip compile --universal --python-version 3.11 --generate-hashes -c requirements.txt requirements-dev.in -o requirements-dev.txt
+```
+
+`--universal` keeps platform-specific packages, such as `colorama` on Windows, in the lock with
+environment markers. uv keeps the versions already locked; add `--upgrade` to the first command,
+or `--upgrade-package NAME`, to move them. Railway and CI install with plain
+`pip install -r`, which checks the hashes. CI also runs `pip-audit` on `requirements.txt`.
+
 ## Launch
 
 1. Configure both services. Preview still needs `ENVIRONMENT=production` for
