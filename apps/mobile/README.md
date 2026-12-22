@@ -44,18 +44,20 @@ apps/mobile/
 │   │   └── profile.tsx     identity, event facts, links to inbox/documents
 │   └── (admin)/            STUDIO ADMIN group
 │       ├── _layout.tsx      AppShell — admin nav, wrapped in FinanceProvider
-│       ├── dashboard.tsx    KPI strip, upcoming shoots, inquiries
+│       ├── dashboard.tsx    real counts, upcoming shoots, phase lane
 │       ├── bookings.tsx     master/detail (two-pane wide · bottom-sheet compact)
-│       ├── inquiries.tsx    triage — accept, decline, reply
-│       ├── tracker.tsx      shoot phase lanes
-│       ├── contacts.tsx     client directory
+│       ├── inquiries.tsx    list, search, triage, planning booking
+│       ├── tracker.tsx      bookings by phase, driven by booking state
+│       ├── contacts.tsx     invited clients, their access and revoke
 │       ├── documents.tsx    filed documents + template library
 │       ├── finance.tsx      Overview · Invoices · Expenses · GST & BAS · Reports · Accounts
 │       └── content.tsx      site content blocks
 └── src/
     ├── theme/              ThemeProvider + useTokens (binds @is/tokens to RN)
     ├── state/session.tsx   auth + role context
-    ├── state/records.tsx   bookings, inquiries and contacts — one shared store for the admin portal
+    ├── api/                the API client and one typed module per backend area (studio/, publicEnquiry)
+    ├── query/              TanStack Query: keys rooted at the signed-in identity, one invalidation map
+    ├── state/records.tsx   seeded bookings and contacts, for Finance and Documents only
     ├── state/portal.tsx    client portal state — inbox, filed documents, selections
     ├── state/finance.tsx   bookkeeping settings, expense register, audit trail
     ├── hooks/useResponsive.ts   the Mechanism-Law geometry hook (useWindowDimensions)
@@ -68,17 +70,15 @@ apps/mobile/
 ## Enquiries and the directory
 
 - **Begin an enquiry** (`src/components/EnquirySheet.tsx`, opened from the marketing header,
-  hero, each collection card and the footer): date and session → details → reference. It files
-  a tentative request; no date is reserved or held and no pricing is shown. Dates that already
-  carry a confirmed booking are struck through and refused.
-- **Enquiry state machine** (`src/data/enquiry.ts`, shared with Illuminate Kids): tentative
-  request → awaiting studio → awaiting client → confirmed, plus needs-a-human and closed. The
-  studio can only make allowed transitions; confirming needs a linked client in Contacts and a
-  date with no confirmed booking, and is what creates the booking. Every change is audited.
-- **Contacts** (`app/(admin)/contacts.tsx`, `src/data/directory.ts`): three tabs — Contacts
-  (one fuzzy search across everyone, and where contacts and partners are added), Clients
-  (past/current/potential, indexed by surname) and Partners (suppliers by type of business).
-  Finance → Suppliers' "Add partner" opens the partner form here.
+  hero, each collection card and the footer): date and session → details → reference. It sends
+  a tentative request to the backend; no date is reserved or held and no pricing is shown.
+- **Inquiries** (`app/(admin)/inquiries.tsx`): the backend's triage status (new, in review,
+  archived), a private note, search and bulk triage. Staff can create one planning booking from an
+  enquiry. The six-state machine in `src/data/enquiry.ts` is used only by Illuminate Kids.
+- **Confirming a booking** sends the real request, which the backend refuses for now. The app shows
+  its message and the booking stays in Planning.
+- **Contacts** (`app/(admin)/contacts.tsx`): the clients who accepted an invitation, their enquiries
+  and access, with "Revoke access". Partners are added in Finance → Suppliers.
 
 ## Illuminate Kids
 
@@ -129,15 +129,20 @@ Luma answers from a small offline fallback.
 ## Tests
 
 `pnpm typecheck` and `pnpm e2e` (from `apps/mobile`). The browser scripts need
-Playwright with Chromium available to Node. `e2e` runs four suites:
+Playwright with Chromium available to Node, and a MongoDB replica set: see
+[local app development](../../docs/app-local-development.md). `e2e` runs nine suites:
 
 - `finance.js` — the bookkeeping engine: cash flow must agree with the double-entry
   ledger's bank account for every period (wages leave the bank net of PAYG withholding).
+- `api-client.js`, `session-state.js` and `query.js` — the API client, the session rules, and the
+  data layer's keys, refreshes and messages, without a browser.
+- `auth.js` — sign-in, sign-out, session expiry, and nothing of one user shown to the next.
 - `screens.js` — every screen at five viewport sizes: no runtime errors, no horizontal overflow.
 - `kids.js` — the Kids workflows end to end, including the privacy and separation rules.
-- `studio.js` — the public "Begin an enquiry" sheet, the studio's guarded enquiry
-  transitions through to a confirmed booking that every admin screen sees, and the
-  three-tab Contacts directory (fuzzy search, stage/type filters, add contact and partner).
+- `studio.js` — the public "Begin an enquiry" sheet, then that enquiry's triage and planning
+  booking, and Contacts.
+- `studio-data.js` — Inquiries, Bookings, the Shoot Tracker, Contacts and the Dashboard in depth:
+  paging, conflicts, failures and double clicks.
 
 ## How responsiveness works (Mechanism Law)
 

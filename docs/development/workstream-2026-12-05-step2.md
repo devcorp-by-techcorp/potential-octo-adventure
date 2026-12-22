@@ -10,6 +10,10 @@ Read these in order before any work:
 4. `docs/development/workplan-2026-12-04.md` (the status review and later workstreams);
 5. `HANDOFF.md` (environment and working rules).
 
+**Status, 22 December 2026:** Tasks 3–11 are built on this branch. The results are in
+`test_reports/2026-11-18-enquiries-bookings-contacts.md`. **Still open: Task 12, then the final
+whole-branch review.** Nothing on this branch is merged.
+
 ## Why a new branch
 
 PR #13 was opened as the working PR for Tasks 3–11, but merged on 4 December with only the status
@@ -19,16 +23,20 @@ branch and its PR.
 
 ## Where `main` stands
 
+As of 22 December, `main` has not moved since this branch opened.
+
 | Item | State |
 | --- | --- |
 | `main` | `56e7bad` (PR #13 merged). CI green on all four checks: backend (ruff + pytest), web (eslint + build + browser regressions), production web image and routing, R0 infrastructure tests. |
-| Open PRs | Only this one. |
+| Open PRs | This one (PR #14), and draft PR #15: the 22 December project assessment, release workplan and hardening. PR #15 is separate work; none of it is on this branch. |
 | Step 1, foundation | Merged (PR #7, sign-out follow-up in PR #8). |
-| Step 2 | Design and plan approved 18 November. **Tasks 1–2 merged** (PR #11): bookings paging; shared token response model and bearer fence tests. **Tasks 3–11 not started.** |
-| Backend tests | 437 passed, 2 skipped. Schema manifest current (28 collections). |
-| Mobile e2e | 427 checks at the last full report: finance 22, api-client 42, session-state 18, auth 56, screens 125 clean, kids 88, studio 76. |
+| Step 2 | Design and plan approved 18 November. **Tasks 1–2 merged** (PR #11): bookings paging; shared token response model and bearer fence tests. Tasks 3–11 are not on `main`; they are built on this branch. |
+| Backend tests | On `main`: 437 passed, 2 skipped. On this branch: 439 passed, 2 skipped. Schema manifest current (28 collections) on both. |
+| Mobile e2e | On `main`, 427 checks at the step-1 report: finance 22, api-client 42, session-state 18, auth 56, screens 125 clean, kids 88, studio 76. On this branch, 1,343 checks: finance 22, api-client 46, session-state 18, query 209, auth 104, screens 125 clean, kids 88, studio 70, studio-data 661. |
 
 ## The work plan for this branch
+
+**Tasks 3–11 are done; Task 12 is next.** The table is the plan as it was set on 5 December.
 
 Each task follows the build plan exactly: a fresh builder for each task; tests written first and
 seen failing; an independent review against the spec and the `_ds/apps/mobile` design before the
@@ -37,7 +45,7 @@ next task starts.
 | # | Task | Depends on | Must prove (Review Focus in the plan) |
 | --- | --- | --- | --- |
 | 3 | **Data layer.** `@tanstack/react-query` **5.59.0** (exact pin); `src/query/{keys,invalidation,QueryProvider,retry}.ts`; keys rooted at the signed-in identity; one invalidation map; retry only on `unavailable`; 422 list messages in `client.ts`; test-only `/__test/studio-reset` and `/__test/studio-fixture` in `app_server.py`; `e2e/query.js`, `e2e/fixtures.js` | — | Two identities never share a cache key (unit test here, browser test in Task 10) |
-| 4 | **Public enquiry sheet** on `POST /api/public/enquiries`; `dates.ts` (`melbourneToday`, `calendarLabel`); event types follow the backend list | 3 | Dates never shift for a Los Angeles viewer (`timezoneId: 'America/Los_Angeles'`) |
+| 4 | **Public enquiry sheet** on `POST /api/public/enquiries` (built on the backend's real route, `POST /api/bookings`); `dates.ts` (`melbourneToday`, `calendarLabel`); event types follow the backend list | 3 | Dates never shift for a Los Angeles viewer (`timezoneId: 'America/Los_Angeles'`) |
 | 5 | **Inquiries list**: search, bulk triage, live new-enquiry count; new `studio-data.js` suite | 3 | Changing the status filter on page 2 resets the cursor; the backend's 422 never shows |
 | 6 | **Inquiry detail**: triage save, `ReconcilePanel` for conflicts, create or open the planning booking | 5 | Double-submit sends one request; a 409 keeps the draft; a network drop never claims "Saved" |
 | 7 | **Bookings list and detail** on the Task 1 paging | 4, 6 | Planning → confirmed is a live request that shows the backend's 409 message |
@@ -104,17 +112,20 @@ report:
 
 ### Every app screen, by data source today
 
-No business screen reads the backend yet. Only sign-in, sessions and route guards do (step 1).
+Updated 22 December, for this branch. On `main`, only sign-in, sessions and route guards use the
+backend. On this branch the six step-2 screens do too.
 
-| Screen | Today | Real data arrives in |
+| Screen | Today, on this branch | Real data arrives in |
 | --- | --- | --- |
-| Public enquiry sheet (`EnquirySheet`, from `marketing.tsx`) | Seeded `records` | **This branch** (Task 4) |
-| Studio: Inquiries | Seeded `records`, local 6-state machine | **This branch** (Tasks 5–6) |
-| Studio: Bookings | Seeded | **This branch** (Task 7) |
-| Studio: Shoot Tracker | Seeded | **This branch** (Task 8) |
-| Studio: Contacts | Seeded directory, partners from seeded suppliers | **This branch** (Task 9) |
-| Studio: Dashboard | Seeded | **This branch** (Task 10) |
-| Studio: Content, Documents | Seeded | Step 3 |
+| Public enquiry sheet (`EnquirySheet`, from `marketing.tsx`) | **Backend** | Done (Task 4) |
+| Studio: Inquiries | **Backend** | Done (Tasks 5–6) |
+| Studio: Bookings | **Backend** | Done (Task 7) |
+| Studio: Shoot Tracker | **Backend** | Done (Task 8) |
+| Studio: Contacts | **Backend** (invited clients only) | Done (Task 9) |
+| Studio: Dashboard | **Backend** | Done (Task 10) |
+| Illuminate Kids panels on Dashboard, Bookings, Inquiries and Shoot Tracker | Seeded, labelled "Sample data until Illuminate Kids is connected." | Step 4 |
+| Studio: Content | Seeded, except the new-enquiry count, which is real | Step 3 |
+| Studio: Documents | Seeded | Step 3 |
 | Client: Home (phase tracker), Documents, Profile, Intake | Seeded | Step 3 (`GET /api/client/bookings`) |
 | Studio: Finance (GST, BAS, PAYG, ledger, suppliers) | Seeded, engine runs locally | Step 4 (no backend service exists) |
 | Studio: Staff | Seeded | Step 4 |
@@ -145,8 +156,10 @@ short:
 - No public availability endpoint; no booking resources in use.
 - No partners/suppliers collection; no finance, inbox, e-signature, Illuminate Kids or staff
   management services.
-- The web portal's `DELETE /api/studio/client-access/{id}` call is broken (to be recorded in Task 11).
-- Native has no reconnect handling (no NetInfo); to be recorded in Task 11.
+- The web portal's `DELETE /api/studio/client-access/{id}` call is broken: the backend has no such
+  route, so that button does not remove access. Draft PR #15 removes the button. Recorded in
+  `app-work-plan.md`.
+- Native has no reconnect handling (no NetInfo). Recorded in `app-work-plan.md`.
 - The Expo web build is not deployed anywhere; only proven locally and in CI.
 
 ### Outside the repo, owner-gated
@@ -155,7 +168,7 @@ short:
   the owner's `CLOUDFLARE_WORKER_SHARED_SECRET` and a scoped `CLOUDFLARE_API_TOKEN` on the cloud
   environment. Required before step 5.
 - **Native verification:** never run. The checklist in `test_reports/2026-11-15-app-foundation.md`
-  (plus the step-2 items Task 11 adds) needs a real device or simulator.
+  plus the step-2 items in `docs/app-local-development.md` need a real device or simulator.
 
 ## Requirements for the session
 

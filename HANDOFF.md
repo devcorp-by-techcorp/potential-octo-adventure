@@ -4,11 +4,12 @@ Use this file to set up or check the Claude Code cloud environment for this repo
 brief a new session that runs in it. Part 1 is for the owner. Part 2 is the brief for the new
 session: paste it as the first message, or tell the session to read this file.
 
-State as of 5 December 2026: `main` at `56e7bad` (PRs #1–#13 merged or closed; CI green).
-Step 2 Tasks 1–2 merged with PR #11. Tasks 3–11 continue on branch `claude/step2-tasks-3-11`
-and its draft PR. Read `docs/development/workstream-2026-12-05-step2.md` first (work plan, known
-gaps, session requirements), then `docs/development/workplan-2026-12-04.md`; both supersede the
-state notes below where they differ.
+State as of 22 December 2026: `main` at `56e7bad` (PRs #1–#13 merged or closed; CI green).
+Step 2 Tasks 1–2 merged with PR #11. Tasks 3–11 are built on branch `claude/step2-tasks-3-11`
+(PR #14, not merged); Task 12 and the final review remain. Read
+`docs/development/workstream-2026-12-05-step2.md` first (work plan, known gaps, session
+requirements), then `docs/development/workplan-2026-12-04.md`; both supersede the state notes
+below where they differ.
 
 **Resolved:** the intermittent `auth.js` double-submit failure on `main` (November) was fixed in
 PR #9: the test-only session count now excludes expired sessions, which MongoDB's TTL sweep
@@ -101,8 +102,9 @@ Illuminate Studios "Studio Suite", one pnpm workspace:
 ```
 apps/mobile/        Expo SDK 51 / RN 0.74 / React 18. Becomes the single studio and client
                     app on desktop web, iOS and Android. Sign-in, sessions and route guards run
-                    against the real backend (step 1, PR #7). Every business screen still uses
-                    seeded in-memory data until its own step.
+                    against the real backend (step 1, PR #7). On the step 2 branch, the public
+                    enquiry sheet, Inquiries, Bookings, Shoot Tracker, Contacts and Dashboard
+                    do too. The other screens use seeded in-memory data until their own step.
 web/                Vite + React 19 + Tailwind + shadcn/ui. Public site and Luma stay here; its
                     studio and client portals retire once the Expo app matches them.
 backend/            FastAPI + Motor/MongoDB. Cookie sessions for browsers, bearer sessions for
@@ -177,8 +179,9 @@ cd backend && .venv/bin/python export_database_schemas.py --check
 pnpm typecheck:mobile
 BROWSER_MONGODB_URI='mongodb://127.0.0.1:27017/?replicaSet=phase3' \
   APP_TEST_PYTHON=backend/.venv/bin/python pnpm e2e:mobile
-#   builds the web export with EXPO_PUBLIC_* blanked, runs finance / api-client / session-state,
-#   then starts backend/tests/app_server.py and runs auth / screens / kids / studio against it.
+#   builds the web export with EXPO_PUBLIC_* blanked, runs finance / api-client / session-state /
+#   query, then starts backend/tests/app_server.py and runs auth / screens / kids / studio /
+#   studio-data against it.
 #   One suite only: node apps/mobile/e2e/run.js auth   (after a build)
 
 python web/tests/{gallery_theme,portal_shell,run_browser}.py   # web browser suites (venv Python)
@@ -188,20 +191,19 @@ cd infra/media-worker && npm test     # Worker against in-memory R2 + cache
 Without `TEST_MONGODB_URI`, Phase 3 backend tests fail with "temporarily unavailable". The
 screens suite reports "N clean, M with findings", not "N passed".
 
-Last known results (PR #7's report, commit `36f1bda`): backend 426 passed / 2 skipped; schemas
-current (28 collections); mobile e2e 427 checks — finance 22, api-client 42, session-state 18,
-auth 56, screens 125 clean, kids 88, studio 76; Worker 25 (re-run 16 November on `main`).
+Last known results (step 2 branch, commit `ad75fea`, 22 December): backend 439 passed / 2 skipped;
+schemas current (28 collections); mobile e2e 1,343 checks — finance 22, api-client 46,
+session-state 18, query 209, auth 104, screens 125 clean, kids 88, studio 70, studio-data 661
+(`test_reports/2026-11-18-enquiries-bookings-contacts.md`). Worker 25 (16 November on `main`).
 
 ### Open items, in priority order
 
 1. **Fold in the sign-out fix from the Codex review of PR #7.** `AppShell.tsx` `leave` (side rail
    and More sheet) must await `signOut()` before navigating, and sign-in must be refused while a
    sign-out is pending. Details on the Codex thread on PR #7. Add a browser check.
-2. **Step 2 of the app plan: enquiries, bookings and contacts.** Design it with the owner first,
-   then plan and build it, on endpoints that already exist. Before its screens make
-   authenticated calls, close the step-1 items the work plan lists (browser test of the
-   in-session 401 redirect, bearer write tests through the `public_content` and `booking_drafts`
-   fences, a shared response model for the two token endpoints).
+2. **Finish step 2: enquiries, bookings and contacts.** Tasks 1–11 are built. Task 12 (the step-1
+   leftovers) and the final whole-branch review remain, on branch `claude/step2-tasks-3-11`. See
+   `docs/development/workstream-2026-12-05-step2.md`.
 3. **Deploy the gallery media Worker** (`infra/media-worker`; steps in its README). Done: the
    `illuminatemygallery.com.au` zone is active on the owner's Cloudflare account; the Worker is
    configured for `media.illuminatemygallery.com.au`; the originals bucket's CORS origin is
@@ -216,7 +218,8 @@ auth 56, screens 125 clean, kids 88, studio 76; Worker 25 (re-run 16 November on
    edge copy only. Revocation and takedown steps are in the Worker README.
 4. **Native verification has never been run.** No simulator or device is available in the cloud.
    The manual checklist in `test_reports/2026-11-15-app-foundation.md`, including the
-   corrupt-stored-session step, must pass on a real device or simulator before any native release.
+   corrupt-stored-session step, and the step 2 steps in `docs/app-local-development.md` must pass
+   on a real device or simulator before any native release.
 5. **Owner decisions still open:** whether to remove now-public items (Railway preview hostname,
    staff-style `@illuminatestudios.com.au` addresses, seeded demo emails, test reports); whether
    to add the Claude Design handoff bundle and chat transcripts to the repo; whether to keep
@@ -225,7 +228,7 @@ auth 56, screens 125 clean, kids 88, studio 76; Worker 25 (re-run 16 November on
    Claude Design project because `_ds/` is hash-verified.
 
 The work plan also lists smaller step-1 follow-ups (client-facing staff wording in the phone
-"More" menu, FastAPI 422 messages, test-harness robustness, `WWW-Authenticate` on bearer 401s).
+"More" menu, test-harness robustness, `WWW-Authenticate` on bearer 401s).
 
 ### Mobile app notes
 
@@ -239,8 +242,9 @@ The work plan also lists smaller step-1 follow-ups (client-facing staff wording 
   (`credentials.native.ts`).
 - `EXPO_PUBLIC_*` values are inlined at build time; `apps/mobile/.env.example` documents
   `EXPO_PUBLIC_API_URL` and `EXPO_PUBLIC_WEB_URL`. Never put secrets there.
-- Enquiries move through a guarded state machine (`src/data/enquiry.ts`); in the seeded data,
-  confirming needs a linked client contact and a free date (`src/state/records.tsx`). Step 2
-  replaces this with the backend's enquiry operations.
+- Studio enquiries have the backend's triage status only (new, in review, archived). The guarded
+  state machine in `src/data/enquiry.ts` is now used only by Illuminate Kids' seeded data.
+- Studio reads and writes go through `src/api/studio/` and TanStack Query (`src/query/`). Every
+  cache key starts with the signed-in identity, and the cache is cleared when that changes.
 - Finance: wages are paid net of PAYG withholding (`finCashPaid` in `src/data/finance.ts`).
 - RN-web does not emit `aria-checked` from `accessibilityState`; set the aria props directly.

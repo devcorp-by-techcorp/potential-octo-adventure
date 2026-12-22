@@ -1,6 +1,6 @@
 # Studio Suite app work plan
 
-State as of 18 November 2026.
+State as of 22 December 2026.
 
 Read this first in any session that continues the work on the Expo application. It is the
 current plan; `session-handoff.md` and `next-session-prompt.md` in this folder are historical
@@ -38,7 +38,7 @@ keep running until the Expo app matches them, and are then retired.
 | Step | Scope | Status |
 | --- | --- | --- |
 | 1. Foundation | API client, hybrid sign-in, sessions that survive restarts, route guards, browser tests against a real backend | **Merged** in [PR #7](https://github.com/devcorp-by-techcorp/potential-octo-adventure/pull/7); the sign-out follow-up merged in PR #8. Native is not yet run on a device. |
-| 2. Enquiries, bookings and contacts | Public enquiry form, inquiry triage, bookings, shoot tracker, contacts and dashboard, all on endpoints that already exist | **In progress.** Tasks 1–2 merged in PR #11; Tasks 3–11 continue on branch `claude/step2-tasks-3-11` (see `workstream-2026-12-05-step2.md`) |
+| 2. Enquiries, bookings and contacts | Public enquiry form, inquiry triage, bookings, shoot tracker, contacts and dashboard, all on endpoints that already exist | **Built, not merged.** Tasks 1–2 merged in PR #11. Tasks 3–11 are on branch `claude/step2-tasks-3-11` (PR #14): all six screens use the real backend, and the checks are in `test_reports/2026-11-18-enquiries-bookings-contacts.md`. Still to do: Task 12 (step-1 leftovers) and the final review. Native is not yet run on a device. |
 | 3. Content, documents and client portal home | The backend partly supports these | Planned |
 | 4. New backend services | Inbox and e-signature, finance (invoices, expenses, GST/BAS, audit trail), Illuminate Kids, staff management | Planned |
 | 5. Galleries and prints | Depends on the media Worker being deployed | Planned |
@@ -65,26 +65,48 @@ Done since 16 November:
 - step 2 Tasks 1 (bookings paging) and 2 (shared token model, bearer fence tests), merged with
   PR #11 on 4 December.
 
-Next: **continue the step 2 build from Task 3** on branch `claude/step2-tasks-3-11` and its draft
-PR, task by task (`docs/superpowers/plans/2026-11-18-enquiries-bookings-contacts.md`). The
-work plan, known gaps and session requirements are in
-`docs/development/workstream-2026-12-05-step2.md`; the wider review is in
-`docs/development/workplan-2026-12-04.md`. Each task gets
-an independent review before the next starts.
+- step 2 Tasks 3–11, on branch `claude/step2-tasks-3-11` (PR #14, not merged). The results are in
+  `test_reports/2026-11-18-enquiries-bookings-contacts.md`.
+
+Next, on the same branch: **step 2 Task 12** (the step-1 leftovers), then the final whole-branch
+review, then the owner's review and merge. The work plan, known gaps and session requirements are
+in `docs/development/workstream-2026-12-05-step2.md`; the wider review is in
+`docs/development/workplan-2026-12-04.md`. Each task gets an independent review before the next
+starts.
+
+## Open items from step 2
+
+- **The web portal's "Revoke this accepted access" button does not work.** It calls
+  `DELETE /api/studio/client-access/{id}`, which the backend does not have
+  (`web/src/pages/StudioInvitations.jsx`). The client keeps their access. "Revoke access" in the
+  app's Contacts screen does work. Draft PR #15 removes the broken web button; it is still on this
+  branch.
+- **The phone app does not notice the network coming back.** It has no network detection (NetInfo),
+  so lists refresh only when the app returns to the foreground.
+- **Trimmed features.** The starting list is the "Deferred, recorded as trimmed" table in
+  `docs/superpowers/specs/2026-11-16-enquiries-bookings-contacts-design.md`. The full list, task by
+  task, is in the comments on PR #14 (Tasks 3–10). Tasks 1 and 2 trimmed nothing (comments on
+  PR #11).
+- **Small known limits:**
+  - switching tabs or reloading drops unsaved triage notes and booking edits (moving between
+    enquiries keeps them);
+  - a dashboard left open and idle past midnight in Melbourne shows yesterday's view until it
+    refreshes;
+  - "Observed at" on the Dashboard is the time of the reporting request only.
 
 ## Open items from step 1
 
 The final review triaged these as safe to wait.
 
 - **Before step 2 screens make authenticated calls:**
-  - a browser test of the in-session 401 redirect (step 2 Task 10);
+  - ~~a browser test of the in-session 401 redirect~~ (done, Task 10);
   - ~~bearer write tests through the `public_content` and `booking_drafts` fences~~ (done, Task 2);
   - ~~a shared response model for the two token endpoints~~ (done, Task 2).
 - **The phone "More" menu shown to clients uses staff wording:** the manager name, the "Studio
   Manager" fallback, and the "More studio surfaces" label. The compact-web client view has no
   account menu.
-- **FastAPI 422 list errors** fall back to a generic message instead of showing the validation
-  text.
+- ~~**FastAPI 422 list errors** fall back to a generic message instead of showing the validation
+  text.~~ (done, Task 3)
 - **Test harness robustness:**
   - `run.js` resolves a bare `APP_TEST_PYTHON` command as a path, and uses SIGKILL teardown;
   - `serve.js` has no request error handling;
@@ -94,8 +116,9 @@ The final review triaged these as safe to wait.
   - the dev seed can't repair a half-finished earlier run;
   - a test-fixture import tidy-up in `test_bearer_sessions.py`.
 - **Native verification has never been run.** The manual checklist in
-  `test_reports/2026-11-15-app-foundation.md`, including the corrupt-saved-login step, must pass on
-  a real device or simulator before any native release.
+  `test_reports/2026-11-15-app-foundation.md`, including the corrupt-saved-login step, and the
+  step-2 steps in `docs/app-local-development.md` must pass on a real device or simulator before
+  any native release.
 
 ## Gallery media Worker (`infra/media-worker`)
 
