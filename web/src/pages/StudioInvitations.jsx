@@ -4,7 +4,6 @@ import { studioApi } from "@/lib/studio-api";
 const utc = (value) => new Date(value).toLocaleString("en-AU", { timeZone: "UTC" }) + " UTC";
 export default function StudioInvitations({ id, email, session, onUnauthorized }) {
   const [result, setResult] = useState(null);
-  const [grants, setGrants] = useState([]);
   const [link, setLink] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -24,17 +23,15 @@ export default function StudioInvitations({ id, email, session, onUnauthorized }
     const request = new AbortController();
     controller.current = request;
     setResult(null); setError("");
-    Promise.all([
-      studioApi(path + (cursor ? `?cursor=${cursor}` : ""), { signal: request.signal }),
-      studioApi(`/studio/enquiries/${encodeURIComponent(id)}/client-access`, { signal: request.signal }),
-    ]).then(([data, access]) => { if (!request.signal.aborted) { setResult(data); setGrants(access); } })
+    studioApi(path + (cursor ? `?cursor=${cursor}` : ""), { signal: request.signal })
+      .then((data) => { if (!request.signal.aborted) setResult(data); })
       .catch((failure) => {
         if (request.signal.aborted || failure.name === "AbortError") return;
         if (failure.status === 401 || failure.status === 403) onUnauthorized();
         else setError(failure.message);
       });
     return () => { active.current = false; controller.current?.abort(); };
-  }, [path, id, cursor, attempt, onUnauthorized]);
+  }, [path, cursor, attempt, onUnauthorized]);
   useEffect(() => { if (link) linkInput.current?.focus(); }, [link]);
   async function mutate(invitationId) {
     controller.current?.abort();
@@ -54,15 +51,6 @@ export default function StudioInvitations({ id, email, session, onUnauthorized }
       setNotice("Check invitation status before retrying. Issuing again replaces any pending link.");
     } finally { if (active.current && !request.signal.aborted) setBusy(false); }
   }
-  async function revokeGrant(grantId) {
-    setBusy(true); setError(""); setNotice("");
-    try {
-      await studioApi(`/studio/client-access/${grantId}`, { method: "DELETE", csrf: session.csrf_token });
-      setNotice("Accepted access revoked. Linked enquiry and booking views are no longer available to this client.");
-      setAttempt((value) => value + 1);
-    } catch (failure) { deny(failure); }
-    finally { setBusy(false); }
-  }
   async function copy() {
     try {
       await navigator.clipboard.writeText(link);
@@ -75,11 +63,6 @@ export default function StudioInvitations({ id, email, session, onUnauthorized }
     <h3 id="invitations-heading">Client invitations</h3>
     <p>Invite the saved contact, {email}. Access covers only this enquiry. No booking is confirmed and no email is sent.</p>
     <p>A new invitation revokes any pending invitation for this enquiry. Accepted access remains available.</p>
-    <h4>Accepted access</h4>
-    {!grants.length ? <p>No accepted access is active.</p> : <ul className="inbox-list">{grants.map((grant) => <li key={grant.id}>
-      <p>Client {grant.client_id} · granted {utc(grant.granted_at)}</p>
-      <button className="studio-button secondary" disabled={busy} onClick={() => revokeGrant(grant.id)}>Revoke this accepted access</button>
-    </li>)}</ul>}
     <div className="inbox-actions">
       <button className="studio-button primary" disabled={busy || !result} onClick={() => mutate()}>Issue invitation</button>
       <button className="studio-button secondary" disabled={busy} onClick={() => setAttempt((value) => value + 1)}>Refresh invitation status</button>
