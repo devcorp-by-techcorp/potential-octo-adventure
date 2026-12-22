@@ -1,6 +1,11 @@
 {
 	admin off
 	auto_https off
+	# Keep X-Forwarded-For only from the listed proxies, so the API can find the visitor.
+	servers {
+		trusted_proxies static {$TRUSTED_PROXY_RANGES:127.0.0.1/32}
+		trusted_proxies_strict
+	}
 }
 
 :{$PORT:8080} {

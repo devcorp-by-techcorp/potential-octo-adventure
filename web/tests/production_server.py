@@ -28,6 +28,7 @@ class Upstream(BaseHTTPRequestHandler):
             "cookie": self.headers.get("Cookie"),
             "origin": self.headers.get("Origin"),
             "csrf": self.headers.get("X-CSRF-Token"),
+            "forwarded": self.headers.get("X-Forwarded-For"),
         }).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -43,8 +44,8 @@ class Upstream(BaseHTTPRequestHandler):
         pass
 
 
-def request(port, path, method="GET", headers=None):
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+def request(port, path, method="GET", headers=None, source="127.0.0.1"):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3, source_address=(source, 0))
     try:
         conn.request(method, path, headers=headers or {})
         response = conn.getresponse()
@@ -62,7 +63,10 @@ def main():
         port = sock.getsockname()[1]
     upstream = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
     threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    # 127.0.0.2 stands in for a trusted edge; 127.0.0.1 is an untrusted visitor.
+    # Linux routes all of 127/8 to loopback; macOS needs: sudo ifconfig lo0 alias 127.0.0.2
     env = {**os.environ, "PORT": str(port),
+           "TRUSTED_PROXY_RANGES": "10.0.0.0/8 127.0.0.2/32",
            "API_UPSTREAM": f"http://127.0.0.1:{upstream.server_port}"}
     name = f"studio-production-smoke-{os.getpid()}"
     try:
@@ -72,7 +76,8 @@ def main():
                 "root * /srv", f"root * {ROOT / 'web/build'}"))
             if args.image:
                 command = ["docker", "run", "--rm", "--name", name, "--network", "host",
-                           "-e", "PORT", "-e", "API_UPSTREAM", args.image]
+                           "-e", "PORT", "-e", "API_UPSTREAM",
+                           "-e", "TRUSTED_PROXY_RANGES", args.image]
             else:
                 command = [os.environ.get("CADDY_BINARY", "caddy"), "run",
                            "--config", str(config), "--adapter", "caddyfile"]
@@ -104,10 +109,16 @@ def main():
                     assert json.loads(body) == {
                         "path": "/api/auth/session?probe=1", "cookie": "probe=value",
                         "origin": "https://studio.example.com", "csrf": "test-csrf",
+                        "forwarded": "127.0.0.1",
                     }
                     assert "HttpOnly; Secure; SameSite=Lax" in headers["Set-Cookie"]
                     assert headers["Cache-Control"] == "no-store"
                     assert request(port, "/api/unavailable")[0] == 503
+                    for source, expected in [("127.0.0.1", "127.0.0.1"),
+                                             ("127.0.0.2", "6.6.6.6, 127.0.0.2")]:
+                        body = request(port, "/api/client-address", headers={
+                            "X-Forwarded-For": "6.6.6.6"}, source=source)[2]
+                        assert json.loads(body)["forwarded"] == expected, source
                     print("Production routing smoke test passed")
                 except Exception:
                     log.seek(0)

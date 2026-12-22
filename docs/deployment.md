@@ -168,14 +168,71 @@ alone does not prove authentication or database readiness.
 
 ## Proxy trust
 
-The default does not trust arbitrary forwarded client-IP headers. Users may
-share the proxy IP login budget of 20 attempts per 15 minutes; per-email limits
-remain separate. Before broader staff rollout, verify the actual Railway
-ingress chain and configure Caddy trusted proxies and Uvicorn
-`FORWARDED_ALLOW_IPS` for only those verified addresses/networks. Never use
-wildcard trust on a publicly reachable API. Test distinct client IPs and spoofed
-forwarding headers before considering that configuration verified. Do not log
-auth bodies, cookies or CSRF headers; Caddy access logging is not enabled here.
+Requests reach the API through two proxies: Railway's edge, then Caddy in the web service. Rate
+limits (enquiries, Luma chat, staff and client sign-in, recovery) use the address the API sees, so
+until both variables below are set, visitors share a limit. Setting them needs the owner's approval.
+
+| Service | Variable | Format | Lists | When unset |
+| --- | --- | --- | --- | --- |
+| web | `TRUSTED_PROXY_RANGES` | space-separated | Railway edge, as Caddy sees it | loopback only |
+| backend | `FORWARDED_ALLOW_IPS` | comma-separated | Railway edge **and** web service | loopback only |
+
+The backend needs both ranges. Caddy appends the edge's address to `X-Forwarded-For`, and Uvicorn
+reads that header from right to left, taking the first address it doesn't trust as the visitor. It
+reads the header at all only when the connection comes from a listed address.
+
+Entries are IP addresses or CIDR networks. `python deploy_server.py` refuses to start on `*`, a `/0`
+network or a malformed entry, including a network with host bits set such as `10.0.0.5/8`. It also
+trusts each IPv4 entry in its `::ffff:` form, which is how its dual-stack socket reports IPv4 peers.
+The bare `uvicorn` command does neither. Caddy accepts broad networks, so check the web value by eye.
+
+Any sender inside a listed backend range can choose the address it is limited by. List the narrowest
+ranges that cover the two proxies, and keep the backend without a public domain.
+
+### Measure the ranges
+
+**Railway's edge range: to be measured. Web service range: to be measured.** Use a non-production
+deployment. Never guess a range or copy one from an example.
+
+The backend's access log starts each line with the address it resolved. Send this through the web
+domain, from at least two networks and again after a redeploy, and find it in the backend logs:
+
+```bash
+curl "https://YOUR-WEB-DOMAIN/api/health?measure=1"
+```
+
+1. With both variables unset, the logged address is the web service's.
+2. Set `FORWARDED_ALLOW_IPS` to the web service's range only and leave `TRUSTED_PROXY_RANGES` unset.
+   The logged address is now Railway's edge.
+
+A few observed addresses don't prove how wide a range is. Confirm both ranges with Railway before
+relying on them. Write an address logged as `::ffff:a.b.c.d` as `a.b.c.d`.
+
+### Test with two visitors
+
+Set `TRUSTED_PROXY_RANGES` to the edge range and `FORWARDED_ALLOW_IPS` to both ranges, and redeploy
+both services. The log line above should now show your own public address. The API allows each
+address six enquiries a minute. These requests save real enquiries, and send alerts if email is
+configured, so run them only against a test database.
+
+```bash
+enquire() {  # prints the status; extra arguments go to curl
+  curl -s -o /dev/null -w '%{http_code}\n' "https://YOUR-WEB-DOMAIN/api/bookings" \
+    -H 'Content-Type: application/json' "$@" -d '{"name":"Proxy test",
+    "email":"test@example.com","event_type":"Other","preferred_date":"YYYY-MM-DD",
+    "collection":"undecided","consent":true,"request_id":"'"$(uuidgen)"'"}'
+}
+```
+
+Replace `YYYY-MM-DD` with a future date, then, all within one minute:
+
+1. On the first network, run `enquire` seven times. Expect six `201`, then `429`.
+2. On the first network, run `enquire -H 'X-Forwarded-For: 6.6.6.6'`. Expect `429`: a forged header
+   must not reset the limit.
+3. On a second network, run `enquire`. Expect `201`.
+
+If any result differs, unset both variables and investigate. Record the measured ranges and the
+results here. Do not log auth bodies, cookies or CSRF headers; Caddy access logging is not enabled.
 
 For deliberately separate public API/web hosts, follow the same-site custom
 domain rules in the authentication guide and rebuild with the public

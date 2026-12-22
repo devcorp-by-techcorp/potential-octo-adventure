@@ -93,9 +93,10 @@ before TTL cleanup. IP limiting runs first, bounding creation of arbitrary email
 keys per source/window. Success does not reset counters. A window boundary may
 allow consecutive bursts; 429 responses provide `Retry-After`. Use ingress
 limits for network-wide abuse and request size limits. Uvicorn trusts only
-configured proxy addresses: set `--forwarded-allow-ips` to your actual trusted
-proxy network, never `*` on an internet-accessible service. Without that setup,
-users behind a proxy may share one IP budget. Authentication code does not read
+configured proxy addresses: set `FORWARDED_ALLOW_IPS` to your actual trusted
+proxy networks, never `*` on an internet-accessible service (see
+[proxy trust](deployment.md#proxy-trust)). Without that setup, users behind a
+proxy may share one IP budget. Authentication code does not read
 arbitrary forwarded headers itself.
 
 ## Supported deployment configurations
