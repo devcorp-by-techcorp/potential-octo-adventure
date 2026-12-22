@@ -171,7 +171,7 @@ const pageErrors = (pg) => {
 
       // ── Studio: triage on a real enquiry, then its planning booking (Tasks 5 and 6) ──
       // The seeded six-state transitions this section held were trimmed (Tasks 5 and 6). The
-      // dashboard stays seeded until Task 10.
+      // dashboard's counts come from the same enquiries (Task 10).
       await reset(backend);
       const inbox = await seed(backend, { enquiries: [
         { name: 'Ines Calder', preferred_date: '2027-04-02', studio_status: 'in_review' },
@@ -179,8 +179,9 @@ const pageErrors = (pg) => {
       ] });
       const nileId = inbox.enquiries[1].id;
       await nav('/sign-in'); await pg.getByText(/^studio$/i).first().click(); await pg.getByLabel('Email').fill('staff@example.test'); await pg.getByLabel('Password').fill('app-test-password'); await pg.getByText(/^Enter .* portal$/i).click(); await pg.waitForTimeout(700);
+      await waitText(pg, /CLIENTS WITH ACCESS\s*1/);
       t = await text();
-      ok(T('dashboard counts the seeded tentative requests (2) and 6 contacts'), /NEW INQUIRIES\s*2/i.test(t) && /CONTACTS\s*6/i.test(t), t.slice(0, 200));
+      ok(T('dashboard counts the backend\'s enquiries (2 active, 1 new) and 1 client with access'), /ACTIVE ENQUIRIES\s*2/i.test(t) && /\bNEW\s*1\b/i.test(t) && /CLIENTS WITH ACCESS\s*1/i.test(t), t.slice(0, 300));
       await nav('/inquiries');
       await pg.getByRole('button', { name: 'Ines Calder, In review' }).waitFor({ timeout: 10000 }).catch(() => {});
       await pg.getByRole('tab', { name: 'New', exact: true }).click();

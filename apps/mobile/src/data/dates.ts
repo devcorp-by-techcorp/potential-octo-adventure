@@ -32,6 +32,14 @@ export function melbourneDateTime(instant: string): string {
   return `${calendarLabel(melbourneDate(instant))}, ${hour % 12 || 12}:${minute} ${hour < 12 ? "am" : "pm"}`;
 }
 
+/** An instant in the viewer's own time zone, in the same form: `"11 Dec 2026, 1:30 am"`. */
+export function localDateTime(instant: string): string {
+  const d = new Date(instant);
+  const hour = d.getHours();
+  const day = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  return `${calendarLabel(day)}, ${hour % 12 || 12}:${pad2(d.getMinutes())} ${hour < 12 ? "am" : "pm"}`;
+}
+
 /** `"2027-06-14"` → `"14 Jun 2027"`. */
 export function calendarLabel(iso: string): string {
   const [y, m, d] = parts(iso);

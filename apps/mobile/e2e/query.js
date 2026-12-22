@@ -2,7 +2,7 @@
 // public enquiry mapping and the calendar-date helpers (Task 4); the contacts endpoint module (Task 9);
 // the enquiries, operations and reporting endpoint modules (Task 5); triage saves, the bookings
 // module and the planning-booking lookup (Task 6); booking stages, detail, update and messages (Task 7);
-// the Shoot Tracker's phase ladder (Task 8).
+// the Shoot Tracker's phase ladder (Task 8); the dashboard's upcoming shoots, its key and its words (Task 10).
 // Transpiles the TypeScript modules that import nothing from react-native or expo; needs only `typescript`.
 const ts = require('typescript'), fs = require('fs'), path = require('path'), os = require('os');
 const assert = require('assert');
@@ -68,6 +68,7 @@ const pending = []; // async checks started above, awaited before the report
     ['enquiryDetail', keys.enquiryDetail('e1'), ['enquiries', 'detail', 'e1']],
     ['bookingList', keys.bookingList({ state: 'planning', order: 'scheduled', from: '2027-01-01', cursor: 'c', limit: 25 }), ['bookings', 'list', { state: 'planning', order: 'scheduled', from: '2027-01-01', cursor: 'c', limit: 25 }]],
     ['bookingList (the enquiry detail\'s booking lookup)', keys.bookingList({ order: 'updated', limit: 100 }), ['bookings', 'list', { state: undefined, order: 'updated', from: undefined, cursor: undefined, limit: 100 }]],
+    ['upcomingBookings', keys.upcomingBookings({ from: '2027-01-01' }), ['bookings', 'list', 'upcoming', { from: '2027-01-01' }]],
     ['bookingDetail', keys.bookingDetail('b1'), ['bookings', 'detail', 'b1']],
     ['contactList', keys.contactList({ after: 'a' }), ['contacts', 'list', { after: 'a' }]],
     ['contactDetail', keys.contactDetail('c1', { after: 'a' }), ['contacts', 'detail', 'c1', { after: 'a' }]],
@@ -86,7 +87,7 @@ const pending = []; // async checks started above, awaited before the report
   const starts = (key, prefix) => prefix.length <= key.length && prefix.every((p, i) => same(key[i], p));
   const all = [
     keys.enquiryList({}), keys.enquiryList({ status: 'archived', cursor: 'x' }), keys.enquirySearch({ query: 'q', offset: 0 }),
-    keys.enquiryDetail('e1'), keys.bookingList({ order: 'updated' }), keys.bookingDetail('b1'), keys.contactList({}),
+    keys.enquiryDetail('e1'), keys.bookingList({ order: 'updated' }), keys.upcomingBookings({ from: '2027-01-01' }), keys.bookingDetail('b1'), keys.contactList({}),
     keys.contactDetail('c1', {}), keys.reporting(), keys.dashboard(),
   ];
   for (const key of all) ok(`key ${show(key)} starts with an invalidation prefix`, prefixes.some((p) => starts(key, p)));
@@ -111,7 +112,7 @@ const MUTATIONS = [
 ];
 const REL_KEYS = [
   keys.enquiryList({ status: 'new' }), keys.enquirySearch({ query: 'q', offset: 0 }), keys.enquiryDetail('e1'),
-  keys.bookingList({ order: 'scheduled' }), keys.bookingDetail('b1'), keys.contactList({}), keys.contactDetail('c1', {}),
+  keys.bookingList({ order: 'scheduled' }), keys.upcomingBookings({ from: '2027-01-01' }), keys.bookingDetail('b1'), keys.contactList({}), keys.contactDetail('c1', {}),
   keys.reporting(), keys.dashboard(),
 ];
 // invalidateQueries({ queryKey: prefix }) refreshes a query exactly when this is true.
@@ -135,6 +136,22 @@ const invalidates = (prefix, key) => matchQuery({ queryKey: prefix }, { queryKey
   }
   ok('no invalidation under one root ever matches a key under another root', crossed.length === 0, crossed.slice(0, 3).join('; '));
   ok('every key is still reached by an invalidation under its own root', reached === REL_KEYS.length, `${reached}/${REL_KEYS.length}`);
+}
+
+// Task 10: every write refreshes each dashboard read it can change, matched as TanStack matches it.
+{
+  const reads = {
+    counts: keys.dashboard(), reporting: keys.reporting(), upcoming: keys.upcomingBookings({ from: '2027-01-01' }),
+    'phase names': keys.bookingList({ state: 'shoot', order: 'updated', limit: 3 }),
+  };
+  const want = {
+    triageSave: ['counts', 'reporting'], bulkTriage: ['counts', 'reporting'], createBooking: ['counts', 'upcoming', 'phase names'],
+    bookingUpdate: ['counts', 'upcoming', 'phase names'], grantRevoke: ['reporting'],
+  };
+  for (const m of MUTATIONS) {
+    const got = Object.keys(reads).filter((r) => invalidationsFor(m).some((prefix) => invalidates(rootedKey('staff:a', prefix), rootedKey('staff:a', reads[r]))));
+    ok(`${m.kind} refreshes the dashboard's ${want[m.kind].join(', ')}`, same(got, want[m.kind]), show(got));
+  }
 }
 
 // Placeholder data never carries one identity's data into another's key (Review Focus 3).
@@ -384,6 +401,43 @@ const invalidates = (prefix, key) => matchQuery({ queryKey: prefix }, { queryKey
   // The tracker's move words are the spec's "Studio action on the tracker" column; the target is NEXT_STATE.
   ok('TRACKER_ACTIONS are exactly the spec\'s tracker actions (none when delivered)', same(shootPhases.TRACKER_ACTIONS, { planning: 'Confirm booking', confirmed: 'Move to preparation', preparation: 'Move to shoot', shoot: 'Move to gallery preparation', gallery_preparation: 'Mark delivered', cancelled: 'Reopen to planning' }), show(shootPhases.TRACKER_ACTIONS));
   ok('every tracker action has a NEXT_STATE target, and only those', same(Object.keys(shootPhases.TRACKER_ACTIONS || {}).sort(), Object.keys(bookings.NEXT_STATE).sort()), show(Object.keys(shootPhases.TRACKER_ACTIONS || {})));
+}
+
+// Task 10: the dashboard's upcoming shoots follow the scheduled order across pages, at most 3 of 100.
+{
+  const booking = (id, state) => ({ id, state, scheduled_date: '2027-06-14' });
+  const paged = (pages) => {
+    const calls = [];
+    const api = { request: async (method, p) => { calls.push([method, p]); const n = calls.length - 1; return { items: pages[n], next_cursor: n + 1 < pages.length ? `c${n + 1}` : null }; }, resetUnauthorized() {} };
+    return { calls, api };
+  };
+  const ids = (r) => r.items.map((b) => b.id);
+  const run = async () => {
+    const off = [booking('x1', 'cancelled'), booking('x2', 'delivered')];
+    const one = paged([[...off, booking('a', 'planning'), booking('b', 'shoot')]]);
+    let r = await bookings.listUpcoming(one.api, '2027-06-14');
+    ok('upcoming shoots leave out cancelled and delivered, and know the list ended', same(ids(r), ['a', 'b']) && r.complete === true, show(r));
+    ok('upcoming shoots ask for 100 by planned date from the given day', same(one.calls, [['GET', '/api/studio/bookings?order=scheduled&from=2027-06-14&limit=100']]), show(one.calls));
+    const two = paged([off, [booking('a', 'planning')], [booking('b', 'confirmed')]]);
+    r = await bookings.listUpcoming(two.api, '2027-06-14');
+    ok('upcoming shoots follow next_cursor', same(ids(r), ['a', 'b']) && r.complete === true && two.calls.length === 3 && two.calls[1][1] === '/api/studio/bookings?order=scheduled&from=2027-06-14&cursor=c1&limit=100', show(two.calls));
+    const full = paged([['a', 'b', 'c', 'd', 'e', 'f'].map((id) => booking(id, 'planning')), [booking('g', 'planning')]]);
+    r = await bookings.listUpcoming(full.api, '2027-06-14');
+    ok('upcoming shoots stop at 5, with no further page', same(ids(r), ['a', 'b', 'c', 'd', 'e']) && full.calls.length === 1 && r.complete === true, show([ids(r), full.calls.length]));
+    const capped = paged([off, off, [booking('a', 'planning')], [booking('b', 'planning')]]);
+    r = await bookings.listUpcoming(capped.api, '2027-06-14');
+    ok('upcoming shoots read at most 3 pages, and say the list did not end', same(ids(r), ['a']) && capped.calls.length === 3 && r.complete === false, show([r, capped.calls.length]));
+  };
+  pending.push(run().catch((e) => ok('listUpcoming runs', false, String(e))));
+  const words = (status, kind) => reporting.countsLoadMessage(new ApiError(status, kind, 'Request failed (500)'));
+  ok('counts that cannot load say so, never a raw status', words(503, 'unavailable') === 'The studio is temporarily unavailable. Please try again.' && words(500, 'other') === 'The studio counts could not be loaded. Please try again.'
+    && words(401, 'unauthorized') === 'Your session has ended. Sign in again.');
+  // The observed time is the viewer's own, unlike the studio timestamps, which stay in Melbourne.
+  const probe = `const d=require(${JSON.stringify(path.join(out, 'dates.js'))});console.log(JSON.stringify(['2026-12-10T14:30:00Z','2026-12-10T08:05:00.123Z'].map(d.localDateTime)))`;
+  for (const [tz, want] of [['America/Los_Angeles', ['10 Dec 2026, 6:30 am', '10 Dec 2026, 12:05 am']], ['Australia/Melbourne', ['11 Dec 2026, 1:30 am', '10 Dec 2026, 7:05 pm']]]) {
+    const r = require('child_process').spawnSync(process.execPath, ['-e', probe], { env: { ...process.env, TZ: tz } });
+    ok(`localDateTime reads in the viewer's time zone (${tz})`, r.status === 0 && same(JSON.parse(r.stdout.toString()), want), r.stdout.toString() || r.stderr.toString().slice(0, 200));
+  }
 }
 
 // Task 9: the contacts endpoint module sends exactly the backend's routes, parameters and bodies.

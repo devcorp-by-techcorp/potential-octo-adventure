@@ -225,15 +225,6 @@ export const INQUIRIES_FULL: Inquiry[] = [
   { id: "q3", name: "Priya Rajaram", email: "priya.r@outlook.com", date: "2026-10-04", type: "Wedding", receivedAt: "2026-05-10", status: "reviewing", message: "Three-day wedding at Stamford Plaza. Interested in Atelier with travel." },
 ];
 
-export const ACTIVITY = [
-  { time: "2h", text: "Eleanor Whitfield viewed her gallery" },
-  { time: "6h", text: "Sofia Marchetti signed Wedding Agreement" },
-  { time: "1d", text: "New inquiry from Astrid Lindqvist (Sep 12)", gold: true },
-  { time: "2d", text: "Adaeze Okonkwo paid Essentials retainer (960)" },
-  { time: "3d", text: "Beatrice Holloway · gallery delivered (218 images)" },
-  { time: "5d", text: "Theo & Marcus Aldridge moved to Confirmed" },
-];
-
 /** The studio's reusable template library — [num, name, type, group]. */
 export const TEMPLATES: [string, string, string, string][] = [
   ["01", "Booking Request Received", "Booking", "Booking & Onboarding"],

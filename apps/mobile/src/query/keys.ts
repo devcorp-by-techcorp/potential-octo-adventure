@@ -21,6 +21,8 @@ export const keys = {
   /** `limit` is part of the key: pages of different sizes are different results. */
   bookingList: ({ state, order, from, cursor, limit }: { state?: BookingState; order: "updated" | "scheduled"; from?: string; cursor?: string; limit?: number }) =>
     ["bookings", "list", { state, order, from, cursor, limit }] as const,
+  /** The dashboard's upcoming shoots: under "bookings", "list", so every booking write refreshes it. */
+  upcomingBookings: ({ from }: { from: string }) => ["bookings", "list", "upcoming", { from }] as const,
   bookingDetail: (id: string) => ["bookings", "detail", id] as const,
   contactList: ({ after }: { after?: string }) => ["contacts", "list", { after }] as const,
   contactDetail: (id: string, { after }: { after?: string }) => ["contacts", "detail", id, { after }] as const,

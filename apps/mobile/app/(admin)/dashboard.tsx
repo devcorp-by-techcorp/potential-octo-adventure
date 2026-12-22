@@ -1,113 +1,217 @@
 /**
- * Studio dashboard — KPI strip, upcoming shoots, recent activity and the
- * in-progress phase lane. Inquiries live on their own surface, so nothing is
- * duplicated here. Figures derive from the booking records.
+ * Studio dashboard — KPI strip, upcoming shoots and the in-progress phase lane, from the backend:
+ * the counts from `GET /api/studio/dashboard` and `GET /api/studio/reporting`, the shoots from the
+ * bookings list by planned date from today in Melbourne. Inquiries live on their own surface, so
+ * nothing is duplicated here. Each request loads, fails and retries on its own, and a figure that has
+ * not loaded is never shown as 0.
+ *
+ * Trimmed in step 2 (Task 10): the season revenue figure and all booking value; the recent activity
+ * feed; each upcoming shoot's venue (the bookings list does not carry the location); the phase lane's
+ * "Agreement Sent" and "Deposit Pending" columns (no booking state holds them).
  */
 import React from "react";
 import { View, Text, ScrollView, Pressable } from "react-native";
 import { useRouter } from "expo-router";
 import { useTokens } from "~/theme/useTokens";
 import { useResponsive } from "~/hooks/useResponsive";
-import { Eyebrow, Display, Body, Card, Badge } from "~/components/ui";
+import { Eyebrow, Display, Body, Card, Badge, Button } from "~/components/ui";
+import { Alert, Loading, stageTone } from "~/components/BookingDetail";
 import { KidsOverview } from "~/components/KidsOverview";
-import { useRecords } from "~/state/records";
-import { ACTIVITY, PHASES, dayOf, monShort, STUDIO_TODAY } from "~/data/seed";
+import { useSession } from "~/state/session";
+import { keys } from "~/query/keys";
+import type { BookingState } from "~/query/keys";
+import { useStudioQuery } from "~/query/QueryProvider";
+import { calendarLabel, daysBetween, localDateTime, melbourneToday } from "~/data/dates";
+import { LADDER, phaseFor } from "~/data/shootPhases";
+import type { LadderPhase } from "~/data/shootPhases";
+import {
+  listBookings, listUpcoming, bookingsLoadMessage, BOOKING_LOOKUP_LIMIT, UPCOMING_PAGES, type BookingSummary,
+} from "~/api/studio/bookings";
+import { countsLoadMessage, getDashboard, useReporting, type DashboardCounts } from "~/api/studio/reporting";
+
+/** One tile. `value` is undefined until its request has answered. */
+interface Kpi { id: string; label: string; value: number | undefined; failed: boolean; hint: string; accent?: boolean }
 
 export default function Dashboard() {
-  const { theme, radius, space } = useTokens();
+  const { theme, space } = useTokens();
   const { fs, gutter, width } = useResponsive();
-  const router = useRouter();
+  const { api } = useSession();
   const kpiCols = width >= 760 ? 4 : width >= 420 ? 2 : 1;
-  const twoPanel = width >= 860;
-  const today = new Date(STUDIO_TODAY);
-  const { bookings: BOOKINGS, contacts: CONTACTS, newInquiryCount: newInquiries } = useRecords();
-  const confirmed = BOOKINGS.filter((b) => b.status === "confirmed");
-  const upcoming = BOOKINGS.filter((b) => new Date(b.date) > today).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 5);
-  const inProgress = BOOKINGS.filter((b) => b.phase >= 2 && b.phase < 7);
-  const kpis = [
-    { label: "Active bookings", value: String(confirmed.length), hint: "this season" },
-    { label: "New inquiries", value: String(newInquiries), hint: "awaiting response", accent: true },
-    { label: "Season revenue", value: (confirmed.reduce((s, b) => s + b.value, 0) / 1000).toFixed(1) + "k", hint: "AUD · confirmed" },
-    { label: "Contacts", value: String(CONTACTS.length), hint: "in the book" },
-  ];
-  const daysTo = (iso: string) => {
-    const n = Math.ceil((new Date(iso).getTime() - today.getTime()) / 86400000);
-    return n <= 0 ? "Today" : "In " + n + " days";
-  };
+  const counts = useStudioQuery(keys.dashboard(), () => getDashboard(api));
+  const report = useReporting();
+  const c = counts.data;
+  const r = report.data;
 
+  const fromCounts = (id: string, label: string, value: number | undefined, hint: string): Kpi => ({ id, label, value, hint, failed: counts.isError });
+  const fromReport = (id: string, label: string, value: number | undefined, hint: string): Kpi => ({ id, label, value, hint, failed: report.isError });
+  const kpis: Kpi[] = [
+    fromCounts("active-enquiries", "Active enquiries", c?.active_enquiries, "not archived"),
+    { ...fromReport("new", "New", r?.new_enquiries, "awaiting triage"), accent: true },
+    fromReport("in-review", "In review", r?.in_review_enquiries, "with the studio"),
+    fromReport("archived", "Archived", r?.archived_enquiries, "enquiries set aside"),
+    fromCounts("bookings", "Bookings", c && Object.values(c.bookings).reduce((sum, n) => sum + n, 0), "at every stage"),
+    fromCounts("planning", "Planning", c && (c.bookings.planning ?? 0), "not yet confirmed"),
+    fromReport("clients", "Clients with access", r?.enabled_clients, "enabled accounts"),
+    fromReport("grants", "Active access grants", r?.active_access_grants, "enquiries shared"),
+  ];
+  // Shown only when there are some, so an unknown stored status is never missing from the totals.
+  if (r && r.unclassified_enquiries > 0) kpis.push(fromReport("unclassified", "Unclassified", r.unclassified_enquiries, "status needs correcting"));
+  const spare = (kpiCols - (kpis.length % kpiCols)) % kpiCols;
+  const basis = kpiCols === 4 ? "22%" : kpiCols === 2 ? "40%" : "100%";
+
+  const failed = [counts, report].filter((q) => q.isError);
   return (
     <ScrollView contentContainerStyle={{ padding: gutter, gap: space.s5 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-        {kpis.map((k) => (
-          <Card key={k.label} gold={k.accent} style={{ width: kpiCols === 1 ? "100%" : undefined, flexGrow: 1, flexBasis: kpiCols === 1 ? "100%" : 150, padding: fs(18) }}>
-            <Text style={{ fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 1.4, fontSize: 9, color: k.accent ? theme.brand.gold : theme.ink.tertiary }}>{k.label}</Text>
-            <Display size={40} style={{ marginTop: 10, color: k.accent ? theme.brand.gold : theme.ink.primary }}>{k.value}</Display>
-            <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontStyle: "italic", fontSize: 13, marginTop: 4, color: theme.ink.tertiary }}>{k.hint}</Text>
-          </Card>
-        ))}
+      <View style={{ gap: 12 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+          {kpis.map((k) => (
+            <View key={k.id} testID={`kpi-${k.id}`} style={{ flexGrow: 1, flexBasis: basis }}>
+              <Card gold={k.accent} style={{ flexGrow: 1, padding: fs(18) }}>
+                <Text style={{ fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 1.4, fontSize: 9, color: k.accent ? theme.brand.gold : theme.ink.tertiary }}>{k.label}</Text>
+                <Display size={40} style={{ marginTop: 10, color: k.accent ? theme.brand.gold : theme.ink.primary }}>{k.value !== undefined ? String(k.value) : k.failed ? "—" : "…"}</Display>
+                <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontStyle: "italic", fontSize: 13, marginTop: 4, color: theme.ink.tertiary }}>{k.value !== undefined ? k.hint : k.failed ? "not loaded" : "loading"}</Text>
+              </Card>
+            </View>
+          ))}
+          {/* Keeps the last row's tiles the same width as the rows above. */}
+          {Array.from({ length: spare }, (_, i) => <View key={i} style={{ flexGrow: 1, flexBasis: basis }} />)}
+        </View>
+        {failed.length ? (
+          <LoadFailed text={countsLoadMessage(failed[0].error)} busy={failed.some((q) => q.isFetching)} onRetry={() => failed.forEach((q) => { q.refetch(); })} />
+        ) : null}
+        {r ? <Body muted size={12}>{`Observed at ${localDateTime(r.observed_at)}`}</Body> : null}
       </View>
 
       {/* Company-wide view: Kids operations surface here; Kids finance and child details never do. */}
       <KidsOverview kind="dashboard" />
 
-      <View style={{ flexDirection: twoPanel ? "row" : "column", gap: space.s5, alignItems: "flex-start" }}>
-        <View style={{ flex: twoPanel ? 1 : undefined, width: twoPanel ? undefined : "100%" }}>
-          <Eyebrow>Upcoming shoots</Eyebrow>
-          <Card style={{ marginTop: 12, overflow: "hidden" }}>
-            {upcoming.map((b, i) => (
-              <Pressable key={b.id} onPress={() => router.replace("/(admin)/bookings")} style={{ flexDirection: "row", alignItems: "center", gap: 14, padding: 14, borderTopWidth: i === 0 ? 0 : 1, borderColor: theme.border.subtle }}>
-                <View style={{ width: 46, alignItems: "center", borderRightWidth: 1, borderColor: theme.border.subtle, paddingRight: 12 }}>
-                  <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: 22, color: theme.brand.gold }}>{dayOf(b.date)}</Text>
-                  <Text style={{ fontFamily: "Inter_600SemiBold", fontSize: 9, letterSpacing: 1, color: theme.ink.tertiary }}>{monShort(b.date)}</Text>
-                </View>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text numberOfLines={1} style={{ fontFamily: "Inter_600SemiBold", fontSize: fs(13), color: theme.ink.primary }}>{b.clientName}</Text>
-                  <Text numberOfLines={1} style={{ fontFamily: "Inter_400Regular", fontSize: 11, color: theme.ink.tertiary }}>{b.eventType} · {b.venue}</Text>
-                </View>
-                <View style={{ alignItems: "flex-end", gap: 6 }}>
-                  <Badge label={b.status} tone={b.status === "confirmed" ? "success" : "warning"} />
-                  <Text style={{ fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 1.4, fontSize: 9, color: theme.ink.tertiary }}>{daysTo(b.date)}</Text>
-                </View>
-              </Pressable>
-            ))}
-          </Card>
-        </View>
+      <Upcoming />
+      <PhaseLane counts={c} failed={counts.isError} />
+    </ScrollView>
+  );
+}
 
-        <View style={{ flex: twoPanel ? 1 : undefined, width: twoPanel ? undefined : "100%" }}>
-          <Eyebrow>Recent activity</Eyebrow>
-          <Card style={{ marginTop: 12, padding: 18 }}>
-            {ACTIVITY.map((a, i) => (
-              <View key={a.text} style={{ flexDirection: "row", gap: 14, paddingVertical: 11, borderBottomWidth: i === ACTIVITY.length - 1 ? 0 : 1, borderColor: theme.border.subtle }}>
-                <Text style={{ width: 44, fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 1.4, fontSize: 9, paddingTop: 3, color: a.gold ? theme.brand.gold : theme.ink.tertiary }}>{a.time} ago</Text>
-                <Text style={{ flex: 1, fontFamily: "CormorantGaramond_600SemiBold", fontSize: 15.5, lineHeight: 22, color: a.gold ? theme.brand.goldHover : theme.ink.secondary }}>{a.text}</Text>
-              </View>
-            ))}
+/** The soonest 5 shoots from today in Melbourne, leaving out cancelled and delivered bookings. */
+function Upcoming() {
+  const { api } = useSession();
+  const today = melbourneToday();
+  const shoots = useStudioQuery(keys.upcomingBookings({ from: today }), () => listUpcoming(api, today));
+  const rows = shoots.data?.items ?? [];
+  const capped = !!shoots.data && !shoots.data.complete;
+  return (
+    <View testID="upcoming-shoots">
+      <Eyebrow>Upcoming shoots</Eyebrow>
+      <View style={{ marginTop: 12, gap: 10 }}>
+        {shoots.isPending ? <Loading label="Loading shoots" /> : null}
+        {shoots.isError ? <LoadFailed text={bookingsLoadMessage(shoots.error)} busy={shoots.isFetching} onRetry={() => { shoots.refetch(); }} /> : null}
+        {rows.length ? (
+          <Card style={{ overflow: "hidden" }}>
+            {rows.map((b, i) => <ShootRow key={b.id} b={b} first={i === 0} today={today} />)}
           </Card>
-        </View>
+        ) : null}
+        {shoots.data && !rows.length && !capped ? (
+          <Card style={{ padding: 36, alignItems: "center" }}>
+            <Display size={19}>No upcoming shoots.</Display>
+          </Card>
+        ) : null}
+        {capped ? <Body muted size={12.5}>{`Only the first ${UPCOMING_PAGES * BOOKING_LOOKUP_LIMIT} planned bookings were checked. There may be more shoots.`}</Body> : null}
       </View>
+    </View>
+  );
+}
 
-      <View>
-        <Eyebrow>In progress · {inProgress.length} active projects</Eyebrow>
+function ShootRow({ b, first, today }: { b: BookingSummary; first: boolean; today: string }) {
+  const { theme } = useTokens();
+  const { fs } = useResponsive();
+  const router = useRouter();
+  const date = calendarLabel(b.scheduled_date);
+  const [day, month] = date.split(" ");
+  const phase = phaseFor(b.state).label;
+  const days = daysBetween(today, b.scheduled_date);
+  const away = days <= 0 ? "Today" : days === 1 ? "In 1 day" : `In ${days} days`;
+  return (
+    <Pressable testID={`upcoming-${b.id}`} onPress={() => router.push({ pathname: "/(admin)/bookings", params: { id: b.id } })}
+      accessibilityRole="button" accessibilityLabel={`${b.client_name}, ${b.event_type}, ${date}, ${phase}`}
+      style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 14, padding: 14, borderTopWidth: first ? 0 : 1, borderColor: theme.border.subtle }}>
+      <View style={{ width: 46, alignItems: "center", borderRightWidth: 1, borderColor: theme.border.subtle, paddingRight: 12 }}>
+        <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: 22, color: theme.brand.gold }}>{day}</Text>
+        <Text style={{ fontFamily: "Inter_600SemiBold", textTransform: "uppercase", fontSize: 9, letterSpacing: 1, color: theme.ink.tertiary }}>{month}</Text>
+      </View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text numberOfLines={1} style={{ fontFamily: "Inter_600SemiBold", fontSize: fs(13), color: theme.ink.primary }}>{b.client_name}</Text>
+        {/* Two lines: the date must not be cut off beside a long phase at phone width. */}
+        <Text numberOfLines={2} style={{ fontFamily: "Inter_400Regular", fontSize: 11, color: theme.ink.tertiary }}>{`${b.event_type} · ${date}`}</Text>
+      </View>
+      <View style={{ alignItems: "flex-end", flexShrink: 0, maxWidth: "45%", gap: 6 }}>
+        <Badge label={phase} tone={stageTone(b.state)} />
+        <Text style={{ fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 1.4, fontSize: 9, color: theme.ink.tertiary }}>{away}</Text>
+      </View>
+    </Pressable>
+  );
+}
+
+/** The ladder past "Inquiry Received" (its bookings are the Planning tile). */
+const LANE: LadderPhase[] = LADDER.slice(1);
+const LANE_STATES: BookingState[] = LANE.flatMap((p) => p.states);
+const LANE_NAMES = 3;
+
+/**
+ * The phase lane: how many bookings sit at each phase, from the dashboard counts, with the clients of
+ * the latest few. A stage's names are read only when the counts say it has bookings.
+ */
+function PhaseLane({ counts, failed }: { counts: DashboardCounts | undefined; failed: boolean }) {
+  const { theme } = useTokens();
+  const { api } = useSession();
+  const countOf = (states: BookingState[]) => states.reduce((sum, s) => sum + (counts?.bookings[s] ?? 0), 0);
+  // LANE_STATES never changes, so these are the same hooks, in the same order, on every render.
+  const lists = LANE_STATES.map((state) => {
+    const params = { state, order: "updated" as const, limit: LANE_NAMES };
+    return { state, query: useStudioQuery(keys.bookingList(params), () => listBookings(api, params), { enabled: countOf([state]) > 0 }) };
+  });
+  const active = countOf(LANE_STATES.filter((s) => s !== "delivered"));
+  const broken = lists.filter((l) => l.query.isError && countOf([l.state]) > 0);
+  return (
+    <View>
+      <Eyebrow>{counts ? `In progress · ${active} active project${active === 1 ? "" : "s"}` : "In progress"}</Eyebrow>
+      {!counts ? (
+        <View style={{ marginTop: 12 }}>{failed ? <Body muted size={13}>The phase counts could not be loaded.</Body> : <Loading label="Loading phases" />}</View>
+      ) : (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 12 }}>
           <View style={{ flexDirection: "row", gap: 1, backgroundColor: theme.border.subtle }}>
-            {PHASES.slice(1, -1).map((p, i) => {
-              const at = BOOKINGS.filter((b) => b.phase === i + 1);
+            {LANE.map((p) => {
+              const total = countOf(p.states);
+              const names = lists.filter((l) => p.states.includes(l.state) && countOf([l.state]) > 0).flatMap((l) => l.query.data?.items ?? [])
+                .sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, LANE_NAMES);
               return (
-                <View key={p.label} style={{ width: 150, minHeight: 150, padding: 14, backgroundColor: theme.surface.raised }}>
+                <View key={p.key} testID={`phase-lane-${p.key}`} style={{ width: 150, minHeight: 150, padding: 14, backgroundColor: theme.surface.raised }}>
                   <Text style={{ fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 1.6, fontSize: 9, lineHeight: 13, minHeight: 26, color: theme.brand.gold }}>{p.label}</Text>
-                  <Display size={26} style={{ marginTop: 10, marginBottom: 12, color: theme.brand.gold }}>{String(at.length)}</Display>
+                  <Display size={26} style={{ marginTop: 10, marginBottom: 12, color: theme.brand.gold }}>{String(total)}</Display>
                   <View style={{ gap: 6 }}>
-                    {at.slice(0, 3).map((b) => (
-                      <Text key={b.id} numberOfLines={1} style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: 12.5, color: theme.ink.secondary, paddingVertical: 4, paddingHorizontal: 8, backgroundColor: theme.surface.inset, borderWidth: 1, borderColor: theme.border.subtle }}>{b.clientName.split(" · ")[0]}</Text>
+                    {names.map((b) => (
+                      <Text key={b.id} numberOfLines={1} style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: 12.5, color: theme.ink.secondary, paddingVertical: 4, paddingHorizontal: 8, backgroundColor: theme.surface.inset, borderWidth: 1, borderColor: theme.border.subtle }}>{b.client_name}</Text>
                     ))}
-                    {at.length > 3 ? <Text style={{ fontFamily: "Inter_400Regular", fontSize: 10, color: theme.ink.tertiary }}>+ {at.length - 3} more</Text> : null}
+                    {names.length && total > names.length ? <Text style={{ fontFamily: "Inter_400Regular", fontSize: 10, color: theme.ink.tertiary }}>{`+ ${total - names.length} more`}</Text> : null}
                   </View>
                 </View>
               );
             })}
           </View>
         </ScrollView>
-      </View>
-    </ScrollView>
+      )}
+      {broken.length ? (
+        <View style={{ marginTop: 12 }}>
+          <LoadFailed text="Some client names could not be loaded." busy={broken.some((l) => l.query.isFetching)} onRetry={() => broken.forEach((l) => { l.query.refetch(); })} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function LoadFailed({ text, busy, onRetry }: { text: string; busy: boolean; onRetry: () => void }) {
+  return (
+    <View style={{ gap: 10 }}>
+      <Alert text={text} />
+      <Button label="Try again" variant="ghost" busy={busy} onPress={onRetry} />
+    </View>
   );
 }

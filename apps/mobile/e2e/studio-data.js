@@ -2,8 +2,8 @@
 // Sections so far: Contacts (Task 9); the Inquiries list, search, bulk triage and the new-enquiry
 // count (Task 5); the inquiry detail: triage save, conflict reconcile, a dropped save and the
 // planning booking (Task 6) and unsaved drafts (R6); the Bookings list and detail: paging, filter, edits, stage moves and a
-// Los Angeles viewer (Task 7); the Shoot Tracker: phases from booking state and its moves (Task 8).
-// Later tasks add their screens. Every section starts from `reset` and
+// Los Angeles viewer (Task 7); the Shoot Tracker: phases from booking state and its moves (Task 8);
+// the Dashboard, the Kids sample-data label and the touch-target sweep (Task 10). Every section starts from `reset` and
 // seeds what it reads through `seed`; the Inquiries sections also sign in from a fresh browser context.
 const { chromium } = require('playwright');
 const { attach } = require('./serve');
@@ -1682,8 +1682,363 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         await trackCard(p, seeded.bookings[0].id).waitFor({ timeout: 15000 }).catch(() => {});
         t = await trackText(p, seeded.bookings[0].id);
         ok(T('in Los Angeles the tracker shows the booking stored as 2027-06-14 as "14 Jun 2027"'), /14 Jun 2027/.test(t) && !/13 Jun 2027/.test(t), t.slice(0, 300));
+        // The dashboard: the planned date as stored, and "Observed at" in the viewer's own time.
+        const observed = p.waitForResponse((r) => /\/api\/studio\/reporting$/.test(r.url()) && r.status() === 200).then((r) => r.json());
+        await p.goto(`${base}/dashboard`);
+        const at = new Date((await observed).observed_at);
+        await p.getByTestId(`upcoming-${seeded.bookings[0].id}`).waitFor({ timeout: 15000 }).catch(() => {});
+        t = await bodyText(p);
+        ok(T('in Los Angeles the dashboard shows the shoot stored as 2027-06-14 as "14 Jun 2027"'), /14 Jun 2027/.test(t) && !/13 Jun 2027/.test(t), t.slice(0, 600));
+        const f = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).formatToParts(at).map((x) => [x.type, x.value]));
+        const wantAt = `Observed at ${f.day} ${f.month} ${f.year}, ${f.hour}:${f.minute} ${f.dayPeriod.toLowerCase()}`;
+        ok(T('in Los Angeles "Observed at" is the reporting observed_at in local time'), t.includes(wantAt), `${wantAt} not in ${t.slice(0, 600)}`);
       } finally {
         ok(T('bookings in Los Angeles: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    // ── Dashboard (Task 10) ──
+    // Tiles carry testID "kpi-<name>"; upcoming rows "upcoming-<booking id>"; phase columns
+    // "phase-lane-<ladder key>". Dates are set from Melbourne's today, because the panel starts there.
+    const melbourneToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    const plusDays = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+    const dateLabel = (iso) => { const [y, m, d] = iso.split('-').map(Number); return `${d} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1]} ${y}`; };
+    const KPIS = ['active-enquiries', 'new', 'in-review', 'archived', 'bookings', 'planning', 'clients', 'grants', 'unclassified'];
+    const KPI_LABEL = { 'active-enquiries': 'Active enquiries', new: 'New', 'in-review': 'In review', archived: 'Archived', bookings: 'Bookings', planning: 'Planning', clients: 'Clients with access', grants: 'Active access grants', unclassified: 'Unclassified' };
+    // A tile's label and value, or null when it is not shown.
+    const kpi = async (p, name) => {
+      const tile = p.getByTestId(`kpi-${name}`);
+      if (!(await tile.count())) return null;
+      const [label, value] = (await tile.innerText()).split('\n').map((x) => x.trim()).filter(Boolean);
+      return { label, value };
+    };
+    const kpiValue = async (p, name) => (await kpi(p, name))?.value ?? null;
+    const until = async (p, test, ms = 10000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await test()) return true; await p.waitForTimeout(100); } return test(); };
+    const upcomingRows = (p) => p.locator('[data-testid^="upcoming-"]:not([data-testid="upcoming-shoots"])');
+    const upcomingIds = async (p) => upcomingRows(p).evaluateAll((els) => els.map((el) => el.getAttribute('data-testid').slice('upcoming-'.length)));
+    const panelText = async (p) => { const x = p.getByTestId('upcoming-shoots'); return (await x.count()) ? x.innerText() : ''; };
+    const counts = async () => {
+      const [d, r] = [await staff('GET', '/api/studio/dashboard'), await staff('GET', '/api/studio/reporting')];
+      return {
+        'active-enquiries': d.active_enquiries, new: r.new_enquiries, 'in-review': r.in_review_enquiries, archived: r.archived_enquiries,
+        bookings: Object.values(d.bookings).reduce((a, n) => a + n, 0), planning: d.bookings.planning ?? 0,
+        clients: r.enabled_clients, grants: r.active_access_grants, unclassified: r.unclassified_enquiries,
+      };
+    };
+
+    await section('Dashboard', async () => {
+      const { c, p, e } = await fresh();
+      try {
+        await reset(backend);
+        const today = melbourneToday();
+        // Seeded out of date order. [name, state, days from today]
+        const PLAN = [
+          ['Dash Ten', 'planning', 10], ['Dash Today', 'planning', 0], ['Dash Gone', 'planning', -3], ['Dash Eight', 'preparation', 8],
+          ['Dash Dropped', 'cancelled', 2], ['Dash One', 'shoot', 1], ['Dash Done', 'delivered', 3], ['Dash Five', 'confirmed', 5],
+          ['Dash Twenty', 'planning', 20], ['Dash Thirty', 'planning', 30], ['Dash Forty', 'planning', 40],
+        ];
+        // 13 enquiries: 5 new, 3 in review, 4 archived, 1 with a legacy status. Two carry grants.
+        const statuses = ['new', 'new', 'new', 'new', 'new', 'in_review', 'in_review', 'in_review', 'archived', 'archived', 'archived', 'archived', 'legacy_waiting'];
+        const eventOf = (i) => (PLAN[i] && PLAN[i][0] === 'Dash Eight' ? 'Brand / Commercial' : i % 2 ? 'Portrait' : 'Family');
+        const seeded = await seed(backend, {
+          enquiries: statuses.map((studio_status, i) => ({ name: PLAN[i] ? PLAN[i][0] : `Dash Extra ${i}`, preferred_date: '2027-06-14', event_type: eventOf(i), studio_status })),
+          bookings: PLAN.map(([, state, days], i) => ({ enquiry: i, state, scheduled_date: plusDays(today, days) })),
+          grants: [{ enquiry: 0 }, { enquiry: 1 }],
+        });
+        const idOf = (name) => seeded.bookings[PLAN.findIndex(([n]) => n === name)].id;
+        await signInStaff(p, base);
+        await until(p, async () => (await kpiValue(p, 'grants')) === '2' && (await kpiValue(p, 'bookings')) === '11' && (await upcomingRows(p).count()) === 5);
+        const want = await counts();
+        const got = {}; for (const k of KPIS) got[k] = await kpi(p, k);
+        ok(T('dashboard: every tile equals GET /api/studio/dashboard and /reporting'), KPIS.every((k) => got[k] && got[k].value === String(want[k])), `${JSON.stringify(got)} vs ${JSON.stringify(want)}`);
+        ok(T('dashboard: the backend counts are the seeded ones'), JSON.stringify(want) === JSON.stringify({ 'active-enquiries': 9, new: 5, 'in-review': 3, archived: 4, bookings: 11, planning: 6, clients: 1, grants: 2, unclassified: 1 }), JSON.stringify(want));
+        ok(T('dashboard: the tiles carry the plan\'s names'), KPIS.every((k) => got[k] && got[k].label.toLowerCase() === KPI_LABEL[k].toLowerCase()), JSON.stringify(got));
+        ok(T('dashboard: "Unclassified" shows 1 for one legacy status'), !!got.unclassified && got.unclassified.value === '1');
+        // Upcoming shoots: the soonest 5 from today, in date order.
+        const five = ['Dash Today', 'Dash One', 'Dash Five', 'Dash Eight', 'Dash Ten'];
+        const ids = await upcomingIds(p);
+        ok(T('upcoming shoots are the 5 soonest from today, in date order'), JSON.stringify(ids) === JSON.stringify(five.map(idOf)), await panelText(p));
+        const rowsText = await upcomingRows(p).allInnerTexts();
+        const PHASE = ['Inquiry Received', 'Shoot Day', 'Date Confirmed', 'Date Confirmed (pre-shoot consultation)', 'Inquiry Received'];
+        const DAYS = [0, 1, 5, 8, 10];
+        ok(T('an upcoming shoot shows its planned date, client, event and phase'), rowsText.length === 5 && rowsText.every((r, i) => r.includes(five[i]) && r.includes(dateLabel(plusDays(today, DAYS[i])))
+          && r.includes(eventOf(PLAN.findIndex(([n]) => n === five[i]))) && r.toLowerCase().includes(PHASE[i].toLowerCase())), JSON.stringify(rowsText));
+        // innerText holds clipped words too, so measure: the date is never cut off by an ellipsis.
+        const clipped = await upcomingRows(p).evaluateAll((els) => els.flatMap((el) => [...el.querySelectorAll('div')]).filter((d) => !d.children.length && /\d{1,2} \w{3} \d{4}/.test(d.textContent) && (d.scrollWidth > d.clientWidth + 1 || d.scrollHeight > d.clientHeight + 1)).map((d) => d.textContent));
+        ok(T('an upcoming shoot\'s planned date is never cut off'), rowsText.length === 5 && clipped.length === 0, JSON.stringify(clipped));
+        ok(T('an upcoming shoot says how far away it is'), rowsText.length === 5 && /\bToday\b/i.test(rowsText[0]) && /\bIn 1 day\b/i.test(rowsText[1]) && /\bIn 5 days\b/i.test(rowsText[2]), JSON.stringify(rowsText.slice(0, 3)));
+        const panel = await panelText(p);
+        ok(T('upcoming shoots omit cancelled, delivered and past bookings'), panel.length > 0 && !/Dash Dropped|Dash Done|Dash Gone/.test(panel), panel);
+        // The phase lane: real counts and names, no money.
+        const lane = async (key) => { const x = p.getByTestId(`phase-lane-${key}`); return (await x.count()) ? (await x.innerText()).split('\n').map((v) => v.trim()).filter(Boolean) : []; };
+        await until(p, async () => (await lane('gallery_delivered')).includes('Dash Done') && (await lane('date_confirmed')).length === 4);
+        const [confirmed, shoot, curating, delivered] = [await lane('date_confirmed'), await lane('shoot_day'), await lane('curating'), await lane('gallery_delivered')];
+        ok(T('the phase lane counts the bookings at each phase, with their clients'), confirmed[1] === '2' && confirmed.includes('Dash Five') && confirmed.includes('Dash Eight') && shoot[1] === '1' && shoot.includes('Dash One')
+          && curating[1] === '0' && curating.length === 2 && delivered[1] === '1' && delivered.includes('Dash Done'), JSON.stringify({ confirmed, shoot, curating, delivered }));
+        const t = await bodyText(p);
+        ok(T('the phase lane is headed with the active projects (delivered not counted)'), /In progress · 3 active projects/i.test(t), t.slice(-600));
+        ok(T('the dashboard shows no revenue, value, activity feed or seeded booking'), !/Revenue|\bAUD\b|\$\s?\d|Recent activity|viewed her gallery/i.test(t) && !SEEDED_NAMES.test(t) && !TRIMMED_PHASES.test(t.replace(/Archived/gi, '')), t.slice(0, 600));
+        ok(T('the dashboard shows when its counts were observed'), /Observed at \d{1,2} \w{3} \d{4}, \d{1,2}:\d\d [ap]m/.test(t), t.slice(0, 600));
+        ok(T('dashboard: no horizontal overflow'), (await overflow(p)) <= 0, String(await overflow(p)));
+        if (sn === 'phone') ok(T('an upcoming shoot is at least 44×44'), await big(upcomingRows(p).first()));
+        // A row opens its booking.
+        await upcomingRows(p).nth(1).click();
+        await locationBox(p).waitFor({ timeout: 10000 }).catch(() => {});
+        ok(T('an upcoming shoot opens that booking'), (await p.evaluate(() => location.pathname)) === '/bookings' && (await detailText(p)).includes('Dash One'), (await detailText(p)).slice(0, 200));
+      } finally {
+        ok(T('dashboard: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    await section('Dashboard after writes elsewhere', async () => {
+      // No reload, and well inside the 30 s the counts stay fresh: only the invalidation map can
+      // bring the new numbers.
+      const { c, p, e, go } = await fresh();
+      try {
+        await reset(backend);
+        const today = melbourneToday();
+        const seeded = await seed(backend, {
+          enquiries: [{ name: 'Refresh Ada', preferred_date: '2027-06-14' }, { name: 'Refresh Bo', preferred_date: plusDays(today, 9) }, { name: 'Refresh Cy', preferred_date: '2027-06-16' }],
+          bookings: [{ enquiry: 2, state: 'planning', scheduled_date: plusDays(today, 4) }],
+        });
+        await signInStaff(p, base);
+        await p.evaluate(() => { window.__noReload = true; });
+        await until(p, async () => (await kpiValue(p, 'active-enquiries')) === '3' && (await kpiValue(p, 'new')) === '3' && (await upcomingRows(p).count()) === 1);
+        ok(T('dashboard: 3 active enquiries, no "Unclassified" tile when no status is unknown'), (await kpiValue(p, 'active-enquiries')) === '3' && (await kpiValue(p, 'unclassified')) === null, `${await kpiValue(p, 'active-enquiries')} ${await kpiValue(p, 'unclassified')}`);
+        await openEnquiry(p, go, 'Refresh Ada');
+        await radio(p, 'Archived').click();
+        await saveBtn(p).click();
+        await waitText(p, /Changes saved\./);
+        await go('/dashboard');
+        await until(p, async () => (await kpiValue(p, 'active-enquiries')) === '2' && (await kpiValue(p, 'archived')) === '1');
+        ok(T('after archiving an enquiry in Inquiries, "Active enquiries" is one lower without a reload'), (await kpiValue(p, 'active-enquiries')) === '2' && (await kpiValue(p, 'new')) === '2' && (await kpiValue(p, 'archived')) === '1'
+          && (await p.evaluate(() => window.__noReload === true)), JSON.stringify([await kpiValue(p, 'active-enquiries'), await kpiValue(p, 'new'), await kpiValue(p, 'archived')]));
+        // A planning booking made in Inquiries joins the counts and the upcoming shoots.
+        await go(`/inquiries?inquiry=${seeded.enquiries[1].id}`);
+        await createBtn(p).waitFor({ timeout: 10000 });
+        await createBtn(p).click();
+        await openBtn(p).waitFor({ timeout: 10000 });
+        await go('/dashboard');
+        await until(p, async () => (await upcomingRows(p).count()) === 2 && (await kpiValue(p, 'bookings')) === '2');
+        ok(T('a planning booking made in Inquiries joins "Bookings", "Planning" and the upcoming shoots'), (await kpiValue(p, 'bookings')) === '2' && (await kpiValue(p, 'planning')) === '2' && /Refresh Cy[\s\S]*Refresh Bo/.test(await panelText(p)), await panelText(p));
+        // Cancelling one in Bookings takes it out.
+        await go(`/bookings?id=${seeded.bookings[0].id}`);
+        await action(p, 'Cancel booking').click();
+        await until(p, async () => (await staff('GET', `/api/studio/bookings/${seeded.bookings[0].id}`)).state === 'cancelled');
+        await waitText(p, /Reopen to planning/);
+        await go('/dashboard');
+        await until(p, async () => (await upcomingRows(p).count()) === 1 && (await kpiValue(p, 'planning')) === '1');
+        ok(T('a booking cancelled in Bookings leaves "Planning" and the upcoming shoots'), (await kpiValue(p, 'planning')) === '1' && (await kpiValue(p, 'bookings')) === '2' && !/Refresh Cy/.test(await panelText(p)) && /Refresh Bo/.test(await panelText(p))
+          && (await p.evaluate(() => window.__noReload === true)), await panelText(p));
+      } finally {
+        ok(T('dashboard after writes: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    await section('Dashboard upcoming paging', async () => {
+      const { c, p, e } = await fresh();
+      const reads = [];
+      p.on('request', (r) => { if (/\/api\/studio\/bookings\?.*order=scheduled/.test(r.url())) reads.push(r.url()); });
+      // `n` cancelled bookings from tomorrow, then the named planning ones after them.
+      const crowd = async (n, names) => {
+        await reset(backend);
+        const today = melbourneToday();
+        const all = [...Array.from({ length: n }, (_, i) => [`Crowd ${i}`, 'cancelled', 1 + (i % 20)]), ...names.map((x, i) => [x, 'planning', 30 + i])];
+        return seed(backend, { enquiries: all.map(([name]) => ({ name, preferred_date: '2027-06-14' })), bookings: all.map(([, state, days], i) => ({ enquiry: i, state, scheduled_date: plusDays(today, days) })) });
+      };
+      try {
+        await crowd(101, ['Behind One', 'Behind Two']);
+        await signInStaff(p, base);
+        await until(p, async () => (await upcomingRows(p).count()) === 2);
+        let t = await panelText(p);
+        ok(T('behind 101 cancelled bookings, both planning bookings still appear, in order'), (await upcomingRows(p).count()) === 2 && /Behind One[\s\S]*Behind Two/.test(t), t);
+        ok(T('when the whole list was read, nothing hints at more shoots'), t.length > 0 && !/may be more|first 300/i.test(t), t);
+        // 300 cancelled fill all three pages: the panel must not claim there are none.
+        await crowd(300, ['Beyond Cap']);
+        reads.length = 0;
+        await p.reload();
+        await waitText(p, /Only the first 300 planned bookings were checked\./);
+        t = await panelText(p);
+        ok(T('at the 3-page cap the panel says what it checked, not that there are no shoots'), /Only the first 300 planned bookings were checked\. There may be more shoots\./.test(t) && !/No upcoming shoots/.test(t) && !/Beyond Cap/.test(t), t);
+        ok(T('the panel reads at most 3 pages of 100'), reads.length === 3 && reads.every((u) => /limit=100/.test(u)), JSON.stringify(reads.map((u) => u.split('?')[1])));
+        // None at all says so.
+        await reset(backend);
+        await p.reload();
+        await waitText(p, /No upcoming shoots\./);
+        ok(T('with no bookings the panel says "No upcoming shoots."'), /No upcoming shoots\./.test(await panelText(p)), await panelText(p));
+        await until(p, async () => (await kpiValue(p, 'bookings')) === '0');
+        ok(T('with no data the tiles show a real 0'), (await kpiValue(p, 'bookings')) === '0' && (await kpiValue(p, 'active-enquiries')) === '0' && (await kpiValue(p, 'planning')) === '0' && (await kpiValue(p, 'new')) === '0');
+      } finally {
+        ok(T('dashboard upcoming paging: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    await section('Dashboard partial failures', async () => {
+      const { c, p, e } = await fresh();
+      try {
+        await reset(backend);
+        const today = melbourneToday();
+        await seed(backend, {
+          enquiries: [{ name: 'Partial Ola', preferred_date: '2027-06-14' }, { name: 'Partial Pim', preferred_date: '2027-06-15', studio_status: 'in_review' }],
+          bookings: [{ enquiry: 0, state: 'shoot', scheduled_date: plusDays(today, 3) }],
+        });
+        const REPORT = '**/api/studio/reporting', COUNTS = '**/api/studio/dashboard', LIST = /\/api\/studio\/bookings\?.*order=scheduled/, NAMES = /\/api\/studio\/bookings\?.*state=shoot/;
+        const fail = (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Request failed"}' });
+        const FAILED = 'The studio counts could not be loaded. Please try again.';
+        const retry = (p2) => p2.getByRole('button', { name: 'Try again', exact: true });
+        // While nothing has answered, no tile claims a number.
+        let release; const gate = new Promise((r) => { release = r; });
+        const hold = async (route) => { await gate; await route.continue().catch(() => {}); };
+        for (const u of [REPORT, COUNTS, LIST]) await p.route(u, hold);
+        await signInStaff(p, base);
+        await p.getByTestId('kpi-new').waitFor({ timeout: 10000 }).catch(() => {});
+        const waiting = await Promise.all(['new', 'active-enquiries', 'bookings', 'grants'].map((k) => kpiValue(p, k)));
+        ok(T('while the counts load no tile shows a number'), waiting.every((v) => v !== null && !/\d/.test(v)), JSON.stringify(waiting));
+        ok(T('while the shoots load the panel does not say there are none'), /Loading/.test(await panelText(p)) && !/No upcoming shoots/.test(await panelText(p)), await panelText(p));
+        release(); for (const u of [REPORT, COUNTS, LIST]) await p.unroute(u, hold);
+        // Reporting fails: its tiles show a dash, everything else is real.
+        await p.route(REPORT, fail);
+        await p.reload();
+        await waitText(p, new RegExp(FAILED.replace(/\./g, '\\.')));
+        await until(p, async () => (await kpiValue(p, 'bookings')) === '1' && (await upcomingRows(p).count()) === 1);
+        ok(T('reporting failing leaves the dashboard counts and shoots in place'), (await kpiValue(p, 'active-enquiries')) === '2' && (await kpiValue(p, 'bookings')) === '1' && (await upcomingRows(p).count()) === 1);
+        const dashes = await Promise.all(['new', 'in-review', 'archived', 'clients', 'grants'].map((k) => kpiValue(p, k)));
+        ok(T('reporting failing shows no 0 in its tiles, and one alert with a retry'), dashes.every((v) => v === '—') && (await p.getByRole('alert').count()) === 1 && (await retry(p).count()) === 1 && !/Observed at/.test(await bodyText(p)), JSON.stringify(dashes));
+        if (sn === 'phone') ok(T('the dashboard "Try again" is at least 44×44'), await big(retry(p)));
+        await p.unroute(REPORT, fail);
+        await retry(p).click();
+        await until(p, async () => (await kpiValue(p, 'new')) === '1');
+        ok(T('"Try again" brings the reporting tiles back'), (await kpiValue(p, 'new')) === '1' && (await kpiValue(p, 'in-review')) === '1' && (await p.getByRole('alert').count()) === 0);
+        // The dashboard counts fail: reporting and the shoots stay.
+        await p.route(COUNTS, fail);
+        await p.reload();
+        await until(p, async () => (await kpiValue(p, 'new')) === '1' && (await p.getByRole('alert').count()) === 1);
+        ok(T('the dashboard counts failing leaves reporting and the shoots, and claims no projects'), (await kpiValue(p, 'new')) === '1' && (await kpiValue(p, 'active-enquiries')) === '—' && (await kpiValue(p, 'bookings')) === '—' && (await kpiValue(p, 'planning')) === '—'
+          && (await upcomingRows(p).count()) === 1 && !/\d+ active project/i.test(await bodyText(p)), (await bodyText(p)).slice(0, 500));
+        await p.unroute(COUNTS, fail);
+        // The shoots fail: the tiles stay and the panel has its own retry.
+        await p.route(LIST, fail);
+        await p.reload();
+        await waitText(p, /Bookings could not be loaded\. Please try again\./);
+        await until(p, async () => (await kpiValue(p, 'bookings')) === '1');
+        ok(T('the shoots failing leaves the tiles, with the alert and retry in the panel'), (await kpiValue(p, 'bookings')) === '1' && (await kpiValue(p, 'new')) === '1' && /Bookings could not be loaded\./.test(await panelText(p)) && !/No upcoming shoots/.test(await panelText(p))
+          && (await p.getByTestId('upcoming-shoots').getByRole('button', { name: 'Try again', exact: true }).count()) === 1, await panelText(p));
+        await p.unroute(LIST, fail);
+        await p.getByTestId('upcoming-shoots').getByRole('button', { name: 'Try again', exact: true }).click();
+        await until(p, async () => (await upcomingRows(p).count()) === 1);
+        ok(T('the panel\'s "Try again" loads the shoots'), /Partial Ola/.test(await panelText(p)), await panelText(p));
+        // The names in the phase lane fail: the counts stay.
+        await p.route(NAMES, fail);
+        await p.reload();
+        await waitText(p, /Some client names could not be loaded\./);
+        const shootLane = (await p.getByTestId('phase-lane-shoot_day').count()) ? await p.getByTestId('phase-lane-shoot_day').innerText() : '';
+        ok(T('the phase lane keeps its count when its names cannot load, and says so'), /\n1\b/.test(shootLane) && !/Partial Ola/.test(shootLane) && /Some client names could not be loaded\./.test(await bodyText(p)), shootLane);
+        await p.unroute(NAMES, fail);
+        await retry(p).click();
+        await until(p, async () => /Partial Ola/.test(await p.getByTestId('phase-lane-shoot_day').innerText()));
+        ok(T('retrying brings the lane\'s names back'), /Partial Ola/.test(await p.getByTestId('phase-lane-shoot_day').innerText()) && !/could not be loaded/.test(await bodyText(p)));
+      } finally {
+        ok(T('dashboard partial failures: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    await section('Kids sample-data label', async () => {
+      const { c, p, e, go } = await fresh();
+      try {
+        await reset(backend);
+        await signInStaff(p, base);
+        for (const [path, heading] of [['/dashboard', 'Illuminate Kids'], ['/bookings', 'Illuminate Kids bookings'], ['/inquiries', 'Illuminate Kids inquiries'], ['/tracker', 'Illuminate Kids shoots']]) {
+          await go(path);
+          await p.getByText(heading, { exact: true }).last().waitFor({ timeout: 10000 }).catch(() => {});
+          const label = p.getByText('Sample data until Illuminate Kids is connected.', { exact: true });
+          ok(T(`${path}: the Kids panel keeps its heading and shows the sample-data label once`), (await p.getByText(heading, { exact: true }).count()) >= 1 && (await label.count()) === 1 && (await label.isVisible()), `labels=${await label.count()}`);
+        }
+      } finally {
+        ok(T('kids label: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    if (sn === 'phone') await section('Touch targets', async () => {
+      // Every visible button, checkbox, link and text box is at least 44×44 CSS px at phone width.
+      // A link inside running text is exempt (WCAG 2.5.8): one drawn inline within a text block.
+      const { c, p, e, go } = await fresh();
+      const sweep = async (name) => {
+        await p.waitForTimeout(500); // a sheet may still be sliding in
+        const found = await p.evaluate(() => {
+          const ROLES = ['button', 'checkbox', 'link', 'textbox'];
+          const roleOf = (el) => {
+            const given = el.getAttribute('role');
+            if (given) return given;
+            if (el.tagName === 'BUTTON') return 'button';
+            if (el.tagName === 'A' && el.hasAttribute('href')) return 'link';
+            if (el.tagName === 'TEXTAREA') return 'textbox';
+            if (el.tagName === 'INPUT') return el.type === 'checkbox' ? 'checkbox' : ['button', 'submit'].includes(el.type) ? 'button' : 'textbox';
+            return null;
+          };
+          const all = [...document.querySelectorAll('button, a[href], input, textarea, [role]')].filter((el) => ROLES.includes(roleOf(el)));
+          const seen = all.filter((el) => { const s = getComputedStyle(el); const r = el.getBoundingClientRect(); return s.visibility !== 'hidden' && s.display !== 'none' && r.width > 0 && r.height > 0; });
+          const inText = (el) => roleOf(el) === 'link' && getComputedStyle(el).display === 'inline' && [...el.parentElement.childNodes].some((n) => n !== el && n.textContent.trim());
+          const small = seen.filter((el) => { const r = el.getBoundingClientRect(); return !inText(el) && (r.width < 43.99 || r.height < 43.99); });
+          const label = (el) => (el.getAttribute('aria-label') || el.innerText || el.getAttribute('placeholder') || '(no name)').replace(/\s+/g, ' ').slice(0, 60);
+          return { n: seen.length, small: small.map((el) => { const r = el.getBoundingClientRect(); return `${roleOf(el)} "${label(el)}" ${r.width.toFixed(1)}×${r.height.toFixed(1)}`; }) };
+        });
+        ok(T(`touch targets: ${name} (every control at least 44×44)`), found.n > 0 && found.small.length === 0, `${found.n} controls; too small: ${found.small.join('; ')}`);
+      };
+      try {
+        await reset(backend);
+        const seeded = await seed(backend, {
+          enquiries: [{ name: 'Touch Una', preferred_date: '2027-06-14' }, { name: 'Touch Val', preferred_date: '2027-06-15' }],
+          bookings: [{ enquiry: 1, state: 'planning', scheduled_date: '2027-06-15' }],
+          grants: [{ enquiry: 1 }],
+        });
+        await signInStaff(p, base);
+        await until(p, async () => (await upcomingRows(p).count()) === 1);
+        await sweep('Dashboard');
+        await go('/inquiries');
+        const una = p.getByRole('button', { name: 'Touch Una, New' });
+        await una.waitFor({ timeout: 10000 });
+        await sweep('Inquiries list');
+        await p.getByRole('textbox', { name: 'Search enquiries' }).fill('Una');
+        await until(p, async () => (await p.getByRole('button', { name: /^Touch Val, / }).count()) === 0 && (await una.count()) === 1);
+        await sweep('Inquiries search results');
+        await p.getByRole('button', { name: 'Select', exact: true }).click();
+        await p.getByRole('checkbox', { name: 'Select Touch Una' }).click();
+        await sweep('Inquiries select mode');
+        await p.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await una.click();
+        await noteBox(p).fill('My draft');
+        await staff('PATCH', `/api/studio/enquiries/${seeded.enquiries[0].id}`, { expected_revision: 0, studio_note: 'Saved elsewhere' });
+        await saveBtn(p).click();
+        await waitText(p, /Saved elsewhere/);
+        ok(T('touch targets: the reconcile panel is open'), (await p.getByTestId('reconcile-panel').count()) === 1);
+        await sweep('Inquiries detail with the reconcile panel');
+        await openBookingById(p, seeded.bookings[0].id);
+        await sweep('Bookings detail');
+        await p.goto(`${base}/tracker`);
+        await trackCard(p, seeded.bookings[0].id).waitFor({ timeout: 10000 });
+        await sweep('Shoot Tracker');
+        await p.goto(`${base}/contacts`);
+        await p.getByRole('button', { name: `${CLIENT_NAME}, Access enabled` }).click();
+        await p.getByRole('button', { name: 'Revoke access', exact: true }).click();
+        ok(T('touch targets: the revoke confirmation is open'), (await p.getByRole('button', { name: 'End access', exact: true }).count()) === 1);
+        await sweep('Contacts detail with the revoke confirmation');
+        await p.goto(`${base}/marketing`);
+        await p.getByRole('button', { name: 'Begin an enquiry' }).first().click();
+        const month = async () => p.getByRole('button', { name: 'Next month' }).click();
+        await p.getByText(/Step 1 of 3/i).first().waitFor();
+        await month();
+        await p.getByRole('button', { name: /\b15 [A-Z][a-z]+ \d{4}/ }).first().click();
+        await p.getByRole('button', { name: 'Continue', exact: true }).click();
+        await p.getByLabel('Full name · required').waitFor({ timeout: 10000 });
+        await sweep('public enquiry sheet, details step');
+      } finally {
+        ok(T('touch targets: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
         await c.close();
       }
     });

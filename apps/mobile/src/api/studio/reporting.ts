@@ -3,11 +3,13 @@
  * `dashboard`). `useNewEnquiryCount` is the one live new-enquiry count: the studio navigation
  * badge, Luma's studio greeting and Site Content all read it.
  */
+import { ApiError } from "~/api/client";
 import type { ApiClient } from "~/api/client";
 import { keys } from "~/query/keys";
 import type { BookingState } from "~/query/keys";
 import { useStudioQuery } from "~/query/QueryProvider";
 import { useSession } from "~/state/session";
+import { unreachable, UNAVAILABLE_MESSAGE } from "./enquiries";
 
 /** studio_reporting.py `StudioReport`. */
 export interface StudioReport {
@@ -35,6 +37,15 @@ export function getReporting(api: ApiClient): Promise<StudioReport> {
 
 export function getDashboard(api: ApiClient): Promise<DashboardCounts> {
   return api.request<DashboardCounts>("GET", "/api/studio/dashboard");
+}
+
+/** What the dashboard shows when its counts could not load, beside its retry. Never a raw status. */
+export function countsLoadMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (unreachable(error)) return UNAVAILABLE_MESSAGE;
+    if (error.kind === "unauthorized") return "Your session has ended. Sign in again.";
+  }
+  return "The studio counts could not be loaded. Please try again.";
 }
 
 /** The studio report, shared by every reader of `keys.reporting()`. */

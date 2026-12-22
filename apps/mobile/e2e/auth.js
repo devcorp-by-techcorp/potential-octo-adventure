@@ -1,5 +1,7 @@
 // Auth: the web build against a real backend (started by run.js). Needs APP_BASE_URL and APP_BACKEND_URL.
+// Task 10 adds the 401 while a studio screen is open, and cache isolation between sign-ins.
 const { chromium } = require('playwright');
+const { reset, seed } = require('./fixtures');
 const base = process.env.APP_BASE_URL, backend = process.env.APP_BACKEND_URL;
 if (!base || !backend) { console.error('auth.js needs APP_BASE_URL and APP_BACKEND_URL (run it through e2e/run.js)'); process.exit(2); }
 const PASSWORD = 'app-test-password';
@@ -37,7 +39,7 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
         await signIn(pg, 'staff', STAFF);
         ok(T('staff signs in and lands on /dashboard'), (await settle(pg, '/dashboard')) === '/dashboard', await path(pg));
         await pg.reload(); await pg.waitForTimeout(900);
-        ok(T('staff session survives a reload'), (await path(pg)) === '/dashboard' && /NEW INQUIRIES/i.test(await text(pg)), await path(pg));
+        ok(T('staff session survives a reload'), (await path(pg)) === '/dashboard' && /ACTIVE ENQUIRIES/i.test(await text(pg)), await path(pg));
         await ctx.close(); }
 
       // Double submit: two rapid clicks create exactly one staff session.
@@ -100,7 +102,7 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
         await pg.getByText('Sign out').first().click(); await pg.waitForTimeout(700);
         const during = await text(pg);
         ok(T('while the logout is pending the app has not navigated'), (await path(pg)) === '/dashboard', await path(pg));
-        ok(T('while the logout is pending no studio data is shown'), !/NEW INQUIRIES/i.test(during), during.slice(0, 200));
+        ok(T('while the logout is pending no studio data is shown'), !/ACTIVE ENQUIRIES/i.test(during), during.slice(0, 200));
         await pg.evaluate(() => { history.pushState(null, '', '/sign-in?role=staff'); window.dispatchEvent(new PopStateEvent('popstate')); });
         await settle(pg, '/sign-in');
         const before = await count();
@@ -210,9 +212,9 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
         await pg.route(SESSION_URL, async (route) => { await gate; await route.continue(); });
         await pg.reload(); await pg.waitForTimeout(1200);
         const during = await text(pg);
-        ok(T('restore renders no studio data before the session resolves'), !/NEW INQUIRIES|CONTACTS|ACTIVE BOOKINGS/i.test(during), during.slice(0, 200));
+        ok(T('restore renders no studio data before the session resolves'), !/ACTIVE ENQUIRIES|CLIENTS WITH ACCESS|UPCOMING SHOOTS/i.test(during), during.slice(0, 200));
         release(); await pg.waitForTimeout(900);
-        ok(T('restore completes into the dashboard'), (await path(pg)) === '/dashboard' && /NEW INQUIRIES/i.test(await text(pg)), await path(pg));
+        ok(T('restore completes into the dashboard'), (await path(pg)) === '/dashboard' && /ACTIVE ENQUIRIES/i.test(await text(pg)), await path(pg));
         await ctx.close(); }
 
       // Backend down during restore, then Retry.
@@ -221,11 +223,104 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
         await pg.route(SESSION_URL, (route) => route.abort());
         await pg.reload(); await pg.waitForTimeout(1200);
         const t = await text(pg);
-        ok(T('an unreachable backend shows the unavailable panel'), t.includes('The studio is temporarily unavailable. Please try again.') && !/NEW INQUIRIES/i.test(t), t.slice(0, 200));
+        ok(T('an unreachable backend shows the unavailable panel'), t.includes('The studio is temporarily unavailable. Please try again.') && !/ACTIVE ENQUIRIES/i.test(t), t.slice(0, 200));
         await pg.unroute(SESSION_URL);
         await pg.getByRole('button', { name: 'Try again' }).click(); await pg.waitForTimeout(900);
-        ok(T('Try again restores the session'), (await path(pg)) === '/dashboard' && /NEW INQUIRIES/i.test(await text(pg)), await path(pg));
+        ok(T('Try again restores the session'), (await path(pg)) === '/dashboard' && /ACTIVE ENQUIRIES/i.test(await text(pg)), await path(pg));
         await ctx.close(); }
+
+      // In-app navigation, with no page load: a reload would empty the cache by itself.
+      const go = (pg, p) => pg.evaluate((x) => { history.pushState(null, '', x); window.dispatchEvent(new PopStateEvent('popstate')); }, p);
+      const openMore = async (pg) => { const more = pg.getByRole('button', { name: 'More studio surfaces' }); if (await more.isVisible().catch(() => false)) await more.click(); };
+      const signInHere = async (pg, role, email, home) => {
+        await pg.getByLabel('Email').waitFor();
+        await pg.getByText(role === 'staff' ? /^studio$/i : /^client$/i).first().click();
+        await pg.getByLabel('Email').fill(email); await pg.getByLabel('Password').fill(PASSWORD);
+        await pg.getByText(new RegExp(`^Enter ${role === 'staff' ? 'studio' : 'client'} portal$`, 'i')).click();
+        return settle(pg, home);
+      };
+      const listed = (pg, name) => pg.getByRole('button', { name: new RegExp(`^${name}, `) }).first().waitFor({ timeout: 10000 }).then(() => true, () => false);
+
+      // The session ends while a studio screen is open: its next request is refused (401), and the
+      // app returns to sign-in with the reason.
+      { const { ctx, pg } = await fresh();
+        await reset(backend);
+        await seed(backend, { enquiries: [{ name: 'Open During Expiry', preferred_date: '2027-06-14' }] });
+        await signIn(pg, 'staff', STAFF); await settle(pg, '/dashboard');
+        await go(pg, '/inquiries');
+        ok(T('in-session 401: the enquiry list is open first'), await listed(pg, 'Open During Expiry'));
+        await pg.evaluate(() => { window.__noReload = true; });
+        // Let every read this screen started finish (on desktop the first enquiry opens by itself), so
+        // the filter change is what meets the 401.
+        await pg.waitForLoadState('networkidle').catch(() => {}); await pg.waitForTimeout(800);
+        await expireSessions();
+        await pg.getByRole('tab', { name: 'Archived', exact: true }).click();
+        const landed = await settle(pg, '/sign-in');
+        const t = await text(pg);
+        ok(T('a session that expires on /inquiries lands on /sign-in, without a reload'), landed === '/sign-in' && (await pg.evaluate(() => window.__noReload === true)), landed);
+        ok(T('and says "Your session has expired. Please sign in again."'), t.includes('Your session has expired. Please sign in again.') && !t.includes('Open During Expiry'), t.slice(0, 200));
+        await ctx.close(); }
+
+      // Cache isolation (Review Focus 3): nothing the first sign-in loaded is ever on screen after
+      // the identity changes, not for one frame. `sees` watches every frame for the name.
+      { const { ctx, pg } = await fresh();
+        const NAME = 'Visible To First Login';
+        const sees = (timeout = 2000) => pg.waitForFunction((n) => document.body.innerText.includes(n), NAME, { timeout, polling: 'raf' })
+          .then(() => true, (e) => { if (e.name === 'TimeoutError') return false; throw e; });
+        await reset(backend);
+        await seed(backend, { enquiries: [{ name: NAME, preferred_date: '2027-06-14' }] });
+        await signIn(pg, 'staff', STAFF); await settle(pg, '/dashboard');
+        await pg.evaluate(() => { window.__noReload = true; });
+        await go(pg, '/inquiries');
+        ok(T('isolation: the first sign-in sees the enquiry (the frame watch can see it)'), (await listed(pg, NAME)) && (await sees()));
+        // Sign out, then sign in as the client.
+        await signOut(pg); await settle(pg, '/marketing');
+        await go(pg, '/sign-in');
+        let watch = sees(6000);
+        ok(T('isolation: after the sign-out the client signs in'), (await signInHere(pg, 'client', CLIENT, '/home')) === '/home', await path(pg));
+        await go(pg, '/inquiries');
+        ok(T('isolation: after a sign-out the client never sees the enquiry, in any frame'), (await watch) === false && (await path(pg)) === '/home', await path(pg));
+        // The client leaves; staff sign in again and see it, then switch portals without signing out.
+        await signOut(pg); await settle(pg, '/marketing');
+        await go(pg, '/sign-in');
+        await signInHere(pg, 'staff', STAFF, '/dashboard');
+        await go(pg, '/inquiries');
+        ok(T('isolation: staff see the enquiry again before the portal switch'), await listed(pg, NAME));
+        await openMore(pg);
+        await pg.getByText('Switch to client portal').first().click(); await settle(pg, '/sign-in');
+        // The staff screen is gone from here on: watch from the client's sign-in.
+        for (let i = 0; i < 30 && (await text(pg)).includes(NAME); i++) await pg.waitForTimeout(100);
+        watch = sees(6000);
+        ok(T('isolation: the client signs in over the staff session'), (await signInHere(pg, 'client', CLIENT, '/home')) === '/home', await path(pg));
+        await go(pg, '/inquiries');
+        ok(T('isolation: after a portal switch the client never sees the enquiry, in any frame'), (await watch) === false && (await path(pg)) === '/home', await path(pg));
+        // Every staff member may see this enquiry, so the proof that the cache was emptied is a held
+        // request: a surviving copy would be drawn at once. Once after the portal switch, once after
+        // a sign-out.
+        const LIST = /\/api\/studio\/enquiries(\?|$)/;
+        const heldSignIn = async (label) => {
+          let release; const gate = new Promise((r) => { release = r; });
+          let asked = 0;
+          await pg.route(LIST, async (route) => { asked++; await gate; await route.continue().catch(() => {}); });
+          await signInHere(pg, 'staff', STAFF, '/dashboard');
+          await go(pg, '/inquiries');
+          const seen = await sees();
+          ok(T(`isolation: ${label}, a new staff sign-in shows no cached enquiry while the list is held`), !seen && asked >= 1 && (await path(pg)) === '/inquiries', `seen=${seen} asked=${asked} ${await path(pg)}`);
+          release();
+          ok(T(`isolation: ${label}, the enquiry appears once the list answers`), await sees(10000));
+          await pg.unroute(LIST);
+        };
+        await openMore(pg);
+        await pg.getByText('Switch to studio portal').first().click().catch(() => {});
+        if ((await path(pg)) !== '/sign-in') await go(pg, '/sign-in?role=staff');
+        await settle(pg, '/sign-in');
+        await heldSignIn('after a portal switch');
+        await signOut(pg); await settle(pg, '/marketing');
+        await go(pg, '/sign-in');
+        await heldSignIn('after a sign-out');
+        ok(T('isolation: the page was never reloaded'), await pg.evaluate(() => window.__noReload === true));
+        await ctx.close(); }
+      await reset(backend);
     } catch (e) { ok(T('suite ran to completion'), false, String(e).slice(0, 300)); }
   }
   await b.close();

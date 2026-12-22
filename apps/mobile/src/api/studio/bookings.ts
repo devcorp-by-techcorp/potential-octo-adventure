@@ -64,6 +64,30 @@ export function listBookings(api: ApiClient, { state, order, from, cursor, limit
   return api.request<BookingPage>("GET", `/api/studio/bookings${query({ state, order, from, cursor, limit })}`);
 }
 
+export const UPCOMING_LIMIT = 5;
+export const UPCOMING_PAGES = 3;
+
+/** The soonest shoots. `complete` is false when the page cap was reached first, so there may be more. */
+export interface UpcomingShoots { items: BookingSummary[]; complete: boolean }
+
+/**
+ * The next bookings planned from `from` on, soonest first, leaving out cancelled and delivered ones.
+ * It follows the scheduled order until it has 5 or the list ends, and reads at most 3 pages of 100,
+ * so cancelled bookings early in the order cannot empty the dashboard's panel.
+ */
+export async function listUpcoming(api: ApiClient, from: string): Promise<UpcomingShoots> {
+  const items: BookingSummary[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < UPCOMING_PAGES; page++) {
+    const { items: found, next_cursor } = await listBookings(api, { order: "scheduled", from, cursor, limit: BOOKING_LOOKUP_LIMIT });
+    // A booking moved to a later date between two pages could be read twice.
+    items.push(...found.filter((b) => b.state !== "cancelled" && b.state !== "delivered" && !items.some((x) => x.id === b.id)));
+    if (items.length >= UPCOMING_LIMIT || !next_cursor) return { items: items.slice(0, UPCOMING_LIMIT), complete: true };
+    cursor = next_cursor;
+  }
+  return { items, complete: false };
+}
+
 export function getBooking(api: ApiClient, id: string): Promise<BookingDetail> {
   return api.request<BookingDetail>("GET", `/api/studio/bookings/${encodeURIComponent(id)}`);
 }
