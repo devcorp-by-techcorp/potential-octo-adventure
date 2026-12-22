@@ -32,7 +32,11 @@ from bookings import router as bookings_router  # noqa: E402
 from client_access import router as client_router  # noqa: E402
 from config import get_settings  # noqa: E402
 from conversations import router as conversations_router  # noqa: E402
-from db import check_database_connection, close_database_client  # noqa: E402
+from db import (  # noqa: E402
+    check_database_connection,
+    close_database_client,
+    get_database,
+)
 from documents import router as documents_router  # noqa: E402
 from enquiry_operations import router as operations_router  # noqa: E402
 from entry import router as entry_router  # noqa: E402
@@ -55,7 +59,7 @@ async def lifespan(app: FastAPI):
     """
     status = await check_database_connection()
     if status.get("ok"):
-        logger.info("MongoDB connection verified (database=%s)", status.get("database"))
+        logger.info("MongoDB connection verified (database=%s)", get_database().name)
     else:
         logger.warning("MongoDB not reachable at startup; check database configuration")
     try:

@@ -10,10 +10,13 @@ Canonical environment variables (no legacy aliases):
 * ``MONGODB_DB_NAME`` — the application database name.
 """
 
+import logging
 import os
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
+
+logger = logging.getLogger("studio-suite")
 
 DEFAULT_APP_NAME = "studio-suite"
 DEFAULT_MAX_POOL_SIZE = 20
@@ -113,27 +116,26 @@ def get_database() -> AsyncIOMotorDatabase:
 
 
 async def check_database_connection() -> dict:
-    """Probe MongoDB connectivity and return a status object.
+    """Probe MongoDB connectivity and return a minimal status object.
+
+    The result is ``{"ok": True, "status": "connected"}`` or
+    ``{"ok": False, "status": "unreachable"}``. It carries no database name,
+    pool settings or driver error text, because the health routes are public.
+    The exception's class name alone is logged at warning level.
 
     This never raises: a missing variable or an unreachable database is reported
-    as ``{"ok": False, "status": "unreachable", ...}`` so the readiness endpoint
-    stays available and reports the problem instead of returning a 500.
+    as a status so the readiness endpoint stays available instead of returning a 500.
     """
     try:
         database = get_database()
         await database.client.admin.command("ping")
     except Exception as exc:
-        # A health probe must report problems, never crash the service.
-        return {"ok": False, "status": "unreachable", "error": str(exc)}
+        # A health probe must report problems, never crash the service. Log only the
+        # class name: driver messages can contain host names.
+        logger.warning("Database health check failed (%s)", type(exc).__name__)
+        return {"ok": False, "status": "unreachable"}
 
-    options = _client_options()
-    return {
-        "ok": True,
-        "status": "connected",
-        "database": database.name,
-        "maxPoolSize": options["maxPoolSize"],
-        "serverSelectionTimeoutMS": options["serverSelectionTimeoutMS"],
-    }
+    return {"ok": True, "status": "connected"}
 
 
 def close_database_client() -> None:

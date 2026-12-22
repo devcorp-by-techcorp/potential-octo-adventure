@@ -90,8 +90,11 @@ ruff check .
 pytest -q
 ```
 
-The `GET /api/health/db` probe reports MongoDB connectivity as a status object and
-does **not** crash the service when the database is unreachable.
+The `GET /api/health/db` probe is public and returns only `{"ok": true, "status": "connected"}`
+or `{"ok": false, "status": "unreachable"}`, with HTTP 200 either way. It omits the database
+name, pool settings and driver errors. The server log records the exception's class name, and
+the startup log records the database name. The probe does **not** crash the service when the
+database is unreachable.
 
 Before serving a new database, run `python initialize_database.py --apply` from
 `backend` with the intended MongoDB environment. See
