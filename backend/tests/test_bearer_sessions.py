@@ -277,12 +277,11 @@ async def test_client_token_login_and_bearer_read(client, client_account):
 
 
 async def test_client_token_login_throttled_and_rejects_bad_password(client, client_account):
-    # Enrolment already spent part of the shared per-email budget of 5.
+    # Enrolment counts separately, so all five guesses are checked before the limit.
     statuses = [
-        (await client_token_login(client, password="incorrect")).status_code for _ in range(5)
+        (await client_token_login(client, password="incorrect")).status_code for _ in range(6)
     ]
-    assert statuses[0] == 401 and statuses[-1] == 429
-    assert set(statuses) == {401, 429}
+    assert statuses == [401] * 5 + [429]
 
 
 async def test_client_bearer_logout_without_origin_or_csrf(client, client_account):

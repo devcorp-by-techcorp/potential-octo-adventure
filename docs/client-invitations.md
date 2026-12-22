@@ -154,11 +154,15 @@ errors, use `Cache-Control: no-store`. JSON write models forbid unknown fields.
 Explicit response models also allowlist invitation status, issuance, inspection,
 acceptance and client identity/session fields; only issuance can return a link.
 Trusted Origin checks use existing exact `AUTH_ALLOWED_ORIGINS`; authenticated
-mutations require `X-CSRF-Token`. Login/enrollment/recovery share MongoDB counters
-for 20 attempts/IP and 5/normalized email per 15-minute fixed window. IP limiting
-runs before account-key creation and password hashing. Success does not reset
-limits. 429 includes Retry-After. The staff budget remains distinct. Configure
-trusted proxy handling and ingress limits as in the staff guide.
+mutations require `X-CSRF-Token`. Sign-in and invitation acceptance (enrollment and
+its recovery) share a MongoDB counter of 20 attempts/IP per 15-minute fixed window.
+Sign-in also allows 5 attempts per normalized email from one IP and 50 per email from
+all IPs, and a correct password gives that attempt back, as in the
+[staff guide](studio-authentication.md). Acceptance has its own limit of 5 per invited
+email, so failed sign-ins cannot block it; it gives nothing back. IP limiting runs
+before account-key creation and password hashing. 429 includes Retry-After. The staff
+budget remains distinct. Configure trusted proxy handling and ingress limits as in the
+staff guide.
 
 | Endpoint | Contract |
 | --- | --- |

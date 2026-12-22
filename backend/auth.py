@@ -23,6 +23,10 @@ PASSWORDS = PasswordHasher(type=Type.ID)
 DUMMY_HASH = PASSWORDS.hash(secrets.token_urlsafe(32))
 AUTH_ERROR = "Email or password is incorrect."
 WINDOW_SECONDS = 900
+# Sign-in attempts allowed in each window.
+ADDRESS_LIMIT = 20
+ADDRESS_EMAIL_LIMIT = 5
+EMAIL_LIMIT = 50
 EXPIRED = "Your session has expired. Please sign in again."
 MAX_CREDENTIAL_LENGTH = 128
 Transport = Literal["cookie", "bearer"]
@@ -83,11 +87,19 @@ def require_origin(request: Request):
         raise HTTPException(403, "Request origin is not allowed.")
 
 
+def window_bucket(current):
+    return int(current.timestamp()) // WINDOW_SECONDS
+
+
+def counter_id(kind, value, bucket):
+    return digest(f"{kind}:{value}:{bucket}")
+
+
 async def throttle(database, kind, value, limit, collection="staff_login_limits"):
     current = now()
-    bucket = int(current.timestamp()) // WINDOW_SECONDS
+    bucket = window_bucket(current)
     record = await database[collection].find_one_and_update(
-        {"_id": digest(f"{kind}:{value}:{bucket}")},
+        {"_id": counter_id(kind, value, bucket)},
         {
             "$inc": {"attempts": 1},
             "$setOnInsert": {
@@ -103,6 +115,41 @@ async def throttle(database, kind, value, limit, collection="staff_login_limits"
             429,
             "Too many sign-in attempts. Please try again later.",
             headers={"Retry-After": str(remaining)},
+        )
+
+
+def sign_in_counters(request, email):
+    """The (kind, value, limit) counters one sign-in attempt counts against, in check order.
+
+    ``throttle`` raises at the first counter that is over, so a blocked visitor stops adding to
+    the ones after it and cannot use up the email-wide limit to lock the owner out.
+    """
+    # Do not trust arbitrary X-Forwarded-For headers. Configure trusted proxies in Uvicorn.
+    address = request.client.host if request.client else "unknown"
+    return (
+        ("ip", address, ADDRESS_LIMIT),
+        # An address holds no space, so the pair cannot be read two ways.
+        ("address-email", f"{address} {email}", ADDRESS_EMAIL_LIMIT),
+        ("email", email, EMAIL_LIMIT),
+    )
+
+
+async def sign_in_budget(database, request, email, collection):
+    """Count an attempt. Call before checking the password, so parallel guesses all count."""
+    for kind, value, limit in sign_in_counters(request, email):
+        await throttle(database, kind, value, limit, collection)
+
+
+async def refund_sign_in(database, request, email, collection):
+    """Give back an attempt after a correct password.
+
+    Only existing counters above zero change; a refund that crosses into a new window is lost.
+    """
+    bucket = window_bucket(now())
+    for kind, value, _ in sign_in_counters(request, email):
+        await database[collection].update_one(
+            {"_id": counter_id(kind, value, bucket), "attempts": {"$gt": 0}},
+            {"$inc": {"attempts": -1}},
         )
 
 
@@ -175,15 +222,14 @@ def session_transport(session: dict) -> Transport:
 async def authenticate_staff(database, body: LoginBody, request: Request) -> dict:
     await ensure_indexes(database)
     email = normalize_email(body.email)
-    # Do not trust arbitrary X-Forwarded-For headers. Configure trusted proxies in Uvicorn.
-    await throttle(database, "ip", request.client.host if request.client else "unknown", 20)
-    await throttle(database, "email", email, 5)
+    await sign_in_budget(database, request, email, "staff_login_limits")
     identity = await database.staff_identities.find_one({"email": email})
     eligible = identity and identity.get("enabled") and identity.get("role") == "staff"
     encoded = identity["password_hash"] if eligible else DUMMY_HASH
     valid = await run_in_threadpool(verify_password, encoded, body.password.get_secret_value())
     if not eligible or not valid:
         raise HTTPException(401, AUTH_ERROR)
+    await refund_sign_in(database, request, email, "staff_login_limits")
     # Rehash on login without overwriting a concurrent operator reset.
     if PASSWORDS.check_needs_rehash(encoded):
         replacement = await run_in_threadpool(PASSWORDS.hash, body.password.get_secret_value())

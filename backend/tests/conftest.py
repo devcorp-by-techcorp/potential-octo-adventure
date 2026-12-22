@@ -60,3 +60,14 @@ async def client():
     transport = ASGITransport(app=create_app())
     async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
         yield ac
+
+
+@pytest.fixture
+def frozen_window(monkeypatch):
+    """Keep every attempt in one future window, clear of boundaries and TTL cleanup."""
+    import auth
+
+    window = auth.WINDOW_SECONDS
+    timestamp = (int(auth.now().timestamp()) // window + 1) * window + window // 2
+    current = auth.datetime.fromtimestamp(timestamp, auth.UTC)
+    monkeypatch.setattr(auth, "now", lambda: current)

@@ -25,6 +25,7 @@ from auth import (
     require_origin,
     require_staff,
     require_staff_write,
+    throttle,
     verify_password,
 )
 from config import get_settings
@@ -342,7 +343,7 @@ async def accept(body: AcceptBody, request: Request, response: Response):
     with database_errors():
         database = get_database()
         await ensure_indexes(database)
-        await clients.throttle(
+        await throttle(
             database,
             "ip",
             request.client.host if request.client else "unknown",
@@ -350,7 +351,9 @@ async def accept(body: AcceptBody, request: Request, response: Response):
             "client_login_limits",
         )
         initial = await token_invitation(database, body)
-        await clients.throttle(database, "email", initial["email"], 5, "client_login_limits")
+        # Its own counter: strangers can fail sign-ins for an email, but cannot reach this
+        # without a valid invitation token.
+        await throttle(database, "accept-email", initial["email"], 5, "client_login_limits")
         encoded = (
             await run_in_threadpool(password_hash, body.password.get_secret_value())
             if body.password

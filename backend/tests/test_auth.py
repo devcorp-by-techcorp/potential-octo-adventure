@@ -1,12 +1,15 @@
 """Authentication through the actual ASGI handlers and persistence queries."""
 
+import asyncio
 from datetime import timedelta
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 from pymongo.errors import ServerSelectionTimeoutError
 
 import auth
 from db import get_database
+from server import create_app
 from staff import change_staff
 
 PASSWORD = "test-only-long-password"
@@ -26,6 +29,15 @@ async def login(client, password=PASSWORD, **extra):
         headers={"Origin": ORIGIN},
         json={"email": EMAIL, "password": password, **extra},
     )
+
+
+async def sign_in(address, password, email=EMAIL, path="/api/auth/login"):
+    """Sign in as a visitor connecting from ``address``."""
+    transport = ASGITransport(app=create_app(), client=(address, 50000))
+    async with AsyncClient(transport=transport, base_url="http://testserver") as visitor:
+        return await visitor.post(
+            path, headers={"Origin": ORIGIN}, json={"email": email, "password": password}
+        )
 
 
 async def test_login_session_hashing_and_logout(client, staff):
@@ -167,7 +179,8 @@ async def test_ip_throttle_bounds_arbitrary_email_attempts(client, monkeypatch):
         )
         assert response.status_code == 401
     assert (await login(client)).status_code == 429
-    assert await get_database().staff_login_limits.count_documents({}) == 21
+    # One address counter, then 20 address+email and 20 email counters.
+    assert await get_database().staff_login_limits.count_documents({}) == 41
 
 
 @pytest.mark.parametrize("operation", ["login", "session", "home", "logout"])
@@ -293,7 +306,7 @@ async def test_session_and_throttle_survive_new_app_instances(client, staff):
         assert (await restarted.get("/api/auth/session")).status_code == 200
         assert (await restarted.get("/api/studio/home")).json()["identity"]["email"] == EMAIL
         # IP/email counters persist outside any app instance as well.
-        for _ in range(4):
+        for _ in range(5):
             assert (await login(restarted, "incorrect")).status_code == 401
         assert (await login(client)).status_code == 429
         assert response.json()["expires_at"]
@@ -410,3 +423,86 @@ def test_operator_cli_interactive_real_persistence():
         command("disable")
         disabled = collection.find_one({"email": EMAIL})
         assert not disabled["enabled"] and disabled["auth_version"] != reset["auth_version"]
+
+
+async def test_one_address_cannot_lock_the_owner_out(client, staff, frozen_window):
+    for _ in range(5):
+        assert (await sign_in("203.0.113.1", "incorrect")).status_code == 401
+    assert (await sign_in("203.0.113.1", PASSWORD)).status_code == 429
+    assert (await sign_in("203.0.113.2", PASSWORD)).status_code == 200
+
+
+async def test_blocked_attempts_do_not_count_against_the_email(client, staff, frozen_window):
+    statuses = [(await sign_in("203.0.113.1", "incorrect")).status_code for _ in range(60)]
+    assert statuses == [401] * 5 + [429] * 55
+    # Eight more addresses bring the email to 45 of 50, so only 5 of those 60 counted.
+    for index in range(2, 10):
+        for _ in range(5):
+            assert (await sign_in(f"203.0.113.{index}", "incorrect")).status_code == 401
+    assert (await sign_in("203.0.113.10", PASSWORD)).status_code == 200
+
+
+async def test_correct_sign_ins_are_refunded(client, staff, frozen_window):
+    results = [await sign_in("203.0.113.1", PASSWORD) for _ in range(10)]
+    assert {r.status_code for r in results} == {200}
+    counters = await get_database().staff_login_limits.find({}).to_list(None)
+    assert [counter["attempts"] for counter in counters] == [0, 0, 0]
+
+
+async def test_email_is_bounded_across_addresses(client, staff, frozen_window):
+    for index in range(1, 11):
+        for _ in range(5):
+            assert (await sign_in(f"203.0.113.{index}", "incorrect")).status_code == 401
+    limited = await sign_in("203.0.113.11", PASSWORD)
+    assert limited.status_code == 429 and int(limited.headers["retry-after"]) > 0
+
+
+async def test_unknown_and_known_emails_are_limited_identically(client, staff, frozen_window):
+    async def outcomes(email, network):
+        seen = []
+        for index in range(1, 12):
+            for _ in range(6 if index == 1 else 5):
+                response = await sign_in(f"{network}.{index}", "incorrect", email)
+                seen.append((response.status_code, response.json()["detail"]))
+        return seen
+
+    known = await outcomes(EMAIL, "203.0.113")
+    assert [status for status, _ in known] == [401] * 5 + [429] + [401] * 45 + [429] * 5
+    assert await outcomes("unknown@example.test", "198.51.100") == known
+
+
+async def test_parallel_guesses_get_five_password_checks(client, staff, frozen_window, monkeypatch):
+    checks = 0
+    original = auth.verify_password
+
+    def counted(*args):
+        nonlocal checks
+        checks += 1
+        return original(*args)
+
+    monkeypatch.setattr(auth, "verify_password", counted)
+    results = await asyncio.gather(*[sign_in("203.0.113.1", "incorrect") for _ in range(20)])
+    assert sorted(r.status_code for r in results) == [401] * 5 + [429] * 15
+    assert checks == 5
+
+
+async def test_correct_password_for_a_disabled_account_is_not_refunded(
+    client, staff, frozen_window
+):
+    await change_staff("disable", EMAIL)
+    for _ in range(5):
+        assert (await sign_in("203.0.113.1", PASSWORD)).status_code == 401
+    assert (await sign_in("203.0.113.1", PASSWORD)).status_code == 429
+
+
+async def test_refund_never_creates_or_overdraws_a_counter(client, frozen_window):
+    database = get_database()
+    request = auth.Request({"type": "http", "client": ("203.0.113.1", 50000)})
+    args = (database, request, EMAIL, "staff_login_limits")
+    await auth.refund_sign_in(*args)
+    assert await database.staff_login_limits.count_documents({}) == 0
+    await auth.sign_in_budget(*args)
+    await auth.refund_sign_in(*args)
+    await auth.refund_sign_in(*args)
+    counters = await database.staff_login_limits.find({}).to_list(None)
+    assert [counter["attempts"] for counter in counters] == [0, 0, 0]

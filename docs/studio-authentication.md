@@ -86,12 +86,20 @@ bodies, Cookie/Set-Cookie or CSRF headers. As with any cookie authentication,
 protect the frontend against script injection and restrict its hosting access.
 
 Login throttling is shared across replicas in `staff_login_limits`: atomic
-MongoDB counters permit 20 attempts per client IP and 5 per normalized email
-within a fixed 15-minute window. Counters contain hashed keys and a TTL expiry;
+MongoDB counters permit, within a fixed 15-minute window, 20 attempts per client
+IP, 5 per normalized email from one IP and 50 per normalized email from all IPs.
+They are checked in that order and a refused attempt stops at the first limit it
+exceeds, so one blocked visitor cannot use up the email-wide limit and lock the
+owner out. Someone using many addresses can still reach 50 and block that email
+until the window ends. Attempts are counted before the password check, so
+parallel guesses are all counted. A correct password for an eligible account
+gives its own attempt back to all three counters (a refund that crosses a window
+boundary is lost); it does not reset earlier failures. Unknown and known emails
+are limited identically. Counters contain hashed keys and a TTL expiry;
 application window keys stop expired counters from blocking new attempts even
 before TTL cleanup. IP limiting runs first, bounding creation of arbitrary email
-keys per source/window. Success does not reset counters. A window boundary may
-allow consecutive bursts; 429 responses provide `Retry-After`. Use ingress
+keys per source/window. A window boundary may allow consecutive bursts; 429
+responses provide `Retry-After`. Use ingress
 limits for network-wide abuse and request size limits. Uvicorn trusts only
 configured proxy addresses: set `FORWARDED_ALLOW_IPS` to your actual trusted
 proxy networks, never `*` on an internet-accessible service (see

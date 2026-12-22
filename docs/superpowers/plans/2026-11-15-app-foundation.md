@@ -97,7 +97,7 @@ provider, and route guards.
     - response `{"identity": {...public_identity}, "token": str, "expires_at": iso, "expires_in_seconds": int}`;
     - no `Set-Cookie`;
     - no Origin dependency;
-    - same throttles as `/api/auth/login`: ip 20, email 5.
+    - same throttles as `/api/auth/login` (limits: [studio authentication](../../studio-authentication.md)).
   - `GET /api/auth/session` returns `"csrf_token": null` for bearer sessions.
 
 - [ ] **Step 1: Write the failing tests** in `backend/tests/test_bearer_sessions.py`.

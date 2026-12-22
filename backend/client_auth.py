@@ -1,4 +1,4 @@
-"""Client-only opaque sessions; shared staff password/origin/throttle primitives."""
+"""Client-only opaque sessions; shared staff password/origin/sign-in limits."""
 
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -20,9 +20,10 @@ from auth import (
     now,
     presented_credential,
     public_identity,
+    refund_sign_in,
     require_origin,
     session_transport,
-    throttle,
+    sign_in_budget,
     verify_password,
 )
 from config import get_settings
@@ -67,17 +68,6 @@ async def ensure_indexes(database):
     await database.client_sessions.create_index("expires_at", expireAfterSeconds=0)
     await database.client_sessions.create_index("identity_id")
     await database.client_login_limits.create_index("expires_at", expireAfterSeconds=0)
-
-
-async def login_budget(database, request, email):
-    await throttle(
-        database,
-        "ip",
-        request.client.host if request.client else "unknown",
-        20,
-        "client_login_limits",
-    )
-    await throttle(database, "email", email, 5, "client_login_limits")
 
 
 async def insert_session(database, identity, token, session=None, transport: Transport = "cookie"):
@@ -165,13 +155,14 @@ async def authenticate_client(body: LoginBody, request, transport: Transport):
         database = get_database()
         await ensure_indexes(database)
         email = normalize_email(body.email)
-        await login_budget(database, request, email)
+        await sign_in_budget(database, request, email, "client_login_limits")
         identity = await database.client_identities.find_one({"email": email})
         eligible = identity and identity.get("enabled") and identity.get("role") == "client"
         encoded = identity["password_hash"] if eligible else DUMMY_HASH
         valid = await run_in_threadpool(verify_password, encoded, body.password.get_secret_value())
         if not eligible or not valid:
             raise HTTPException(401, AUTH_ERROR)
+        await refund_sign_in(database, request, email, "client_login_limits")
         if PASSWORDS.check_needs_rehash(encoded):
             replacement = await run_in_threadpool(PASSWORDS.hash, body.password.get_secret_value())
             await database.client_identities.update_one(

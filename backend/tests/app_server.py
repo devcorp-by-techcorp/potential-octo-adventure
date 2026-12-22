@@ -20,7 +20,7 @@ os.environ["CORS_ORIGIN_REGEX"] = ""
 os.environ["AUTH_SESSION_SECONDS"] = "28800"
 
 import auth  # noqa: E402
-import client_auth  # noqa: E402
+import client_access  # noqa: E402
 from auth import password_hash  # noqa: E402
 from config import Settings  # noqa: E402
 
@@ -32,8 +32,8 @@ from server import app  # noqa: E402
 DB_NAME = "studio_suite_app_test"
 PASSWORD = "app-test-password"
 
-# The suites sign in far more often than the real 5-per-email budget allows.
-for module in (auth, client_auth):
+# The suites sign in far more often than the real sign-in limits allow.
+for module in (auth, client_access):
     original = module.throttle
 
     async def relaxed(database, kind, value, limit, collection=None, _original=original):

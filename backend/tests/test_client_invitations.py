@@ -23,7 +23,7 @@ from config import Settings
 from db import get_database
 from server import create_app
 from staff import change_staff
-from tests.test_auth import EMAIL, ORIGIN, PASSWORD, login
+from tests.test_auth import EMAIL, ORIGIN, PASSWORD, login, sign_in
 from tests.test_studio_enquiries import record
 
 CLIENT_PASSWORD = "client-test-password-long"
@@ -341,7 +341,7 @@ async def test_login_logout_operator_recovery_and_shared_throttle(client, setup,
     client.cookies.set(clients.cookie_name(), token)
     assert (await client.get(SESSION)).status_code == 401
     client.cookies.clear()
-    for _ in range(4):
+    for _ in range(5):
         result = await client.post(
             LOGIN,
             headers={"Origin": ORIGIN},
@@ -381,6 +381,48 @@ async def test_login_logout_operator_recovery_and_shared_throttle(client, setup,
             json={"email": RECIPIENT, "password": CLIENT_PASSWORD},
         )
     ).status_code == 401
+
+
+async def client_sign_in(address, password, email=RECIPIENT):
+    return await sign_in(address, password, email, LOGIN)
+
+
+async def test_client_sign_in_limits_one_address_not_the_owner(client, setup, frozen_window):
+    await enrolled(client, setup)
+    statuses = [
+        (await client_sign_in("203.0.113.1", "incorrect")).status_code for _ in range(60)
+    ]
+    assert statuses == [401] * 5 + [429] * 55
+    assert (await client_sign_in("203.0.113.1", CLIENT_PASSWORD)).status_code == 429
+    assert (await client_sign_in("203.0.113.2", CLIENT_PASSWORD)).status_code == 200
+
+
+async def test_client_correct_sign_ins_are_refunded(client, setup, frozen_window):
+    await enrolled(client, setup)
+    results = [await client_sign_in("203.0.113.1", CLIENT_PASSWORD) for _ in range(10)]
+    assert {r.status_code for r in results} == {200}
+
+
+async def test_client_email_is_bounded_across_addresses(client, setup, frozen_window):
+    await enrolled(client, setup)
+    for index in range(1, 11):
+        for _ in range(5):
+            assert (await client_sign_in(f"203.0.113.{index}", "incorrect")).status_code == 401
+    assert (await client_sign_in("203.0.113.11", CLIENT_PASSWORD)).status_code == 429
+
+
+async def test_failed_sign_ins_do_not_block_invitation_acceptance(client, setup, frozen_window):
+    _, token = await issue(client, setup)
+    for address in ("203.0.113.1", "203.0.113.2"):
+        for _ in range(5):
+            assert (await client_sign_in(address, "incorrect")).status_code == 401
+    assert (await accept(client, token)).status_code == 200
+
+
+async def test_invitation_acceptance_stays_limited_per_email(client, setup, frozen_window):
+    _, token = await issue(client, setup)
+    statuses = [(await accept(client, token, recover=True)).status_code for _ in range(6)]
+    assert statuses == [409] * 5 + [429]
 
 
 @pytest.mark.parametrize("path", [LOGIN, ACCEPT, INSPECT])
@@ -1041,7 +1083,8 @@ async def test_shared_ip_bound_before_password_hash_and_email_key_growth(
             json={"email": "new-missing@example.test", "password": "wrong"},
         )
     assert result.status_code == 429 and calls == 20
-    assert await database.client_login_limits.count_documents({}) == 21
+    # One address counter, then 20 address+email and 20 email counters.
+    assert await database.client_login_limits.count_documents({}) == 41
 
     def should_not_hash(*args):
         raise AssertionError("Hashing must follow IP throttling")
