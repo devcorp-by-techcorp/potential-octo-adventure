@@ -30,10 +30,14 @@ grep -qE '^[[:space:]]*[^#[:space:]]' "$signers" || fail "$signers lists no keys
 # Git may change directory before it opens the file, so give it an absolute path.
 signers=$(cd "$(dirname "$signers")" && pwd)/$(basename "$signers")
 
-# Ignore the caller's Git settings and any local replacement objects. Settings in the repository
-# itself still load, so the ones that matter are overridden on the verify-tag command line.
+# Ignore the caller's Git settings. Settings in the repository itself still load, so the ones that
+# matter are overridden on the verify-tag command line.
 unset GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_NO_REPLACE_OBJECTS=1
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+# Ignore local replacement objects and grafts, which can make history look different. Naming a
+# graft file also stops Git reading .git/info/grafts. This one cannot exist; an empty file would
+# make Git print a deprecation hint.
+export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/none
 
 # show-ref --verify takes full ref names only, so a branch can never stand in for the tag. From
 # here on, use object IDs.

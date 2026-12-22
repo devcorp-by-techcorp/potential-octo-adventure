@@ -10,7 +10,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 # Never read or write the caller's Git configuration.
-unset GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+unset GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_GRAFT_FILE
 export GIT_CONFIG_GLOBAL="$tmp/gitconfig" GIT_CONFIG_SYSTEM=/dev/null
 : >"$GIT_CONFIG_GLOBAL"
 export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.invalid
@@ -75,6 +75,15 @@ git switch -q main
 rejects "signed, but the commit is not on main" v1.1.3 "not on origin/main"
 rejects "tag does not exist" v1.1.4 "no tag"
 
+# Local grafts that make the commit outside main look like a parent of main.
+echo "$(git rev-parse main) $(git rev-parse side)" >"$tmp/grafts"
+check "graft file named in the environment" 1 "not on origin/main" \
+  env GIT_GRAFT_FILE="$tmp/grafts" bash "$script" v1.1.3 "$signers"
+mkdir -p .git/info
+cp "$tmp/grafts" .git/info/grafts
+rejects "graft file in the repository" v1.1.3 "not on origin/main"
+rm .git/info/grafts
+
 # Tag objects that are not what their name says.
 git update-ref refs/tags/v1.0.0 "$(git rev-parse refs/tags/v1.0.0-rc.1)"
 rejects "signed object of another tag" v1.0.0 "does not name itself v1.0.0"
@@ -138,6 +147,13 @@ for scope in --global --local; do
   done
 done
 
+# Settings passed through the environment. This one would refuse the listed key.
+check "GIT_CONFIG_COUNT settings" 0 "Verified: v1.3.0 " \
+  env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=gpg.minTrustLevel GIT_CONFIG_VALUE_0=ultimate \
+  bash "$script" v1.3.0 "$signers"
+check "GIT_CONFIG_PARAMETERS settings" 0 "Verified: v1.3.0 " \
+  env GIT_CONFIG_PARAMETERS="'gpg.minTrustLevel=ultimate'" bash "$script" v1.3.0 "$signers"
+
 # The signers file.
 check "signers file given relative to a subdirectory" 0 "Verified: v1.3.0 " \
   bash -c 'mkdir -p sub && cd sub && bash "$1" v1.3.0 ../../allowed_signers' _ "$script"
@@ -146,8 +162,12 @@ check "missing signers file" 1 "cannot read" bash "$script" v1.3.0 "$tmp/absent"
 check "empty signers file" 1 "lists no keys" bash "$script" v1.3.0 "$tmp/empty"
 printf '# no key yet\n\n  \n' >"$tmp/comments"
 check "signers file with only comments" 1 "lists no keys" bash "$script" v1.3.0 "$tmp/comments"
-check "the repository's own signers file refuses a throwaway key" 1 "verify-release-tag: " \
-  bash -c 'test -r "$2" || exit 9; bash "$1" v1.3.0 "$2"' _ "$script" "$root/.github/allowed_signers"
+# The reason changes once the owner lists the first key.
+own_signers="$root/.github/allowed_signers"
+reason="lists no keys"
+if grep -q '^release-signer ' "$own_signers"; then reason="not signed by a listed key"; fi
+check "the repository's own signers file refuses a throwaway key" 1 "$reason" \
+  bash "$script" v1.3.0 "$own_signers"
 
 # Arguments.
 check "no arguments" 2 "Usage:" bash "$script"

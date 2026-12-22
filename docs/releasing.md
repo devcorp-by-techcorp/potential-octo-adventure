@@ -148,8 +148,15 @@ one's **Enforcement status** to **Active**.
 The tag rules must be two rulesets. A bypass covers a whole ruleset, so with only one, the person
 allowed to create tags could also move and delete them.
 
-Every repository admin can create tags under ruleset 2. Check **Settings** → **Collaborators and
-teams**, and keep yourself as the only admin.
+Everyone with admin access can create tags under ruleset 2, and can also edit or delete the rulesets.
+Keep yourself as the only one:
+
+- Check **Settings** → **Collaborators and teams** for people or teams with the **Admin** role.
+- If the repository belongs to an organization, also open the organization's **People** page and check
+  who has the **Owner** role. Organization owners have admin access to every repository, even if they
+  are not listed under Collaborators and teams.
+- Check that no ruleset's bypass list has gained a role, team or app you did not add. GitHub lets
+  repository admins, organization owners and, in an enterprise, enterprise owners be added there.
 
 ## Cut a release
 
@@ -199,8 +206,14 @@ If the run fails:
 - **A temporary fault**, such as a network error: open the run and choose **Re-run failed jobs**.
 - **"already has a release"**: an earlier run got that far. Nothing was changed. If that release is a
   draft you do not want, delete the draft on the Releases page (not the tag) and re-run.
-- **A real fault**: fix it through a pull request, then tag the new commit `v1.0.0-rc.2`. Do not
-  reuse or move the old tag.
+- **"The trusted keys on main changed"**: choose **Re-run all jobs**, so that the signature is checked
+  against the current list.
+- **A real fault in a candidate**: fix it through a pull request, then tag the new commit
+  `v1.0.0-rc.2`. Do not reuse or move the old tag.
+- **A real fault in a final release**, such as `v1.0.0`: that version number is used up, even though
+  nothing was published. Fix the fault through a pull request that also sets the four version files
+  to `1.0.1` and renames the changelog heading to `## [1.0.1] - DATE`. Then start again with
+  `v1.0.1-rc.1`.
 
 ### 4. Tag the final release
 
@@ -250,6 +263,17 @@ gh attestation verify studio-suite-1.0.0-web.tar.gz --repo OWNER/REPO \
   --signer-workflow OWNER/REPO/.github/workflows/release.yml --source-ref refs/tags/v1.0.0
 ```
 
+What a passing check means depends on the file:
+
+- **Source archive and dependency list**: made directly from the tagged commit, by a job that runs
+  no third-party packages from the project.
+- **Web files**: proves that this workflow published this exact file for that tag. It does **not**
+  prove that the file contains only what the source code says. Building it runs third-party packages,
+  and a malicious one could change the result before it is attested. Such a package cannot change the
+  other files. To check for yourself, build the web files from the source archive on another
+  computer and compare them. That finds a change made only on GitHub's side, not one made by a
+  package that does the same thing everywhere.
+
 ## Roll back
 
 To undo a release, deploy the previous version again. **Never move or delete a tag**: people may
@@ -276,11 +300,16 @@ committed). Act the same day:
 
 1. In a pull request, delete the key's line from `.github/allowed_signers` and merge it. From then
    on, no new tag signed by it can produce a release.
-2. Check **Releases** and the list of tags for anything you did not make. Mark any such release as
+2. Open **Actions** → **Release**. Cancel every run that has not finished, and delete old failed or
+   cancelled runs, so that nobody can re-run them. A run that had already checked the signature stops
+   if the list of keys has changed, but do not rely on that alone.
+3. Open **Releases** and delete every unpublished draft whose tag was signed with that key. Delete the
+   draft only, never the tag.
+4. Check **Releases** and the list of tags for anything you did not make. Mark any such release as
    not to be used, and redeploy a version you trust if it was deployed.
-3. Check your GitHub account too: change the password, and review **Settings** → **Sessions** and
+5. Check your GitHub account too: change the password, and review **Settings** → **Sessions** and
    **SSH and GPG keys**. Remove the old signing key there.
-4. Create a new key and add its line. Release a new version signed with it.
+6. Create a new key and add its line. Release a new version signed with it.
 
 Once the line is gone, releases signed with the old key no longer verify, and should not: whoever
 has the key can also choose the date on a signature. Rely on versions signed with the new key.
@@ -292,4 +321,5 @@ Do not try to clean up by deleting tags or rewriting history.
 - The workflows use GitHub's own `actions/*` at major-version tags, and CI also uses
   `pnpm/action-setup`. Those tags can change. Pinning each one to a full commit ID is still to do.
 - The signature shows who approved the code. The checksums and attestation show which files the
-  workflow built from it. Neither shows that the code is free of faults.
+  workflow published for it, with the limit on the web files explained under
+  [Verify a release](#verify-a-release). None of them shows that the code is free of faults.

@@ -4,7 +4,11 @@
 # with a ruleset that stops anyone but the owner from creating v* tags.
 #
 # Only `publish` can write, and it runs nothing from the repository. Every job uses the commit
-# that `verify` proved. Caches are not used, so another workflow cannot supply release content.
+# that `verify` proved. The release jobs use no caches, so nothing else can supply content.
+#
+# `ci` and `web` run dependency code, so nothing they produce is trusted. `web` is a job of its own
+# so that this code can affect only the web archive: `source` makes every other file, and
+# `publish` accepts exactly the files whose hashes the two jobs reported.
 
 name: Release
 
@@ -36,6 +40,8 @@ jobs:
     outputs:
       commit: ${{ steps.verified.outputs.commit }}
       tag_object: ${{ steps.verified.outputs.tag_object }}
+      signers_blob: ${{ steps.verified.outputs.signers_blob }}
+      version: ${{ steps.verified.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,6 +69,8 @@ jobs:
           {
             echo "commit=$commit"
             echo "tag_object=$(git rev-parse --verify "refs/tags/$TAG")"
+            echo "signers_blob=$(git rev-parse --verify refs/remotes/origin/main:.github/allowed_signers)"
+            echo "version=${TAG#v}"
           } >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@v4
@@ -79,37 +87,39 @@ jobs:
     with:
       commit: ${{ needs.verify.outputs.commit }}
 
-  build:
-    name: build the release files
+  # Runs no dependency code. Never add an install or build step here.
+  source:
+    name: source archive, SBOM and notes
     needs: verify
     runs-on: ubuntu-24.04
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      source_sha256: ${{ steps.hashes.outputs.source_sha256 }}
+      sbom_sha256: ${{ steps.hashes.outputs.sbom_sha256 }}
+      notes_sha256: ${{ steps.hashes.outputs.notes_sha256 }}
     env:
       COMMIT: ${{ needs.verify.outputs.commit }}
+      NAME: studio-suite-${{ needs.verify.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
       - name: Source archive
         run: |
-          mkdir -p release/assets
-          git archive --format=tar.gz --prefix="studio-suite-${TAG#v}/" \
-            --output="release/assets/studio-suite-${TAG#v}-source.tar.gz" "$COMMIT"
+          mkdir release
+          git archive --format=tar.gz --prefix="$NAME/" --output="release/$NAME-source.tar.gz" \
+            "$COMMIT"
 
       # Syft 1.58.0. It sees only the committed files, and has no network access.
       - name: SPDX SBOM of the JavaScript and Python lockfiles
         env:
           SYFT_IMAGE: ghcr.io/anchore/syft@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03
         run: |
-          sbom="release/assets/studio-suite-${TAG#v}.spdx.json"
+          sbom="release/$NAME.spdx.json"
           mkdir "$RUNNER_TEMP/source"
-          tar -xzf "release/assets/studio-suite-${TAG#v}-source.tar.gz" -C "$RUNNER_TEMP/source" \
-            --strip-components=1
+          tar -xzf "release/$NAME-source.tar.gz" -C "$RUNNER_TEMP/source" --strip-components=1
           docker run --rm --network none --volume "$RUNNER_TEMP/source:/source:ro" \
             --env SYFT_CHECK_FOR_APP_UPDATE=false "$SYFT_IMAGE" scan dir:/source \
             --source-name studio-suite --source-version "${TAG#v}" --output spdx-json > "$sbom"
@@ -117,15 +127,6 @@ jobs:
             jq --exit-status --arg prefix "pkg:$type/" \
               'any(.packages[].externalRefs[]?; .referenceLocator | startswith($prefix))' "$sbom"
           done
-
-      - name: Web files
-        run: |
-          npm install --global "$(node -p 'require("./package.json").packageManager')"
-          pnpm install --frozen-lockfile
-          pnpm build
-          tar --sort=name --owner=0 --group=0 --numeric-owner \
-            --mtime="@$(git log -1 --format=%ct "$COMMIT")" -C web/build -cf - . |
-            gzip -n > "release/assets/studio-suite-${TAG#v}-web.tar.gz"
 
       # A release candidate uses the section of the version it leads to. Links to the
       # documentation are relative in the changelog, which does not work on a release page.
@@ -142,52 +143,179 @@ jobs:
             > release/notes.md
           grep -q '[^[:space:]]' release/notes.md
 
-      - name: Checksums
-        working-directory: release/assets
+      - name: Hashes
+        id: hashes
         run: |
-          sha256sum -- *.tar.gz *.spdx.json > "$RUNNER_TEMP/SHA256SUMS"
-          mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS
+          sha256() { sha256sum < "release/$1" | cut -d ' ' -f 1; }
+          {
+            echo "source_sha256=$(sha256 "$NAME-source.tar.gz")"
+            echo "sbom_sha256=$(sha256 "$NAME.spdx.json")"
+            echo "notes_sha256=$(sha256 notes.md)"
+          } >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
+        id: upload
         with:
-          name: release
+          name: release-source
+          path: release
+          if-no-files-found: error
+
+  # Runs dependency code, which can change this job's files and outputs, but no other job's.
+  web:
+    name: web files
+    needs: verify
+    runs-on: ubuntu-24.04
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      web_sha256: ${{ steps.build.outputs.web_sha256 }}
+    env:
+      COMMIT: ${{ needs.verify.outputs.commit }}
+      NAME: studio-suite-${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Web files
+        id: build
+        run: |
+          npm install --global "$(node -p 'require("./package.json").packageManager')"
+          pnpm install --frozen-lockfile
+          pnpm build
+          mkdir release
+          tar --sort=name --owner=0 --group=0 --numeric-owner \
+            --mtime="@$(git log -1 --format=%ct "$COMMIT")" -C web/build -cf - . |
+            gzip -n > "release/$NAME-web.tar.gz"
+          web_sha256=$(sha256sum < "release/$NAME-web.tar.gz" | cut -d ' ' -f 1)
+          echo "web_sha256=$web_sha256" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: release-web
           path: release
           if-no-files-found: error
 
   publish:
     name: draft the release
-    needs: [verify, ci, build]
+    needs: [verify, ci, source, web]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
       id-token: write
       attestations: write
+    env:
+      NAME: studio-suite-${{ needs.verify.outputs.version }}
+      SOURCE_ARTIFACT: ${{ needs.source.outputs.artifact_id }}
+      SOURCE_SHA256: ${{ needs.source.outputs.source_sha256 }}
+      SBOM_SHA256: ${{ needs.source.outputs.sbom_sha256 }}
+      NOTES_SHA256: ${{ needs.source.outputs.notes_sha256 }}
+      WEB_ARTIFACT: ${{ needs.web.outputs.artifact_id }}
+      WEB_SHA256: ${{ needs.web.outputs.web_sha256 }}
     steps:
       # No checkout: this job must not run anything from the repository.
+      - name: Job outputs are well formed
+        run: |
+          for id in "$SOURCE_ARTIFACT" "$WEB_ARTIFACT"; do
+            if [[ ! $id =~ ^[1-9][0-9]{0,18}$ ]]; then
+              echo "::error::A job reported a malformed artifact ID."
+              exit 1
+            fi
+          done
+          for hash in "$SOURCE_SHA256" "$SBOM_SHA256" "$NOTES_SHA256" "$WEB_SHA256"; do
+            if [[ ! $hash =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::A job reported a malformed SHA-256."
+              exit 1
+            fi
+          done
+
+      # By ID: any job in this run could upload another artifact under the same name.
+      # merge-multiple puts the files directly in `path`; without it, v4 adds a folder.
       - uses: actions/download-artifact@v4
         with:
-          name: release
-          path: release
+          artifact-ids: ${{ needs.source.outputs.artifact_id }}
+          merge-multiple: true
+          path: download/source
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.web.outputs.artifact_id }}
+          merge-multiple: true
+          path: download/web
 
-      - name: Files match their checksums
-        working-directory: release/assets
-        run: sha256sum --check --strict SHA256SUMS
+      - name: Exactly the files the jobs reported
+        run: |
+          refuse() {
+            echo "::error::$1"
+            exit 1
+          }
+          # only DIRECTORY FILE...: every FILE is a regular file, and there is nothing else.
+          only() {
+            local directory=$1 file entries
+            shift
+            for file in "$@"; do
+              if [[ -L $directory/$file || ! -f $directory/$file ]]; then
+                refuse "$file is missing or is not a regular file."
+              fi
+            done
+            entries=$(find "$directory" -mindepth 1 -printf x)
+            if ((${#entries} != $#)); then
+              refuse "$directory holds something other than the expected files."
+            fi
+          }
+          # accept FILE SHA256
+          accept() {
+            local actual
+            actual=$(sha256sum < "$1" | cut -d ' ' -f 1)
+            if [[ $actual != "$2" ]]; then
+              refuse "$1 is not the file its job made."
+            fi
+            mv -- "$1" release/
+          }
+          only download/source "$NAME-source.tar.gz" "$NAME.spdx.json" notes.md
+          only download/web "$NAME-web.tar.gz"
+          mkdir release
+          accept "download/source/$NAME-source.tar.gz" "$SOURCE_SHA256"
+          accept "download/source/$NAME.spdx.json" "$SBOM_SHA256"
+          accept download/source/notes.md "$NOTES_SHA256"
+          accept "download/web/$NAME-web.tar.gz" "$WEB_SHA256"
+          cd release
+          sha256sum "$NAME-source.tar.gz" "$NAME-web.tar.gz" "$NAME.spdx.json" > SHA256SUMS
 
       - name: Attest where the files were built
         uses: actions/attest-build-provenance@v4
         with:
-          subject-path: release/assets/*
+          subject-path: |
+            release/${{ env.NAME }}-source.tar.gz
+            release/${{ env.NAME }}-web.tar.gz
+            release/${{ env.NAME }}.spdx.json
+            release/SHA256SUMS
 
+      # A re-run of this job alone does not verify the signature again, so check that nothing it
+      # relied on has changed.
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG_OBJECT: ${{ needs.verify.outputs.tag_object }}
+          SIGNERS_BLOB: ${{ needs.verify.outputs.signers_blob }}
         run: |
           existing=$(gh api --paginate "repos/$GH_REPO/releases" \
             --jq '.[] | select(.tag_name == env.TAG) | .html_url')
           if [[ -n $existing ]]; then
             echo "::error::$TAG already has a release, which was left unchanged: $existing"
+            exit 1
+          fi
+
+          signers=$(gh api "repos/$GH_REPO/contents/.github/allowed_signers?ref=refs/heads/main" \
+            --jq .sha)
+          if [[ $signers != "$SIGNERS_BLOB" ]]; then
+            echo "::error::The trusted keys on main changed after $TAG was verified. Choose" \
+              "'Re-run all jobs' to verify it again; 'Re-run failed jobs' is not enough."
             exit 1
           fi
 
@@ -201,4 +329,8 @@ jobs:
           if [[ $TAG == *-rc.* ]]; then
             options+=(--prerelease)
           fi
-          gh release create "$TAG" "${options[@]}" release/assets/*
+          gh release create "$TAG" "${options[@]}" \
+            "release/$NAME-source.tar.gz" \
+            "release/$NAME-web.tar.gz" \
+            "release/$NAME.spdx.json" \
+            release/SHA256SUMS
