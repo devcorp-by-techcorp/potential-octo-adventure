@@ -86,26 +86,30 @@ bodies, Cookie/Set-Cookie or CSRF headers. As with any cookie authentication,
 protect the frontend against script injection and restrict its hosting access.
 
 Login throttling is shared across replicas in `staff_login_limits`: atomic
-MongoDB counters permit, within a fixed 15-minute window, 20 attempts per client
-IP, 5 per normalized email from one IP and 50 per normalized email from all IPs.
-They are checked in that order and a refused attempt stops at the first limit it
-exceeds, so one blocked visitor cannot use up the email-wide limit and lock the
-owner out. Someone using many addresses can still reach 50 and block that email
-until the window ends. Attempts are counted before the password check, so
-parallel guesses are all counted. A correct password for an eligible account
-gives its own attempt back to all three counters (a refund that crosses a window
-boundary is lost); it does not reset earlier failures. Unknown and known emails
+MongoDB counters permit, within a fixed 15-minute window, 20 attempts per
+client IP, 5 per normalized email from one IP and 50 per normalized email from
+all IPs. They are checked in that order and a refused attempt stops at the
+first limit it exceeds, so one blocked visitor cannot use up the email-wide
+limit and lock the owner out. An "IP" here means an IPv4 address, or the /64
+network of an IPv6 address, because one IPv6 connection normally controls a
+whole /64. An IPv4-mapped IPv6 address counts as its IPv4 address. Invitation
+acceptance, recovery and enquiry limits group addresses the same way. Someone
+using many addresses or networks can still reach 50 and block that email until
+the window ends. Attempts are counted before the password check, so parallel
+guesses are all counted. A correct password for an eligible account gives its
+own attempt back to all three counters (the refund applies to the current
+window, so if the window turns during the check it can take 1 off a counter in
+the new window); it does not reset earlier failures. Unknown and known emails
 are limited identically. Counters contain hashed keys and a TTL expiry;
 application window keys stop expired counters from blocking new attempts even
-before TTL cleanup. IP limiting runs first, bounding creation of arbitrary email
-keys per source/window. A window boundary may allow consecutive bursts; 429
-responses provide `Retry-After`. Use ingress
-limits for network-wide abuse and request size limits. Uvicorn trusts only
-configured proxy addresses: set `FORWARDED_ALLOW_IPS` to your actual trusted
-proxy networks, never `*` on an internet-accessible service (see
-[proxy trust](deployment.md#proxy-trust)). Without that setup, users behind a
-proxy may share one IP budget. Authentication code does not read
-arbitrary forwarded headers itself.
+before TTL cleanup. IP limiting runs first, bounding creation of arbitrary
+email keys per source/window. A window boundary may allow consecutive bursts;
+429 responses provide `Retry-After`. Use ingress limits for network-wide abuse
+and request size limits. Uvicorn trusts only configured proxy addresses: set
+`FORWARDED_ALLOW_IPS` to your actual trusted proxy networks, never `*` on an
+internet-accessible service (see [proxy trust](deployment.md#proxy-trust)).
+Without that setup, users behind a proxy may share one IP budget.
+Authentication code does not read arbitrary forwarded headers itself.
 
 ## Supported deployment configurations
 

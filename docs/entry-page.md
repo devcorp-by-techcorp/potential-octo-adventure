@@ -100,7 +100,8 @@ reject replies generated against a conversation changed during the API call.
 Conversations contain personal information and are stored for at most one day
 with a MongoDB TTL index (physical deletion follows MongoDB's TTL sweep).
 The chat discloses OpenAI processing and storage. Rate limits bound calls per
-IP and conversation; the IP limiter is process-local. Use deployment-level
+IP and conversation; an IPv6 address counts as its /64 network, and an
+IPv4-mapped one as its IPv4 address. The IP limiter is process-local. Use deployment-level
 limits for multiple replicas. Behind Railway and Caddy, IP limits are shared
 between visitors until `TRUSTED_PROXY_RANGES` (web) and `FORWARDED_ALLOW_IPS`
 (backend) are set. The Railway ranges are still to be measured; see

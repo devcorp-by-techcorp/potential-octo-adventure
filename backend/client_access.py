@@ -27,6 +27,7 @@ from auth import (
     require_staff_write,
     throttle,
     verify_password,
+    visitor_address,
 )
 from config import get_settings
 from db import get_database
@@ -346,7 +347,7 @@ async def accept(body: AcceptBody, request: Request, response: Response):
         await throttle(
             database,
             "ip",
-            request.client.host if request.client else "unknown",
+            visitor_address(request),
             20,
             "client_login_limits",
         )

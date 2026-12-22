@@ -1,6 +1,7 @@
 """Staff identities and opaque, revocable MongoDB sessions. No public registration."""
 
 import hashlib
+import ipaddress
 import secrets
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -118,14 +119,34 @@ async def throttle(database, kind, value, limit, collection="staff_login_limits"
         )
 
 
+def visitor_address(request: Request) -> str:
+    """The address the limiters count a visitor by.
+
+    One IPv6 connection normally controls a whole /64, so IPv6 is counted by that network.
+    """
+    # Do not trust arbitrary X-Forwarded-For headers. Configure trusted proxies in Uvicorn.
+    if not request.client:
+        return "unknown"
+    host = request.client.host
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if address.version == 4:
+        return host
+    if address.ipv4_mapped:
+        return str(address.ipv4_mapped)
+    # The integer form leaves any zone id behind.
+    return str(ipaddress.ip_network((int(address), 64), strict=False))
+
+
 def sign_in_counters(request, email):
     """The (kind, value, limit) counters one sign-in attempt counts against, in check order.
 
     ``throttle`` raises at the first counter that is over, so a blocked visitor stops adding to
     the ones after it and cannot use up the email-wide limit to lock the owner out.
     """
-    # Do not trust arbitrary X-Forwarded-For headers. Configure trusted proxies in Uvicorn.
-    address = request.client.host if request.client else "unknown"
+    address = visitor_address(request)
     return (
         ("ip", address, ADDRESS_LIMIT),
         # An address holds no space, so the pair cannot be read two ways.
@@ -143,7 +164,9 @@ async def sign_in_budget(database, request, email, collection):
 async def refund_sign_in(database, request, email, collection):
     """Give back an attempt after a correct password.
 
-    Only existing counters above zero change; a refund that crosses into a new window is lost.
+    Only existing counters above zero change. The refund applies to the current window: if the
+    window turned since the attempt was counted, it takes 1 off a new-window counter that already
+    has attempts, and is otherwise lost.
     """
     bucket = window_bucket(now())
     for kind, value, _ in sign_in_counters(request, email):

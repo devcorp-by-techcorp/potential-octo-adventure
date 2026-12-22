@@ -164,13 +164,7 @@ async def test_throttle_and_window_recovery(client, staff, monkeypatch):
     assert "expires_at" in limits and EMAIL not in str(limits)
 
 
-async def test_ip_throttle_bounds_arbitrary_email_attempts(client, monkeypatch):
-    # Keep every attempt in one future window: wall-clock boundaries and Mongo
-    # TTL cleanup must not reset the bucket during this threshold assertion.
-    window = auth.WINDOW_SECONDS
-    timestamp = (int(auth.now().timestamp()) // window + 1) * window + window // 2
-    current = auth.datetime.fromtimestamp(timestamp, auth.UTC)
-    monkeypatch.setattr(auth, "now", lambda: current)
+async def test_ip_throttle_bounds_arbitrary_email_attempts(client, frozen_window):
     for index in range(20):
         response = await client.post(
             "/api/auth/login",
@@ -506,3 +500,67 @@ async def test_refund_never_creates_or_overdraws_a_counter(client, frozen_window
     await auth.refund_sign_in(*args)
     counters = await database.staff_login_limits.find({}).to_list(None)
     assert [counter["attempts"] for counter in counters] == [0, 0, 0]
+
+
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [
+        (None, "unknown"),
+        ("testclient", "testclient"),
+        ("203.0.113.9", "203.0.113.9"),
+        ("::ffff:203.0.113.9", "203.0.113.9"),
+        ("2001:db8:1:2:3:4:5:6", "2001:db8:1:2::/64"),
+        ("2001:DB8:0001:0002:0000:0000:0000:0001", "2001:db8:1:2::/64"),
+        ("fe80::1%eth0", "fe80::/64"),
+    ],
+)
+def test_visitor_address(host, expected):
+    scope = {"type": "http", "client": (host, 50000) if host else None}
+    assert auth.visitor_address(auth.Request(scope)) == expected
+
+
+async def test_one_ipv6_network_cannot_lock_the_owner_out(
+    client, staff, frozen_window, monkeypatch
+):
+    checks = 0
+    original = auth.verify_password
+
+    def counted(*args):
+        nonlocal checks
+        checks += 1
+        return original(*args)
+
+    monkeypatch.setattr(auth, "verify_password", counted)
+    statuses = [
+        (await sign_in(f"2001:db8:1:2::{index:x}", "incorrect")).status_code
+        for index in range(1, 11)
+        for _ in range(5)
+    ]
+    assert statuses == [401] * 5 + [429] * 45 and checks == 5
+    assert (await sign_in("203.0.113.2", PASSWORD)).status_code == 200
+
+
+async def test_ipv6_networks_are_limited_separately(client, staff, frozen_window):
+    for _ in range(5):
+        assert (await sign_in("2001:db8:1:2::1", "incorrect")).status_code == 401
+    assert (await sign_in("2001:db8:1:2::1", PASSWORD)).status_code == 429
+    assert (await sign_in("2001:db8:1:3::1", PASSWORD)).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "spellings",
+    [
+        (
+            "2001:db8:1:2::a",
+            "2001:DB8:0001:0002:0000:0000:0000:000A",
+            "2001:db8:1:2:0:0:0:a",
+        ),
+        ("::ffff:203.0.113.9", "203.0.113.9"),
+    ],
+)
+async def test_spellings_of_one_address_share_a_counter(client, staff, frozen_window, spellings):
+    for index in range(5):
+        address = spellings[index % len(spellings)]
+        assert (await sign_in(address, "incorrect")).status_code == 401
+    for address in spellings:
+        assert (await sign_in(address, PASSWORD)).status_code == 429
