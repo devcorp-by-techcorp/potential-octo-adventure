@@ -13,8 +13,11 @@ format. Nothing has been released yet.
 - Client invitations, giving a client access to their own enquiry.
 - App (web, iOS and Android code): sign-in for staff and clients against the real backend,
   sessions that survive a restart, and screens restricted by role. The iOS and Android builds
-  have not yet been tested on a device, and the studio and client screens still show sample data.
+  have not yet been tested on a device, and the public, studio and client screens still show
+  sample data.
 - Bookings API: page through bookings by last update or by scheduled date.
+- Releases are drafted only from a signed version tag that passes every check. See
+  [releasing](docs/releasing.md).
 
 ### Changed
 

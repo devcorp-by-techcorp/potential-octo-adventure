@@ -10,10 +10,20 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Called by release.yml, which passes the commit it verified. For other events the input is
+  # empty, and checkout uses the event's own commit.
+  workflow_call:
+    inputs:
+      commit:
+        description: Full ID of the commit to check
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+# In a release run, github.ref is the tag, so the group is never shared with a branch or a pull
+# request. release.yml runs one at a time per tag, so no second run can cancel this one.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -29,6 +39,8 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit }}
 
       - name: Start isolated MongoDB 7.0.16 replica set
         run: bash tests/start_mongodb.sh
@@ -65,6 +77,8 @@ jobs:
     # resolve all members (packages/* + web) from the root lockfile.
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit }}
 
       - name: Start isolated MongoDB 7.0.16 replica set
         run: bash backend/tests/start_mongodb.sh
@@ -149,6 +163,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -162,8 +178,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - name: Supervisor, protocol, isolation and gate negative tests
         run: python3 -B -m unittest discover -s scripts/autonomous/tests -v
+      - name: Release tag verification
+        run: bash scripts/tests/verify_release_tag_test.sh

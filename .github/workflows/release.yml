@@ -1,0 +1,204 @@
+# INFRA — Draft a GitHub release from a signed tag. See docs/releasing.md.
+#
+# GitHub runs this file as it stands at the tagged commit, so it only protects releases together
+# with a ruleset that stops anyone but the owner from creating v* tags.
+#
+# Only `publish` can write, and it runs nothing from the repository. Every job uses the commit
+# that `verify` proved. Caches are not used, so another workflow cannot supply release content.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+# One run per tag at a time. ci.yml's own group is named ci-<ref>, so the two never collide.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    # Adds pipefail to the default options.
+    shell: bash
+
+env:
+  # Scripts read the tag from here: an expression inside a script would be run as code.
+  TAG: ${{ github.ref_name }}
+
+jobs:
+  verify:
+    name: verify the tag
+    runs-on: ubuntu-24.04
+    outputs:
+      commit: ${{ steps.verified.outputs.commit }}
+      tag_object: ${{ steps.verified.outputs.tag_object }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Checkout can leave the tag pointing at its commit, without the signature.
+      - name: Fetch the real tag object and main
+        run: |
+          git fetch --no-tags origin \
+            "+refs/tags/$TAG:refs/tags/$TAG" \
+            "+refs/heads/main:refs/remotes/origin/main"
+          git checkout --detach "refs/tags/$TAG^{commit}"
+
+      # The trusted keys come from main, so a tag cannot bring its own.
+      - name: Signed by a listed key, on main
+        id: verified
+        run: |
+          git show refs/remotes/origin/main:.github/allowed_signers > "$RUNNER_TEMP/allowed_signers"
+          bash scripts/verify-release-tag.sh "$TAG" "$RUNNER_TEMP/allowed_signers"
+          commit=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          if [[ $(git rev-parse --verify "$GITHUB_SHA^{commit}") != "$commit" ]]; then
+            echo "::error::The tag moved after it was pushed."
+            exit 1
+          fi
+          {
+            echo "commit=$commit"
+            echo "tag_object=$(git rev-parse --verify "refs/tags/$TAG")"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Matches the versions and changelog
+        run: node scripts/check-release-version.mjs "$TAG"
+
+  ci:
+    name: ci
+    needs: verify
+    uses: ./.github/workflows/ci.yml
+    with:
+      commit: ${{ needs.verify.outputs.commit }}
+
+  build:
+    name: build the release files
+    needs: verify
+    runs-on: ubuntu-24.04
+    env:
+      COMMIT: ${{ needs.verify.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Source archive
+        run: |
+          mkdir -p release/assets
+          git archive --format=tar.gz --prefix="studio-suite-${TAG#v}/" \
+            --output="release/assets/studio-suite-${TAG#v}-source.tar.gz" "$COMMIT"
+
+      # Syft 1.58.0. It sees only the committed files, and has no network access.
+      - name: SPDX SBOM of the JavaScript and Python lockfiles
+        env:
+          SYFT_IMAGE: ghcr.io/anchore/syft@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03
+        run: |
+          sbom="release/assets/studio-suite-${TAG#v}.spdx.json"
+          mkdir "$RUNNER_TEMP/source"
+          tar -xzf "release/assets/studio-suite-${TAG#v}-source.tar.gz" -C "$RUNNER_TEMP/source" \
+            --strip-components=1
+          docker run --rm --network none --volume "$RUNNER_TEMP/source:/source:ro" \
+            --env SYFT_CHECK_FOR_APP_UPDATE=false "$SYFT_IMAGE" scan dir:/source \
+            --source-name studio-suite --source-version "${TAG#v}" --output spdx-json > "$sbom"
+          for type in npm pypi; do
+            jq --exit-status --arg prefix "pkg:$type/" \
+              'any(.packages[].externalRefs[]?; .referenceLocator | startswith($prefix))' "$sbom"
+          done
+
+      - name: Web files
+        run: |
+          npm install --global "$(node -p 'require("./package.json").packageManager')"
+          pnpm install --frozen-lockfile
+          pnpm build
+          tar --sort=name --owner=0 --group=0 --numeric-owner \
+            --mtime="@$(git log -1 --format=%ct "$COMMIT")" -C web/build -cf - . |
+            gzip -n > "release/assets/studio-suite-${TAG#v}-web.tar.gz"
+
+      # A release candidate uses the section of the version it leads to. Links to the
+      # documentation are relative in the changelog, which does not work on a release page.
+      - name: Release notes from the changelog
+        run: |
+          version=${TAG#v}
+          version=${version%%-*}
+          git show "$COMMIT:CHANGELOG.md" |
+            awk -v heading="## [$version]" '
+              /^## / { inside = index($0, heading) == 1; next }
+              inside { print }
+            ' |
+            sed "s|](docs/|]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$TAG/docs/|g" \
+            > release/notes.md
+          grep -q '[^[:space:]]' release/notes.md
+
+      - name: Checksums
+        working-directory: release/assets
+        run: |
+          sha256sum -- *.tar.gz *.spdx.json > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: release
+          if-no-files-found: error
+
+  publish:
+    name: draft the release
+    needs: [verify, ci, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      # No checkout: this job must not run anything from the repository.
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+
+      - name: Files match their checksums
+        working-directory: release/assets
+        run: sha256sum --check --strict SHA256SUMS
+
+      - name: Attest where the files were built
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: release/assets/*
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_OBJECT: ${{ needs.verify.outputs.tag_object }}
+        run: |
+          existing=$(gh api --paginate "repos/$GH_REPO/releases" \
+            --jq '.[] | select(.tag_name == env.TAG) | .html_url')
+          if [[ -n $existing ]]; then
+            echo "::error::$TAG already has a release, which was left unchanged: $existing"
+            exit 1
+          fi
+
+          current=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)
+          if [[ $current != "$TAG_OBJECT" ]]; then
+            echo "::error::$TAG now points to $current, not the verified $TAG_OBJECT."
+            exit 1
+          fi
+
+          options=(--draft --verify-tag --title "$TAG" --notes-file release/notes.md)
+          if [[ $TAG == *-rc.* ]]; then
+            options+=(--prerelease)
+          fi
+          gh release create "$TAG" "${options[@]}" release/assets/*

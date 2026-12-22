@@ -148,6 +148,8 @@ config paths, variables, staff provisioning, launch checks and rollback.
 The backend uses `/backend`; the web Docker build uses the repository root and
 builds `@is/tokens` before Vite. Caddy serves `web/build/` and reverse-proxies
 `/api` to the private backend, enabling staff authentication on one HTTPS origin.
+
+Releases come from signed tags: see [releasing](docs/releasing.md).
 Backend deployments use `/api/ready` (200 when MongoDB responds, otherwise 503);
 `/api/health` remains liveness. The web process uses `/healthz` for liveness.
 
