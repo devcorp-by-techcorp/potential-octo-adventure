@@ -78,6 +78,7 @@ overwrite working values by importing the empty environment templates.
 | backend | `MONGODB_DB_NAME` | Intended production database |
 | backend | `AUTH_ALLOWED_ORIGINS` | Exact web HTTPS origin, without a path |
 | backend | `CORS_ORIGINS` | Same exact web HTTPS origin |
+| backend | `PUBLIC_WEB_ORIGIN` | Same exact web HTTPS origin; needed to issue client invitations from the native app |
 | backend | `OPENAI_API_KEY` | Required for Luma; server only |
 | backend | `OPENAI_MODEL` | Optional; default `gpt-4.1-mini` |
 | web | `PORT` | `8080` |

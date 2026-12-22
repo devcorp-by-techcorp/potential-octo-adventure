@@ -27,6 +27,16 @@ accepted grants remain; an old link may consequently show invalid rather than
 its former status. All shown timestamps are labelled UTC. Preferred dates are
 calendar dates, displayed without timezone conversion.
 
+## Issuing from the native app
+
+The link's web address depends on how staff signed in. A browser (cookie)
+session uses its own verified `Origin`. A native app (bearer) session always
+uses `PUBLIC_WEB_ORIGIN`, whatever `Origin` it sends. Set it to the client web
+address: it must be one of `AUTH_ALLOWED_ORIGINS` (a trailing slash is dropped),
+otherwise the backend rejects its settings. While it is unset, native issuance
+returns 503 "Client invitations are not configured for the app yet." and no
+invitation is created or revoked.
+
 ## Client operation
 
 Open the original `/client/accept#<secret>` link. The frontend captures the

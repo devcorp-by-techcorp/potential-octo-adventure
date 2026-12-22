@@ -9,12 +9,14 @@ from httpx import ASGITransport, AsyncClient
 import auth
 import client_auth
 from clients import change_client
+from config import Settings, get_settings
 from db import get_database
 from public_content import DEFAULTS
 from server import create_app
 from staff import change_staff
 from tests.test_auth import EMAIL, ORIGIN, PASSWORD, login
 from tests.test_client_invitations import ACCEPT, CLIENT_PASSWORD, RECIPIENT, accept
+from tests.test_client_invitations import ISSUE as INVITE_PATH
 from tests.test_client_invitations import issue as issue_invite
 from tests.test_client_invitations import setup as invitation_setup  # noqa: F401
 from tests.test_studio_enquiries import record
@@ -418,3 +420,107 @@ async def test_invitation_accept_with_cookie_and_authorization_header_is_refused
         json={"token": token, "password": CLIENT_PASSWORD},
     )
     assert refused.status_code == 401
+
+
+APP_WEB = "https://app.example.test"
+NOT_CONFIGURED = "Client invitations are not configured for the app yet."
+
+
+def web_origin(monkeypatch, value):
+    """Allow both web origins, then set or unset PUBLIC_WEB_ORIGIN."""
+    monkeypatch.setenv("AUTH_ALLOWED_ORIGINS", f"{ORIGIN},{APP_WEB}")
+    if value is None:
+        monkeypatch.delenv("PUBLIC_WEB_ORIGIN", raising=False)
+    else:
+        monkeypatch.setenv("PUBLIC_WEB_ORIGIN", value)
+    get_settings.cache_clear()
+
+
+async def invitation_state():
+    database = get_database()
+    return [
+        await database[name].find({}).sort("_id", 1).to_list(length=None)
+        for name in ("client_invitations", "client_invitation_heads")
+    ]
+
+
+async def pending_ids():
+    cursor = get_database().client_invitations.find({"status": "pending"})
+    return [item["_id"] for item in await cursor.to_list(length=None)]
+
+
+async def native_token(client):
+    """Drop the setup fixture's cookie, as a native app holds only a bearer token."""
+    client.cookies.clear()
+    return await issue(client)
+
+
+async def test_bearer_invitation_links_to_configured_web_origin(
+    client, invitation_setup, monkeypatch  # noqa: F811
+):
+    web_origin(monkeypatch, ORIGIN)
+    token = await native_token(client)
+    response = await client.post(INVITE_PATH, headers=bearer(token), json={})
+    assert "origin" not in response.request.headers
+    assert response.status_code == 200, response.text
+    assert response.json()["link"].startswith(ORIGIN + "/client/accept#")
+
+
+@pytest.mark.parametrize("sent", [ORIGIN, "https://attacker.example"])
+async def test_bearer_invitation_ignores_sent_origin(
+    client, invitation_setup, monkeypatch, sent  # noqa: F811
+):
+    web_origin(monkeypatch, APP_WEB)
+    token = await native_token(client)
+    response = await client.post(INVITE_PATH, headers={**bearer(token), "Origin": sent}, json={})
+    assert response.status_code == 200, response.text
+    assert response.json()["link"].startswith(APP_WEB + "/client/accept#")
+
+
+@pytest.mark.parametrize("extra", [{}, {"Origin": ORIGIN}])
+async def test_bearer_invitation_unconfigured_changes_nothing(
+    client, invitation_setup, monkeypatch, extra  # noqa: F811
+):
+    web_origin(monkeypatch, None)
+    first, _ = await issue_invite(client, invitation_setup)
+    before = await invitation_state()
+    token = await native_token(client)
+    response = await client.post(INVITE_PATH, headers={**bearer(token), **extra}, json={})
+    assert response.status_code == 503
+    assert response.json()["detail"] == NOT_CONFIGURED
+    assert await pending_ids() == [first["id"]]
+    assert await invitation_state() == before
+
+
+@pytest.mark.parametrize("configured", [None, APP_WEB])
+async def test_cookie_invitation_keeps_its_own_origin(
+    client, invitation_setup, monkeypatch, configured  # noqa: F811
+):
+    web_origin(monkeypatch, configured)
+    item, _ = await issue_invite(client, invitation_setup)
+    assert item["link"].startswith(ORIGIN + "/client/accept#")
+
+
+@pytest.mark.parametrize("headers", [{}, bearer("not-a-session")])
+async def test_unauthenticated_invitation_is_refused_before_configuration(
+    client, monkeypatch, headers
+):
+    web_origin(monkeypatch, None)
+    response = await client.post(INVITE_PATH, headers=headers, json={})
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [(APP_WEB, APP_WEB), (f" {APP_WEB}/ ", APP_WEB), (None, None), ("", None)],
+)
+def test_public_web_origin_accepted(monkeypatch, value, expected):
+    web_origin(monkeypatch, value)
+    assert Settings().public_web_origin == expected
+
+
+@pytest.mark.parametrize("value", ["https://unlisted.example.test", APP_WEB + "/client"])
+def test_public_web_origin_must_be_an_allowed_origin(monkeypatch, value):
+    web_origin(monkeypatch, value)
+    with pytest.raises(ValueError, match="PUBLIC_WEB_ORIGIN"):
+        Settings()

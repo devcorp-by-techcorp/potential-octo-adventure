@@ -200,6 +200,20 @@ def invitation_public(item):
     }
 
 
+def invitation_origin(request: Request) -> str:
+    """Web origin for an invitation link, chosen by the transport staff signed in with.
+
+    Cookie writes have already had their Origin verified. Bearer clients are not
+    browsers, so any Origin they send is ignored in favour of PUBLIC_WEB_ORIGIN.
+    """
+    if request.state.staff_transport == "cookie":
+        return request.headers["origin"]
+    origin = get_settings().public_web_origin
+    if not origin:
+        raise HTTPException(503, "Client invitations are not configured for the app yet.")
+    return origin
+
+
 @router.post("/studio/enquiries/{enquiry_id}/client-invitations", response_model=IssuedInvitation)
 async def issue(
     enquiry_id: UUID,
@@ -207,6 +221,8 @@ async def issue(
     request: Request,
     identity: Annotated[dict, Depends(require_staff_write)],
 ):
+    # Resolved first: a link that cannot be built must not revoke the pending one.
+    origin = invitation_origin(request)
     token = secrets.token_urlsafe(32)
     invitation_id = str(uuid4())
     with database_errors():
@@ -252,10 +268,7 @@ async def issue(
 
         item = await transaction(database, write)
     # Only the issuing response contains the bearer secret; never a status API.
-    return {
-        **invitation_public(item),
-        "link": request.headers["origin"] + "/client/accept#" + token,
-    }
+    return {**invitation_public(item), "link": origin + "/client/accept#" + token}
 
 
 @router.get("/studio/enquiries/{enquiry_id}/client-invitations", response_model=InvitationPage)
