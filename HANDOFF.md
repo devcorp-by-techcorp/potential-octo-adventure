@@ -11,6 +11,9 @@ Step 2 Tasks 1–2 merged with PR #11. Tasks 3–11 are built on branch `claude/
 requirements), then `docs/development/workplan-2026-12-04.md`; both supersede the state notes
 below where they differ.
 
+**Owner decision, 22 December 2026:** work on the older `studio-suite_v2` repository has stopped.
+All work goes forward from this repository only.
+
 **Resolved:** the intermittent `auth.js` double-submit failure on `main` (November) was fixed in
 PR #9: the test-only session count now excludes expired sessions, which MongoDB's TTL sweep
 deletes mid-run.
@@ -198,13 +201,10 @@ session-state 18, query 209, auth 104, screens 125 clean, kids 88, studio 70, st
 
 ### Open items, in priority order
 
-1. **Fold in the sign-out fix from the Codex review of PR #7.** `AppShell.tsx` `leave` (side rail
-   and More sheet) must await `signOut()` before navigating, and sign-in must be refused while a
-   sign-out is pending. Details on the Codex thread on PR #7. Add a browser check.
-2. **Finish step 2: enquiries, bookings and contacts.** Tasks 1–11 are built. Task 12 (the step-1
+1. **Finish step 2: enquiries, bookings and contacts.** Tasks 1–11 are built. Task 12 (the step-1
    leftovers) and the final whole-branch review remain, on branch `claude/step2-tasks-3-11`. See
    `docs/development/workstream-2026-12-05-step2.md`.
-3. **Deploy the gallery media Worker** (`infra/media-worker`; steps in its README). Done: the
+2. **Deploy the gallery media Worker** (`infra/media-worker`; steps in its README). Done: the
    `illuminatemygallery.com.au` zone is active on the owner's Cloudflare account; the Worker is
    configured for `media.illuminatemygallery.com.au`; the originals bucket's CORS origin is
    `https://illuminatemygallery.com.au`; the caching decision is made (token checked on every
@@ -216,11 +216,11 @@ session-state 18, query 209, auth 104, screens 125 clean, kids 88, studio 70, st
    One deliberate change from the owner's brief: viewers get `Cache-Control: private, no-cache`
    (browser must revalidate through the token check); the year-long immutable header stays on the
    edge copy only. Revocation and takedown steps are in the Worker README.
-4. **Native verification has never been run.** No simulator or device is available in the cloud.
+3. **Native verification has never been run.** No simulator or device is available in the cloud.
    The manual checklist in `test_reports/2026-11-15-app-foundation.md`, including the
    corrupt-stored-session step, and the step 2 steps in `docs/app-local-development.md` must pass
    on a real device or simulator before any native release.
-5. **Owner decisions still open:** whether to remove now-public items (Railway preview hostname,
+4. **Owner decisions still open:** whether to remove now-public items (Railway preview hostname,
    staff-style `@illuminatestudios.com.au` addresses, seeded demo emails, test reports); whether
    to add the Claude Design handoff bundle and chat transcripts to the repo; whether to keep
    Prints in the client portal's phone "More" menu; the wage cash-flow patch

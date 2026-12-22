@@ -1,6 +1,6 @@
 # Workstream: step 2, Tasks 3–11 (opened 5 December 2026)
 
-This is the working document for the branch **`claude/step2-tasks-3-11`** and its draft PR. The
+This is the working document for the branch **`claude/step2-tasks-3-11`** and PR #14. The
 build continues **step 2: enquiries, bookings and contacts on real data**, from Task 3.
 
 Read these in order before any work:
@@ -59,7 +59,7 @@ After Task 12:
 - post the consolidated trimmed list on the PR;
 - run the final whole-branch review on the most capable model available, one fix wave, then a
   scoped re-review;
-- the PR stays a **draft** for the owner to review and merge.
+- the owner reviews and merges PR #14.
 
 **Done means:** the step-1 leftovers in Task 12 are closed, and all six step-2 surfaces (public enquiry sheet, Inquiries, Bookings, Shoot
 Tracker, Contacts, Dashboard) run on real backend data on desktop web and at phone width; every
@@ -223,7 +223,7 @@ node scripts/check-design.mjs
   hard-coded hex or font families; 44×44 minimum touch targets at phone width; set `aria-checked`
   directly on checkboxes.
 - Never commit secrets; the repo is public.
-- Draft PR only; never approve or merge. Use `gh api` REST (GraphQL porcelain such as `gh pr` fails).
+- Never approve or merge the PR; the owner does that. Use `gh api` REST (GraphQL porcelain such as `gh pr` fails).
 - `ruff check` enforces 100-character lines; don't run `ruff format` across the repo.
 
 ## Owner decisions open

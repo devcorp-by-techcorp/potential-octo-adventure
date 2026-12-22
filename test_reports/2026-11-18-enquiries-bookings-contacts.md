@@ -39,8 +39,9 @@ Steps 1 and 2 also check that the phone's JavaScript engine supports the Melbour
 
 ## Verification commands and results
 
-Run at commit `ad75fea`, which holds all the code in this report. Later commits from Task 11 change
-only documents. The database was MongoDB 7.0.16, a single-node replica set named `phase3`.
+Run at commit `ad75fea`. The only later code change in Task 11 deletes two unused sample lists
+(`INQUIRIES` and `KPIS`). After it, the typecheck and the `finance.js`, `screens.js` and `kids.js`
+suites were run again, with the same results; the other checks were not. The database was MongoDB 7.0.16, a single-node replica set named `phase3`.
 
 | Check | Result |
 | --- | --- |
@@ -88,8 +89,8 @@ Two things to know:
   and 3.
 
 Task 11 removed what nothing reads any more: `inquiries` and `newInquiryCount` from
-`src/state/records.tsx`, and the three sample enquiries (`INQUIRIES_FULL`, with their `Inquiry`
-type) from `src/data/seed.ts`.
+`src/state/records.tsx`; and, from `src/data/seed.ts`, the sample enquiries (`INQUIRIES_FULL`, with
+their `Inquiry` type, and the shorter `INQUIRIES`) and the old sample dashboard figures (`KPIS`).
 
 ## Review Focus coverage
 
@@ -222,6 +223,8 @@ PR #14. The consolidated list is posted on the PR after Task 12.
   figures can be slightly older or newer.
 - **Native reconnect:** the phone app does not notice the network coming back (no NetInfo). It
   refreshes when it returns to the foreground.
+- **No request timeout:** the app waits for as long as a request hangs. On a phone, the booking
+  sheet's Close button stays blocked until that request ends.
 - **Web portal revoke button:** see the open items in `docs/development/app-work-plan.md`.
 
 ## Not covered

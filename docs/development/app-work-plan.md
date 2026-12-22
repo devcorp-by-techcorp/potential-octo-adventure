@@ -79,8 +79,8 @@ starts.
 - **The web portal's "Revoke this accepted access" button does not work.** It calls
   `DELETE /api/studio/client-access/{id}`, which the backend does not have
   (`web/src/pages/StudioInvitations.jsx`). The client keeps their access. "Revoke access" in the
-  app's Contacts screen does work. Draft PR #15 removes the broken web button; it is still on this
-  branch.
+  app's Contacts screen does work, but the app is not merged or deployed yet. Draft PR #15 removes
+  the broken web button. The button is still there on this branch and on `main`.
 - **The phone app does not notice the network coming back.** It has no network detection (NetInfo),
   so lists refresh only when the app returns to the foreground.
 - **Trimmed features.** The starting list is the "Deferred, recorded as trimmed" table in

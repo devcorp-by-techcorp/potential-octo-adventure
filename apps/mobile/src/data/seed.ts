@@ -57,19 +57,6 @@ export const BOOKINGS: Booking[] = [
   { id: "b6", clientName: "Holloway · Beatrice", eventType: "Family", date: "2026-05-24", time: "4:30 PM – 6:00 PM", venue: "Carlton Gardens", phase: 5, status: "confirmed", value: 3200, pkg: "Essentials", bookedBy: "Victoria Caine · Studio Director", notes: "Extended family of 12, two toddlers. Short and playful. Dog joins for final frames." },
 ];
 
-export const INQUIRIES = [
-  { name: "Astrid Lindqvist", type: "Wedding", message: "Considering Signature or Atelier for a 150-guest wedding at Mona Farm. Could we arrange a call?" },
-  { name: "Nile Bashir", type: "Editorial", message: "Looking for a fine-art editorial session for a magazine feature." },
-  { name: "Priya Rajaram", type: "Wedding", message: "Three-day wedding at Stamford Plaza. Interested in Atelier with travel." },
-];
-
-export const KPIS = [
-  { label: "Upcoming shoots", value: "6", delta: "2 this week", tone: "muted" as const },
-  { label: "New inquiries", value: "3", delta: "+2 today", tone: "success" as const },
-  { label: "Awaiting deposit", value: "2", delta: "AUD 4,560 held", tone: "warning" as const },
-  { label: "Revenue · May", value: "24.6k", delta: "AUD · +18%", tone: "success" as const },
-];
-
 // ── Client portal: correspondence, filed documents, print collection ──
 export interface InboxItem {
   id: string; title: string; from: string; sentAt: string;
