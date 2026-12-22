@@ -25,6 +25,7 @@ from starlette.middleware.cors import CORSMiddleware  # noqa: E402
 from starlette.responses import JSONResponse  # noqa: E402
 
 from account_sessions import router as account_sessions_router  # noqa: E402
+from auth import challenge_bearer  # noqa: E402
 from auth import router as auth_router  # noqa: E402
 from booking_drafts import router as booking_drafts_router  # noqa: E402
 from booking_resources import router as resources_router  # noqa: E402
@@ -103,6 +104,7 @@ def create_app() -> FastAPI:
         response = await call_next(request)
         if request.url.path.startswith(("/api/auth/", "/api/studio/", "/api/client/")):
             response.headers["Cache-Control"] = "no-store"
+        challenge_bearer(request, response)
         return response
 
     @app.get("/api/health")
