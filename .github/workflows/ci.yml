@@ -78,6 +78,11 @@ jobs:
           node-version: "22"
           cache: pnpm
 
+      - name: Release versions agree
+        run: |
+          node --test scripts/check-release-version.test.mjs
+          node scripts/check-release-version.mjs
+
       - name: Install dependencies (workspace, frozen lockfile)
         run: pnpm install --frozen-lockfile
 
