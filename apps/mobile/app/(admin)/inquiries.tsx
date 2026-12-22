@@ -8,7 +8,8 @@
  *
  * The detail (plan Task 6) shows every enquiry field, saves triage (the internal status and a
  * private note) against the revision the draft started from, reconciles a stale save (409) with
- * ReconcilePanel, and creates or opens the enquiry's planning booking.
+ * ReconcilePanel, and creates or opens the enquiry's planning booking. Unsaved triage changes keep
+ * their enquiry open until they are saved, discarded or reconciled.
  *
  * Trimmed in step 2: the six-state enquiry machine's labels, tones and chips in the list, and the
  * "N tentative requests" wording (Task 5); the six-state transitions, audit trail, "Client sees",
@@ -68,7 +69,6 @@ export default function Inquiries() {
   const [view, setView] = React.useState<ListView>({ query: "", offset: 0 });
   const [draft, setDraft] = React.useState("");
   const [chosen, setChosen] = React.useState<string | null>(linked ?? null);
-  React.useEffect(() => { if (linked) setChosen(linked); }, [linked]);
 
   // The search applies once typing pauses. Blank words are no search (the backend refuses them).
   React.useEffect(() => {
@@ -133,6 +133,21 @@ export default function Inquiries() {
   };
 
   const openId = chosen ?? (twoPanel ? rows[0]?.id ?? null : null);
+
+  // Unsaved triage changes are never dropped silently: opening another enquiry or going back waits
+  // until they are saved or discarded. While they are open the shown enquiry is pinned, so a search,
+  // filter or refetched list cannot swap it out from under them.
+  const [dirty, setDirty] = React.useState(false);
+  const [leaveRefused, setLeaveRefused] = React.useState(false);
+  React.useEffect(() => { if (!dirty) setLeaveRefused(false); else if (!chosen && openId) setChosen(openId); }, [dirty]);
+  const open = (id: string | null) => {
+    if (dirty && id !== openId) { setLeaveRefused(true); return; }
+    setChosen(id);
+  };
+  // An ?inquiry= link opens its enquiry, under the same rule.
+  React.useEffect(() => { if (linked) open(linked); }, [linked]);
+  const leaveNotice = leaveRefused ? <Body size={12.5} style={{ color: theme.status.warning }}>Save, discard or reconcile your changes first.</Body> : null;
+
   const counts = report.data ? `${report.data.new_enquiries} new of ${report.data.enquiries}` : "Inquiries";
   const unfiltered = firstPage && !searching && !status;
 
@@ -180,7 +195,7 @@ export default function Inquiries() {
         ) : null}
         {rows.map((r) => (
           <EnquiryRow key={r.id} row={r} open={!selecting && openId === r.id} selecting={selecting} checked={picked.has(r.id)}
-            full={picked.size >= BULK_LIMIT} onPress={() => (selecting ? toggle(r) : setChosen(r.id))} />
+            full={picked.size >= BULK_LIMIT} onPress={() => (selecting ? toggle(r) : open(r.id))} />
         ))}
         {active.isSuccess && !rows.length ? (
           <Card style={{ padding: 36, alignItems: "center", gap: 6 }}>
@@ -198,7 +213,9 @@ export default function Inquiries() {
     </View>
   );
 
-  const reader = openId ? <EnquiryReader key={openId} id={openId} twoPanel={twoPanel} onBack={() => setChosen(null)} /> : null;
+  const reader = openId ? (
+    <EnquiryReader key={openId} id={openId} twoPanel={twoPanel} onBack={() => open(null)} notice={leaveNotice} onDirtyChange={setDirty} />
+  ) : null;
 
   return (
     <ScrollView contentContainerStyle={{ padding: gutter, gap: space.s5 }}>
@@ -317,7 +334,9 @@ function BulkOutcomes({ outcome, onDismiss }: { outcome: Outcome; onDismiss: () 
  * The enquiry from the backend, its triage (internal status and private note, saved against the
  * revision the draft started from) and its planning booking.
  */
-function EnquiryReader({ id, twoPanel, onBack }: { id: string; twoPanel: boolean; onBack: () => void }) {
+function EnquiryReader({ id, twoPanel, onBack, notice, onDirtyChange }: {
+  id: string; twoPanel: boolean; onBack: () => void; notice?: React.ReactNode; onDirtyChange?: (dirty: boolean) => void;
+}) {
   const { theme } = useTokens();
   const { fs } = useResponsive();
   const { api } = useSession();
@@ -341,6 +360,7 @@ function EnquiryReader({ id, twoPanel, onBack }: { id: string; twoPanel: boolean
           <Text style={{ fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 1.4, fontSize: 11, color: theme.ink.secondary }}>All inquiries</Text>
         </Pressable>
       ) : null}
+      {notice ? <View accessibilityRole="alert">{notice}</View> : null}
       {q.isPending ? <Loading label="Loading enquiry" /> : null}
       {q.isError && !e ? <LoadError error={q.error} onRetry={() => { q.refetch(); }} busy={q.isFetching} retryLabel="Try again" /> : null}
       {e ? (
@@ -370,7 +390,7 @@ function EnquiryReader({ id, twoPanel, onBack }: { id: string; twoPanel: boolean
               </>
             ) : null}
           </Card>
-          <Triage id={id} saved={e} reload={q.refetch} />
+          <Triage id={id} saved={e} reload={q.refetch} onDirtyChange={onDirtyChange} />
           <PlanningBooking enquiryId={id} />
         </>
       ) : null}
@@ -388,8 +408,15 @@ interface Conflict { loading: boolean; failed: unknown }
  * started from (`expected_revision`). Fresh data from the backend replaces the form only while it
  * holds no unsaved change. A 409 keeps the draft and shows the reconcile panel; a failed save keeps
  * the draft and says why, and "Changes saved." shows only once the backend has saved it.
+ * `onDirtyChange` hears whether it holds unsaved changes (or a conflict being reconciled), so the
+ * screen can refuse to switch away from them.
  */
-function Triage({ id, saved, reload }: { id: string; saved: EnquiryDetail; reload: () => Promise<{ isError: boolean; error: unknown }> }) {
+function Triage({ id, saved, reload, onDirtyChange }: {
+  id: string;
+  saved: EnquiryDetail;
+  reload: () => Promise<{ isError: boolean; error: unknown }>;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const { theme, radius } = useTokens();
   const { api } = useSession();
   const [base, setBase] = React.useState<TriageBase>(saved);
@@ -451,6 +478,15 @@ function Triage({ id, saved, reload }: { id: string; saved: EnquiryDetail; reloa
     setBase(saved); setConflict(null); setNotice(null);
   };
   const takeSaved = () => { setBase(saved); setDraft({ status: saved.studio_status, note: saved.studio_note }); setConflict(null); setNotice(null); };
+  // Back to the saved values, and out of any conflict (also the way out while reloading it keeps
+  // failing). Never step back: right after a save the cached copy can still be the older revision.
+  const discard = () => {
+    const latest = saved.studio_revision >= base.studio_revision ? saved : base;
+    setBase(latest); setDraft({ status: latest.studio_status, note: latest.studio_note }); setConflict(null); setNotice(null);
+  };
+  const blocked = !clean || !!conflict;
+  React.useEffect(() => { onDirtyChange?.(blocked); }, [blocked, onDirtyChange]);
+  React.useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const legacy = !Object.prototype.hasOwnProperty.call(TRIAGE_LABELS, draft.status);
 
   return (
@@ -479,11 +515,14 @@ function Triage({ id, saved, reload }: { id: string; saved: EnquiryDetail; reloa
         </View>
       ) : null}
       {conflict ? (
-        <ReconcilePanel busy={conflict.loading} onKeepDraft={keepDraft} onUseSaved={takeSaved} onRetry={loadLatest}
+        <ReconcilePanel busy={conflict.loading} onKeepDraft={keepDraft} onUseSaved={takeSaved} onRetry={loadLatest} onDiscard={discard}
           loadError={conflict.failed ? enquiriesLoadMessage(conflict.failed) : undefined}
           savedSummary={conflict.loading ? "Loading the saved version…" : savedSummary(saved)} />
       ) : null}
-      <Button label="Save changes" onPress={submit} busy={busy} disabled={!changes || !!conflict} />
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        <Button label="Save changes" onPress={submit} busy={busy} disabled={!changes || !!conflict} />
+        {changes && !conflict ? <Button label="Discard changes" variant="ghost" onPress={discard} disabled={busy} /> : null}
+      </View>
     </Card>
   );
 }

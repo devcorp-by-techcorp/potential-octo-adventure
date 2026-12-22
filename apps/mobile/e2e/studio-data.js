@@ -1,7 +1,7 @@
 // Studio data: the step-2 studio screens on real backend data, at phone and desktop widths.
 // Sections so far: Contacts (Task 9); the Inquiries list, search, bulk triage and the new-enquiry
 // count (Task 5); the inquiry detail: triage save, conflict reconcile, a dropped save and the
-// planning booking (Task 6); the Bookings list and detail: paging, filter, edits, stage moves and a
+// planning booking (Task 6) and unsaved drafts (R6); the Bookings list and detail: paging, filter, edits, stage moves and a
 // Los Angeles viewer (Task 7); the Shoot Tracker: phases from booking state and its moves (Task 8).
 // Later tasks add their screens. Every section starts from `reset` and
 // seeds what it reads through `seed`; the Inquiries sections also sign in from a fresh browser context.
@@ -859,6 +859,133 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         ok(T('inquiry fresh data and the draft: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
         await c.close();
       }
+    });
+
+    await section('Inquiry unsaved draft', async () => {
+      // An unsaved note is never dropped by a switch: a clicked row, a search, a refetched list or
+      // the phone's "All inquiries" (review finding R6). Each case has a fresh page. An ?inquiry=
+      // link is not driven here: a popstate to one rebuilds the whole screen.
+      const NOTICE = 'Save, discard or reconcile your changes first.';
+      const UNSAVED = 'Unsaved words';
+      const discardBtn = (p) => p.getByRole('button', { name: 'Discard changes', exact: true });
+      const backBtn = (p) => p.getByRole('button', { name: 'All inquiries', exact: true });
+      const row = (p, name) => p.getByRole('button', { name: new RegExp(`^${name}, `) });
+      // Which enquiry the reader shows, by its email (the list shows none).
+      const shows = async (p, email) => (await bodyText(p)).includes(email);
+      const waitShows = async (p, email) => { for (let i = 0; i < 80 && !(await shows(p, email)); i++) await p.waitForTimeout(100); return shows(p, email); };
+      // Room for a debounced search and the reader that would replace this one.
+      const settle = (p) => p.waitForTimeout(1200);
+      const ANN = 'enquiry1@example.test';
+      const BEA = 'enquiry2@example.test';
+      const draftCase = async (how, run) => {
+        const { c, p, e, go } = await fresh();
+        try {
+          await reset(backend);
+          const seeded = await seed(backend, { enquiries: [{ name: 'Older Ann', preferred_date: '2027-05-01' }, { name: 'Newest Bea', preferred_date: '2027-05-02' }] });
+          await signInStaff(p, base);
+          await go('/inquiries');
+          if (w < 900) await row(p, 'Newest Bea').click();
+          await noteBox(p).waitFor({ timeout: 10000 });
+          await waitShows(p, BEA);
+          await noteBox(p).fill(UNSAVED);
+          await run({ p, seeded });
+        } catch (err) {
+          res.push(`FAIL  [${sn}] unsaved draft, ${how} ABORTED: ${String(err).split('\n').slice(0, 3).join(' | ').slice(0, 400)}`);
+        } finally {
+          ok(T(`unsaved draft, ${how}: no runtime errors`), e.length === 0, e.slice(0, 3).join(' || '));
+          await c.close();
+        }
+      };
+      const kept = async (p, how) => {
+        const value = (await noteBox(p).count()) ? await noteBox(p).inputValue() : '(no note box)';
+        ok(T(`${how} keeps the unsaved note`), value === UNSAVED && (await shows(p, BEA)), JSON.stringify(value));
+      };
+      const noticeGone = async (p) => { for (let i = 0; i < 30 && (await bodyText(p)).includes(NOTICE); i++) await p.waitForTimeout(100); return !(await bodyText(p)).includes(NOTICE); };
+      const refused = async (p, how) => ok(T(`${how}: a refused switch says why`), (await bodyText(p)).includes(NOTICE), (await bodyText(p)).slice(0, 600));
+
+      if (w < 900) {
+        await draftCase('"All inquiries"', async ({ p }) => {
+          await backBtn(p).click();
+          await settle(p);
+          await kept(p, '"All inquiries"');
+          await refused(p, '"All inquiries"');
+          ok(T('"Discard changes" is at least 44×44'), await big(discardBtn(p)));
+          await discardBtn(p).click();
+          ok(T('"Discard changes" restores the saved note and clears the notice'), (await noteBox(p).inputValue()) === '' && (await noticeGone(p)) && (await discardBtn(p).count()) === 0);
+          await backBtn(p).click();
+          await row(p, 'Older Ann').click();
+          ok(T('after discarding, "All inquiries" goes back and another enquiry opens'), await waitShows(p, ANN));
+        });
+        return;
+      }
+
+      await draftCase('a clicked row', async ({ p }) => {
+        await row(p, 'Older Ann').click();
+        await settle(p);
+        await kept(p, 'clicking another enquiry');
+        await refused(p, 'clicking another enquiry');
+        await radio(p, 'Archived').click();
+        await discardBtn(p).click();
+        ok(T('"Discard changes" restores the saved note and status'), (await noteBox(p).inputValue()) === '' && (await radio(p, 'New').getAttribute('aria-checked')) === 'true' && (await disabled(saveBtn(p))));
+        ok(T('"Discard changes" leaves no notice and no discard button'), (await noticeGone(p)) && (await discardBtn(p).count()) === 0);
+        await row(p, 'Older Ann').click();
+        ok(T('after discarding, another enquiry opens'), await waitShows(p, ANN));
+      });
+
+      await draftCase('a save', async ({ p }) => {
+        await saveBtn(p).click();
+        await waitText(p, /Changes saved\./);
+        await row(p, 'Older Ann').click();
+        ok(T('after saving, another enquiry opens'), await waitShows(p, ANN));
+      });
+
+      await draftCase('a search', async ({ p }) => {
+        await p.getByRole('textbox', { name: 'Search enquiries' }).fill('Older');
+        for (let i = 0; i < 80 && (await row(p, 'Newest Bea').count()); i++) await p.waitForTimeout(100);
+        await settle(p);
+        ok(T('the search lists only the older enquiry'), (await row(p, 'Older Ann').count()) === 1 && (await row(p, 'Newest Bea').count()) === 0);
+        await kept(p, 'a search');
+      });
+
+      await draftCase('a refetched list', async ({ p }) => {
+        await seed(backend, { enquiries: [{ name: 'Later Cy', preferred_date: '2027-05-03' }] });
+        // A bulk triage of the other enquiry refetches the list, which now leads with the new one.
+        await p.getByRole('button', { name: 'Select', exact: true }).click();
+        await p.getByRole('checkbox', { name: 'Select Older Ann' }).click();
+        await p.getByRole('radio', { name: 'In review', exact: true }).click();
+        await p.getByRole('button', { name: 'Apply', exact: true }).click();
+        await row(p, 'Later Cy').waitFor({ timeout: 10000 });
+        await settle(p);
+        await kept(p, 'a refetched list');
+      });
+
+      await draftCase('an open conflict', async ({ p, seeded }) => {
+        await staff('PATCH', `/api/studio/enquiries/${seeded.enquiries[1].id}`, { expected_revision: 0, studio_note: 'Colleague note' });
+        await saveBtn(p).click();
+        await waitText(p, /This changed\. Review the latest version\./);
+        // Undone by hand there is nothing to save, but the conflict is still to be reconciled.
+        await noteBox(p).fill('');
+        await row(p, 'Older Ann').click();
+        await settle(p);
+        ok(T('an open conflict refuses a switch'), (await shows(p, BEA)) && (await bodyText(p)).includes(NOTICE));
+        await p.getByRole('button', { name: USE_SAVED }).click();
+        await row(p, 'Older Ann').click();
+        ok(T('after reconciling, another enquiry opens'), await waitShows(p, ANN));
+      });
+
+      await draftCase('a conflict whose reload fails', async ({ p, seeded }) => {
+        const id = seeded.enquiries[1].id;
+        await staff('PATCH', `/api/studio/enquiries/${id}`, { expected_revision: 0, studio_note: 'Colleague note' });
+        await p.route((url) => new URL(url).pathname === `/api/studio/enquiries/${id}`, (route) => (route.request().method() === 'GET'
+          ? route.fulfill({ status: 503, json: { detail: 'Studio access is temporarily unavailable. Please try again.' } })
+          : route.continue()));
+        await saveBtn(p).click();
+        const drop = p.getByRole('button', { name: 'Discard my draft', exact: true });
+        await drop.waitFor({ timeout: 15000 });
+        await drop.click();
+        await row(p, 'Older Ann').click();
+        ok(T('"Discard my draft" frees a conflict that cannot reload, and another enquiry opens'), await waitShows(p, ANN));
+      });
     });
 
     await section('Inquiry planning booking', async () => {
