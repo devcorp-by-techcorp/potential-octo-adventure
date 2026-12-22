@@ -66,10 +66,13 @@ jobs:
             echo "::error::The tag moved after it was pushed."
             exit 1
           fi
+          # Assigned first: a command that fails inside `echo "$(...)"` would not stop the step.
+          tag_object=$(git rev-parse --verify "refs/tags/$TAG")
+          signers_blob=$(git rev-parse --verify refs/remotes/origin/main:.github/allowed_signers)
           {
             echo "commit=$commit"
-            echo "tag_object=$(git rev-parse --verify "refs/tags/$TAG")"
-            echo "signers_blob=$(git rev-parse --verify refs/remotes/origin/main:.github/allowed_signers)"
+            echo "tag_object=$tag_object"
+            echo "signers_blob=$signers_blob"
             echo "version=${TAG#v}"
           } >> "$GITHUB_OUTPUT"
 
@@ -147,10 +150,13 @@ jobs:
         id: hashes
         run: |
           sha256() { sha256sum < "release/$1" | cut -d ' ' -f 1; }
+          source_sha256=$(sha256 "$NAME-source.tar.gz")
+          sbom_sha256=$(sha256 "$NAME.spdx.json")
+          notes_sha256=$(sha256 notes.md)
           {
-            echo "source_sha256=$(sha256 "$NAME-source.tar.gz")"
-            echo "sbom_sha256=$(sha256 "$NAME.spdx.json")"
-            echo "notes_sha256=$(sha256 notes.md)"
+            echo "source_sha256=$source_sha256"
+            echo "sbom_sha256=$sbom_sha256"
+            echo "notes_sha256=$notes_sha256"
           } >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
@@ -206,6 +212,7 @@ jobs:
     needs: [verify, ci, source, web]
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: write
       id-token: write
       attestations: write
@@ -234,70 +241,85 @@ jobs:
             fi
           done
 
-      # By ID: any job in this run could upload another artifact under the same name.
-      # merge-multiple puts the files directly in `path`; without it, v4 adds a folder.
-      - uses: actions/download-artifact@v4
-        with:
-          artifact-ids: ${{ needs.source.outputs.artifact_id }}
-          merge-multiple: true
-          path: download/source
-      - uses: actions/download-artifact@v4
-        with:
-          artifact-ids: ${{ needs.web.outputs.artifact_id }}
-          merge-multiple: true
-          path: download/web
-
-      - name: Exactly the files the jobs reported
+      # Not download-artifact: `web` can upload any zip, and unpacking one by its own paths could
+      # write anywhere on this machine. Fetched by ID, because any job in this run could upload
+      # another artifact under the same name. GitHub answers with a redirect to its storage; curl
+      # sends the token only to the first host.
+      - name: Fetch the artifacts without unpacking them
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          refuse() {
-            echo "::error::$1"
-            exit 1
+          fetch() {
+            curl --fail --silent --show-error --location --proto '=https' --retry 3 \
+              --max-filesize 104857600 --header @- --output "$RUNNER_TEMP/$2.zip" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$1/zip" \
+              <<< "Authorization: Bearer $GH_TOKEN"
           }
-          # only DIRECTORY FILE...: every FILE is a regular file, and there is nothing else.
-          only() {
-            local directory=$1 file entries
-            shift
-            for file in "$@"; do
-              if [[ -L $directory/$file || ! -f $directory/$file ]]; then
-                refuse "$file is missing or is not a regular file."
-              fi
-            done
-            entries=$(find "$directory" -mindepth 1 -printf x)
-            if ((${#entries} != $#)); then
-              refuse "$directory holds something other than the expected files."
-            fi
-          }
-          # accept FILE SHA256
-          accept() {
-            local actual
-            actual=$(sha256sum < "$1" | cut -d ' ' -f 1)
-            if [[ $actual != "$2" ]]; then
-              refuse "$1 is not the file its job made."
-            fi
-            mv -- "$1" release/
-          }
-          only download/source "$NAME-source.tar.gz" "$NAME.spdx.json" notes.md
-          only download/web "$NAME-web.tar.gz"
-          mkdir release
-          accept "download/source/$NAME-source.tar.gz" "$SOURCE_SHA256"
-          accept "download/source/$NAME.spdx.json" "$SBOM_SHA256"
-          accept download/source/notes.md "$NOTES_SHA256"
-          accept "download/web/$NAME-web.tar.gz" "$WEB_SHA256"
-          cd release
-          sha256sum "$NAME-source.tar.gz" "$NAME-web.tar.gz" "$NAME.spdx.json" > SHA256SUMS
+          fetch "$SOURCE_ARTIFACT" source
+          fetch "$WEB_ARTIFACT" web
 
-      - name: Attest where the files were built
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-path: |
-            release/${{ env.NAME }}-source.tar.gz
-            release/${{ env.NAME }}-web.tar.gz
-            release/${{ env.NAME }}.spdx.json
-            release/SHA256SUMS
+      # Every path written here is fixed. Names in the zip are only compared, never used.
+      - name: Take exactly the files the jobs reported
+        shell: python3 -I {0}
+        run: |
+          import hashlib, os, stat, sys, zipfile
+
+          LIMIT = 100 * 1024 * 1024
+          NAME = os.environ["NAME"]
+
+
+          def refuse(reason):
+              sys.exit(f"::error::{reason}")
+
+
+          def take(job, expected):
+              """Write each expected file to release/, or stop if the artifact holds anything else."""
+              with zipfile.ZipFile(f"{os.environ['RUNNER_TEMP']}/{job}.zip") as archive:
+                  # orig_filename is the name before zipfile tidies it.
+                  names = [entry.orig_filename for entry in archive.infolist()]
+                  if sorted(names) != sorted(expected):
+                      refuse(f"The {job} artifact does not hold exactly the expected files.")
+                  entries = dict(zip(names, archive.infolist()))
+                  for name, digest in expected.items():
+                      entry = entries[name]
+                      if not stat.S_ISREG(entry.external_attr >> 16) or entry.flag_bits & 1:
+                          refuse(f"The {job} artifact holds a link, folder or encrypted file.")
+                      with archive.open(entry) as file:
+                          data = file.read(LIMIT + 1)
+                      if len(data) > LIMIT:
+                          refuse(f"A file in the {job} artifact is too large.")
+                      if hashlib.sha256(data).hexdigest() != digest:
+                          refuse(f"A file in the {job} artifact is not the one its job reported.")
+                      with open(f"release/{name}", "xb") as file:
+                          file.write(data)
+
+
+          source, web, sbom = f"{NAME}-source.tar.gz", f"{NAME}-web.tar.gz", f"{NAME}.spdx.json"
+          hashes = {
+              source: os.environ["SOURCE_SHA256"],
+              web: os.environ["WEB_SHA256"],
+              sbom: os.environ["SBOM_SHA256"],
+          }
+          os.mkdir("release")
+          for job, expected in {
+              "source": {
+                  source: hashes[source],
+                  sbom: hashes[sbom],
+                  "notes.md": os.environ["NOTES_SHA256"],
+              },
+              "web": {web: hashes[web]},
+          }.items():
+              try:
+                  take(job, expected)
+              except Exception as error:
+                  # Only the type: the message could repeat text from the zip.
+                  refuse(f"The {job} artifact cannot be read ({type(error).__name__}).")
+          with open("release/SHA256SUMS", "x") as file:
+              file.writelines(f"{digest}  {name}\n" for name, digest in hashes.items())
 
       # A re-run of this job alone does not verify the signature again, so check that nothing it
-      # relied on has changed.
-      - name: Create the draft release
+      # relied on has changed before attesting anything.
+      - name: Nothing changed since the tag was verified
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -319,6 +341,28 @@ jobs:
             exit 1
           fi
 
+          current=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)
+          if [[ $current != "$TAG_OBJECT" ]]; then
+            echo "::error::$TAG now points to $current, not the verified $TAG_OBJECT."
+            exit 1
+          fi
+
+      - name: Attest where the files were built
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            release/${{ env.NAME }}-source.tar.gz
+            release/${{ env.NAME }}-web.tar.gz
+            release/${{ env.NAME }}.spdx.json
+            release/SHA256SUMS
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_OBJECT: ${{ needs.verify.outputs.tag_object }}
+        run: |
+          # Again, now that attesting has taken some time.
           current=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)
           if [[ $current != "$TAG_OBJECT" ]]; then
             echo "::error::$TAG now points to $current, not the verified $TAG_OBJECT."
