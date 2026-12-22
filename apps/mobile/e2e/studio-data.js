@@ -1947,6 +1947,74 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
       }
     });
 
+    await section('Dashboard failed refresh', async () => {
+      const { c, p, e } = await fresh();
+      try {
+        await reset(backend);
+        const today = melbourneToday();
+        const REPORT = '**/api/studio/reporting', COUNTS = '**/api/studio/dashboard', LIST = /\/api\/studio\/bookings\?.*order=scheduled/;
+        const fail = (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Request failed"}' });
+        const alerts = (n) => until(p, async () => (await p.getByRole('alert').count()) === n);
+        const hint = async (name) => (await p.getByTestId(`kpi-${name}`).innerText()).split('\n').map((x) => x.trim()).filter(Boolean)[2];
+        const FROM_COUNTS = ['active-enquiries', 'bookings', 'planning'], FROM_REPORT = ['new', 'in-review', 'archived', 'clients', 'grants'];
+        const LAST = 'last loaded figure';
+        const hints = async () => Object.fromEntries(await Promise.all([...FROM_COUNTS, ...FROM_REPORT].map(async (k) => [k, await hint(k)])));
+        const marked = (h, stale) => Object.entries(h).every(([k, x]) => (x === LAST) === stale.includes(k));
+        // What returning to the tab after the 30 s freshness does: no reload, so the old data is still held.
+        const refocus = () => p.evaluate(() => { const now = Date.now; Date.now = () => now() + 31000; window.dispatchEvent(new Event('visibilitychange')); });
+        await signInStaff(p, base);
+        await waitText(p, /No upcoming shoots\./);
+        await until(p, async () => (await kpiValue(p, 'bookings')) === '0' && (await kpiValue(p, 'new')) === '0');
+        ok(T('failed refresh: loaded figures keep their own hints and "Observed at"'), marked(await hints(), []) && /Observed at/.test(await bodyText(p)) && /0 active projects/i.test(await bodyText(p)), JSON.stringify(await hints()));
+        // A real shoot now exists, but the panel's refresh fails.
+        await seed(backend, { enquiries: [{ name: 'Refetch Rae', preferred_date: '2027-06-14' }], bookings: [{ enquiry: 0, state: 'shoot', scheduled_date: plusDays(today, 5) }] });
+        await p.route(LIST, fail);
+        await refocus(); await alerts(1);
+        let t = await panelText(p);
+        ok(T('an empty panel whose refresh fails shows the alert, not "No upcoming shoots."'), /Bookings could not be loaded\. Please try again\./.test(t) && !/No upcoming shoots/.test(t), t);
+        await p.unroute(LIST, fail);
+        await p.getByTestId('upcoming-shoots').getByRole('button', { name: 'Try again', exact: true }).click();
+        await until(p, async () => (await upcomingRows(p).count()) === 1);
+        ok(T('and its "Try again" brings the new shoot'), /Refetch Rae/.test(await panelText(p)) && (await p.getByRole('alert').count()) === 0, await panelText(p));
+        // The dashboard counts fail to refresh: their figures stay, marked as old.
+        await until(p, async () => (await kpiValue(p, 'bookings')) === '1');
+        await p.route(COUNTS, fail);
+        await refocus(); await alerts(1);
+        let h = await hints(); t = await bodyText(p);
+        ok(T('counts that fail to refresh keep their figures, marked "last loaded figure"; the others are not marked'), (await kpiValue(p, 'bookings')) === '1' && marked(h, FROM_COUNTS), JSON.stringify(h));
+        ok(T('"Observed at" is not shown beside counts it does not cover'), !/Observed at/.test(t), t.slice(0, 500));
+        ok(T('the phase lane says its counts are old, and claims no active projects'), /Last loaded figures\./.test(t) && !/\d+ active project/i.test(t) && /\n1\b/.test(await p.getByTestId('phase-lane-shoot_day').innerText()), t.slice(-500));
+        await p.unroute(COUNTS, fail);
+        await p.getByRole('button', { name: 'Try again', exact: true }).click(); await alerts(0);
+        h = await hints(); t = await bodyText(p);
+        ok(T('once the counts load again nothing is marked old'), marked(h, []) && /Observed at/.test(t) && /1 active project\b/i.test(t) && !/Last loaded/i.test(t), JSON.stringify(h));
+        // Reporting fails to refresh.
+        await p.route(REPORT, fail);
+        await refocus(); await alerts(1);
+        h = await hints(); t = await bodyText(p);
+        ok(T('reporting that fails to refresh marks only its own tiles, and "Observed at" goes'), marked(h, FROM_REPORT) && !/Observed at/.test(t), JSON.stringify(h));
+        await p.unroute(REPORT, fail);
+        // The counts and the names come from different requests: the counts here are one booking behind.
+        await reset(backend);
+        await seed(backend, {
+          enquiries: ['Lane Ada', 'Lane Bo', 'Lane Cy'].map((name) => ({ name, preferred_date: '2027-06-14' })),
+          bookings: ['shoot', 'shoot', 'confirmed'].map((state, i) => ({ enquiry: i, state, scheduled_date: plusDays(today, i + 2) })),
+        });
+        const behind = async (route) => { const r = await route.fetch(); const body = await r.json(); body.bookings.shoot = 1; await route.fulfill({ response: r, json: body }); };
+        await p.route(COUNTS, behind);
+        const named = p.waitForResponse((r) => /bookings\?.*state=shoot/.test(r.url()));
+        await p.reload(); await named;
+        const lane = p.getByTestId('phase-lane-shoot_day');
+        await until(p, async () => /Lane/.test(await lane.innerText()));
+        const column = await lane.innerText();
+        ok(T('a phase column never names more clients than it counts'), /\n1\b/.test(column) && (column.match(/Lane/g) || []).length === 1 && !/more/.test(column), column);
+        await p.unroute(COUNTS, behind);
+      } finally {
+        ok(T('dashboard failed refresh: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
     await section('Kids sample-data label', async () => {
       const { c, p, e, go } = await fresh();
       try {

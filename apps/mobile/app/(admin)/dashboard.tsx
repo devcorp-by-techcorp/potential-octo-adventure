@@ -29,7 +29,7 @@ import {
 } from "~/api/studio/bookings";
 import { countsLoadMessage, getDashboard, useReporting, type DashboardCounts } from "~/api/studio/reporting";
 
-/** One tile. `value` is undefined until its request has answered. */
+/** One tile. `value` is undefined until its request has answered; after a failed refresh it is the last one loaded. */
 interface Kpi { id: string; label: string; value: number | undefined; failed: boolean; hint: string; accent?: boolean }
 
 export default function Dashboard() {
@@ -69,7 +69,7 @@ export default function Dashboard() {
               <Card gold={k.accent} style={{ flexGrow: 1, padding: fs(18) }}>
                 <Text style={{ fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 1.4, fontSize: 9, color: k.accent ? theme.brand.gold : theme.ink.tertiary }}>{k.label}</Text>
                 <Display size={40} style={{ marginTop: 10, color: k.accent ? theme.brand.gold : theme.ink.primary }}>{k.value !== undefined ? String(k.value) : k.failed ? "—" : "…"}</Display>
-                <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontStyle: "italic", fontSize: 13, marginTop: 4, color: theme.ink.tertiary }}>{k.value !== undefined ? k.hint : k.failed ? "not loaded" : "loading"}</Text>
+                <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontStyle: "italic", fontSize: 13, marginTop: 4, color: theme.ink.tertiary }}>{k.value === undefined ? (k.failed ? "not loaded" : "loading") : k.failed ? "last loaded figure" : k.hint}</Text>
               </Card>
             </View>
           ))}
@@ -79,7 +79,8 @@ export default function Dashboard() {
         {failed.length ? (
           <LoadFailed text={countsLoadMessage(failed[0].error)} busy={failed.some((q) => q.isFetching)} onRetry={() => failed.forEach((q) => { q.refetch(); })} />
         ) : null}
-        {r ? <Body muted size={12}>{`Observed at ${localDateTime(r.observed_at)}`}</Body> : null}
+        {/* The time is reporting's own, so it is shown only while neither request's figures are old. */}
+        {r && report.isSuccess && counts.isSuccess ? <Body muted size={12}>{`Observed at ${localDateTime(r.observed_at)}`}</Body> : null}
       </View>
 
       {/* Company-wide view: Kids operations surface here; Kids finance and child details never do. */}
@@ -109,7 +110,8 @@ function Upcoming() {
             {rows.map((b, i) => <ShootRow key={b.id} b={b} first={i === 0} today={today} />)}
           </Card>
         ) : null}
-        {shoots.data && !rows.length && !capped ? (
+        {/* isSuccess, not data: after a failed refresh the old empty answer is still held. */}
+        {shoots.isSuccess && !rows.length && !capped ? (
           <Card style={{ padding: 36, alignItems: "center" }}>
             <Display size={19}>No upcoming shoots.</Display>
           </Card>
@@ -157,7 +159,9 @@ const LANE_NAMES = 3;
 
 /**
  * The phase lane: how many bookings sit at each phase, from the dashboard counts, with the clients of
- * the latest few. A stage's names are read only when the counts say it has bookings.
+ * the latest few. A stage's names are read only when the counts say it has bookings. The two come from
+ * different requests, so a stage never shows more names than its count. When the counts fail to refresh,
+ * the old ones stay, marked as such, and the heading claims no number of projects.
  */
 function PhaseLane({ counts, failed }: { counts: DashboardCounts | undefined; failed: boolean }) {
   const { theme } = useTokens();
@@ -172,7 +176,8 @@ function PhaseLane({ counts, failed }: { counts: DashboardCounts | undefined; fa
   const broken = lists.filter((l) => l.query.isError && countOf([l.state]) > 0);
   return (
     <View>
-      <Eyebrow>{counts ? `In progress · ${active} active project${active === 1 ? "" : "s"}` : "In progress"}</Eyebrow>
+      <Eyebrow>{counts && !failed ? `In progress · ${active} active project${active === 1 ? "" : "s"}` : "In progress"}</Eyebrow>
+      {counts && failed ? <Body muted size={12} style={{ marginTop: 6 }}>Last loaded figures.</Body> : null}
       {!counts ? (
         <View style={{ marginTop: 12 }}>{failed ? <Body muted size={13}>The phase counts could not be loaded.</Body> : <Loading label="Loading phases" />}</View>
       ) : (
@@ -180,7 +185,7 @@ function PhaseLane({ counts, failed }: { counts: DashboardCounts | undefined; fa
           <View style={{ flexDirection: "row", gap: 1, backgroundColor: theme.border.subtle }}>
             {LANE.map((p) => {
               const total = countOf(p.states);
-              const names = lists.filter((l) => p.states.includes(l.state) && countOf([l.state]) > 0).flatMap((l) => l.query.data?.items ?? [])
+              const names = lists.filter((l) => p.states.includes(l.state)).flatMap((l) => (l.query.data?.items ?? []).slice(0, countOf([l.state])))
                 .sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, LANE_NAMES);
               return (
                 <View key={p.key} testID={`phase-lane-${p.key}`} style={{ width: 150, minHeight: 150, padding: 14, backgroundColor: theme.surface.raised }}>

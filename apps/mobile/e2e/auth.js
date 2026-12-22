@@ -212,7 +212,7 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
         await pg.route(SESSION_URL, async (route) => { await gate; await route.continue(); });
         await pg.reload(); await pg.waitForTimeout(1200);
         const during = await text(pg);
-        ok(T('restore renders no studio data before the session resolves'), !/ACTIVE ENQUIRIES|CLIENTS WITH ACCESS|UPCOMING SHOOTS/i.test(during), during.slice(0, 200));
+        ok(T('restore renders no studio data before the session resolves'), !/ACTIVE ENQUIRIES|CLIENTS WITH ACCESS|UPCOMING SHOOTS|CONTACTS/i.test(during), during.slice(0, 200));
         release(); await pg.waitForTimeout(900);
         ok(T('restore completes into the dashboard'), (await path(pg)) === '/dashboard' && /ACTIVE ENQUIRIES/i.test(await text(pg)), await path(pg));
         await ctx.close(); }
