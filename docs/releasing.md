@@ -271,9 +271,9 @@ What a passing check means depends on the file:
   prove that the file contains only what the source code says. Building it runs third-party packages,
   and a malicious one could change the result before it is attested. Such a package cannot change the
   other files: the publishing job never unpacks or runs what the web build sends it. It reads the
-  one file it expects and refuses anything else. To check for yourself, build the web files from the source archive on another
-  computer and compare them. That finds a change made only on GitHub's side, not one made by a
-  package that does the same thing everywhere.
+  one file it expects and refuses anything else. To check for yourself, build the web files from
+  the source archive on another computer and compare them. That finds a change made only on
+  GitHub's side, not one made by a package that does the same thing everywhere.
 
 ## Roll back
 
