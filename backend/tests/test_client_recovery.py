@@ -57,7 +57,7 @@ async def enabled(monkeypatch):
 @pytest.fixture
 async def api():
     app = create_app()
-    if not any(route.path == BASE + "/status" for route in app.routes):
+    if BASE + "/status" not in app.openapi()["paths"]:
         app.include_router(recovery.router)
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://testserver"

@@ -824,11 +824,13 @@ body[data-theme="light"] .collection-badge {
 .full-width {
   grid-column: 1/-1;
 }
+/* The label is the checkbox's tap target. The margins give back the padding, so nothing moves. */
 .booking-form .consent {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  margin-top: 22px;
+  padding-block: var(--space-s4);
+  margin-block: calc(22px - var(--space-s4)) calc(-1 * var(--space-s4));
   font-size: 12px;
 }
 .consent input {
@@ -855,8 +857,12 @@ body[data-theme="light"] .collection-badge {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+/* Padding makes these text links 44px targets; it does not move the text around them. It reaches
+   past the message box, where only a positioned element receives the tap. */
 .form-error a,
 .chat-error a {
+  position: relative;
+  padding-block: var(--space-s4);
   text-decoration: underline;
 }
 .booking-receipt {
@@ -922,7 +928,13 @@ body[data-theme="light"] .collection-badge {
   line-height: 1.5;
   color: var(--ink-secondary);
 }
+/* Padding makes these text links 44px targets; it does not move the text around them. */
+.studio-entry p a {
+  padding-block: var(--space-s2);
+}
 .portal-entry > a:not(.studio-button) {
+  padding-block: var(--space-s3);
+  margin-block: calc(-1 * var(--space-s3));
   color: var(--brand-gold);
   overflow-wrap: anywhere;
 }
@@ -957,6 +969,8 @@ body[data-theme="light"] .collection-badge {
   max-height: calc(100dvh - 48px);
   display: flex;
   flex-direction: column;
+  /* In a short window an error message leaves no room for the AI disclosure: let it scroll. */
+  overflow-y: auto;
   border: 1px solid var(--border-gold);
   background: var(--surface-elevated);
   box-shadow: 0 20px 60px #0003;
@@ -1022,6 +1036,7 @@ body[data-theme="light"] .collection-badge {
   color: var(--ink-secondary);
 }
 .chat-book {
+  min-height: 44px;
   margin: 0 16px 12px;
   padding: 12px;
   background: transparent;
@@ -1030,6 +1045,7 @@ body[data-theme="light"] .collection-badge {
   text-align: left;
   font-size: 11px;
   display: flex;
+  align-items: center;
   justify-content: space-between;
 }
 .chat-input {
@@ -1048,6 +1064,9 @@ body[data-theme="light"] .collection-badge {
   font-size: 12px;
 }
 .chat-input button {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
   background: var(--ink-primary);
   color: var(--surface-canvas);
   border: 0;

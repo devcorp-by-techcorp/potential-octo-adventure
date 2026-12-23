@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -18,8 +18,8 @@ from pydantic import (
 )
 from pymongo import ReturnDocument
 
-from auth import database_errors, require_staff, require_staff_write
-from db import get_database
+from auth import database_errors, fence_staff_write, require_staff, require_staff_write
+from db import get_database, transaction
 
 router = APIRouter(prefix="/api/studio/enquiries")
 Status = Literal["new", "in_review", "archived"]
@@ -208,6 +208,7 @@ async def detail_enquiry(enquiry_id: UUID, identity: Annotated[dict, Depends(req
 async def update_enquiry(
     enquiry_id: UUID,
     body: TriageUpdate,
+    request: Request,
     identity: Annotated[dict, Depends(require_staff_write)],
 ):
     query = {"_id": str(enquiry_id)}
@@ -217,30 +218,40 @@ async def update_enquiry(
         query["studio_revision"] = body.expected_revision
     changes = body.model_dump(exclude_unset=True, exclude={"expected_revision"})
     changes.update(studio_updated_at=datetime.now(UTC), studio_updated_by=str(identity["_id"]))
-    # Normalize only the missing legacy fields on the first authorized write.
-    # Pipeline keeps the revision comparison and all defaults in one atomic operation.
     with database_errors():
-        collection = get_database().booking_requests
-        document = await collection.find_one_and_update(
-            query,
-            [
-                {
-                    "$set": {
-                        "studio_status": {"$ifNull": ["$studio_status", "new"]},
-                        "studio_note": {"$ifNull": ["$studio_note", ""]},
-                        "studio_revision": {"$add": [{"$ifNull": ["$studio_revision", 0]}, 1]},
-                    }
-                },
-                {"$set": {key: {"$literal": value} for key, value in changes.items()}},
-            ],
-            projection=projection(DETAIL_FIELDS),
-            return_document=ReturnDocument.AFTER,
-        )
-        if document is None:
-            exists = await collection.find_one({"_id": str(enquiry_id)}, {"_id": 1})
-            if exists is None:
-                raise HTTPException(404, "Enquiry not found.")
-            raise HTTPException(
-                409, "This enquiry changed. Review the latest version before saving."
+        database = get_database()
+        collection = database.booking_requests
+
+        async def write(session):
+            await fence_staff_write(database, request, identity, session)
+            # Normalize only the missing legacy fields on the first authorized write.
+            # Pipeline keeps the revision comparison and all defaults in one atomic operation.
+            document = await collection.find_one_and_update(
+                query,
+                [
+                    {
+                        "$set": {
+                            "studio_status": {"$ifNull": ["$studio_status", "new"]},
+                            "studio_note": {"$ifNull": ["$studio_note", ""]},
+                            "studio_revision": {"$add": [{"$ifNull": ["$studio_revision", 0]}, 1]},
+                        }
+                    },
+                    {"$set": {key: {"$literal": value} for key, value in changes.items()}},
+                ],
+                projection=projection(DETAIL_FIELDS),
+                return_document=ReturnDocument.AFTER,
+                session=session,
             )
+            if document is None:
+                exists = await collection.find_one(
+                    {"_id": str(enquiry_id)}, {"_id": 1}, session=session
+                )
+                if exists is None:
+                    raise HTTPException(404, "Enquiry not found.")
+                raise HTTPException(
+                    409, "This enquiry changed. Review the latest version before saving."
+                )
+            return document
+
+        document = await transaction(database, write)
     return public_record(document, DETAIL_FIELDS)

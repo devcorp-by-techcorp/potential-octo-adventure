@@ -16,8 +16,9 @@ that enquiry and creates one replacement. It cannot restore an obsolete link.
 If issuance times out, check status; the write may have completed. The secret
 cannot be retrieved again: issue a replacement if the successful link was lost.
 Accepted access is durable; revoking a pending replacement does not remove an
-already accepted grant. Removing a client's access in this phase uses operator
-account disable, rather than a new per-grant administration feature.
+already accepted grant. To remove a client's access to one enquiry, open the
+enquiry and choose **Revoke enquiry access** under **Client enquiry access**.
+An operator can remove all of a client's access by disabling the account.
 
 An invitation defaults to **24 hours**. `CLIENT_INVITATION_SECONDS` accepts
 60–604800 seconds (at most seven days). Status and acceptance enforce expiry in
@@ -26,6 +27,16 @@ until 14 days after issuance, then TTL cleanup may remove them. Accounts and
 accepted grants remain; an old link may consequently show invalid rather than
 its former status. All shown timestamps are labelled UTC. Preferred dates are
 calendar dates, displayed without timezone conversion.
+
+## Issuing from the native app
+
+The link's web address depends on how staff signed in. A browser (cookie)
+session uses its own verified `Origin`. A native app (bearer) session always
+uses `PUBLIC_WEB_ORIGIN`, whatever `Origin` it sends. Set it to the client web
+address: it must be one of `AUTH_ALLOWED_ORIGINS` (a trailing slash is dropped),
+otherwise the backend rejects its settings. While it is unset, native issuance
+returns 503 "Client invitations are not configured for the app yet." and no
+invitation is created or revoked.
 
 ## Client operation
 
@@ -154,11 +165,15 @@ errors, use `Cache-Control: no-store`. JSON write models forbid unknown fields.
 Explicit response models also allowlist invitation status, issuance, inspection,
 acceptance and client identity/session fields; only issuance can return a link.
 Trusted Origin checks use existing exact `AUTH_ALLOWED_ORIGINS`; authenticated
-mutations require `X-CSRF-Token`. Login/enrollment/recovery share MongoDB counters
-for 20 attempts/IP and 5/normalized email per 15-minute fixed window. IP limiting
-runs before account-key creation and password hashing. Success does not reset
-limits. 429 includes Retry-After. The staff budget remains distinct. Configure
-trusted proxy handling and ingress limits as in the staff guide.
+mutations require `X-CSRF-Token`. Sign-in and invitation acceptance (enrollment and
+its recovery) share a MongoDB counter of 20 attempts/IP per 15-minute fixed window.
+Sign-in also allows 5 attempts per normalized email from one IP and 50 per email from
+all IPs, and a correct password gives that attempt back, as in the
+[staff guide](studio-authentication.md). Acceptance has its own limit of 5 per invited
+email, so failed sign-ins cannot block it; it gives nothing back. IP limiting runs
+before account-key creation and password hashing. 429 includes Retry-After. The staff
+budget remains distinct. Configure trusted proxy handling and ingress limits as in the
+staff guide.
 
 | Endpoint | Contract |
 | --- | --- |
@@ -220,7 +235,7 @@ records. Client lists fetch at most limit+1 grants and limit original enquiries;
 no unbounded production loads. Creation time plus grant UUID provides a stable
 descending cursor, including ties. Newer grants appear on a fresh first page.
 
-CI's `backend/tests/start_mongodb.sh` starts disposable **mongo:7.0.16** with
+CI's `backend/tests/start_mongodb.sh` starts disposable **mongo:7.0.16**, pinned by digest, with
 `--replSet phase3 --bind_ip_all`, initializes a single member advertising
 `127.0.0.1:27017`, and waits for primary readiness. This is test infrastructure,
 not a production topology or deployment. For a fresh local MongoDB binary:

@@ -8,9 +8,11 @@ import statistics
 import time
 from datetime import timedelta
 from pathlib import Path
-from uuid import uuid4
+from typing import Annotated
+from uuid import UUID, uuid4
 
 import pytest
+from fastapi import Depends, Request
 from httpx import ASGITransport, AsyncClient
 from motor.motor_asyncio import AsyncIOMotorCollection
 from pymongo.errors import ServerSelectionTimeoutError
@@ -23,8 +25,8 @@ from config import Settings
 from db import get_database
 from server import create_app
 from staff import change_staff
-from tests.test_auth import EMAIL, ORIGIN, PASSWORD, login
-from tests.test_studio_enquiries import record
+from tests.test_auth import EMAIL, ORIGIN, PASSWORD, login, sign_in
+from tests.test_studio_enquiries import end_access_during_transaction, record
 
 CLIENT_PASSWORD = "client-test-password-long"
 RECIPIENT = "client@example.test"
@@ -341,7 +343,7 @@ async def test_login_logout_operator_recovery_and_shared_throttle(client, setup,
     client.cookies.set(clients.cookie_name(), token)
     assert (await client.get(SESSION)).status_code == 401
     client.cookies.clear()
-    for _ in range(4):
+    for _ in range(5):
         result = await client.post(
             LOGIN,
             headers={"Origin": ORIGIN},
@@ -381,6 +383,48 @@ async def test_login_logout_operator_recovery_and_shared_throttle(client, setup,
             json={"email": RECIPIENT, "password": CLIENT_PASSWORD},
         )
     ).status_code == 401
+
+
+async def client_sign_in(address, password, email=RECIPIENT):
+    return await sign_in(address, password, email, LOGIN)
+
+
+async def test_client_sign_in_limits_one_address_not_the_owner(client, setup, frozen_window):
+    await enrolled(client, setup)
+    statuses = [
+        (await client_sign_in("203.0.113.1", "incorrect")).status_code for _ in range(60)
+    ]
+    assert statuses == [401] * 5 + [429] * 55
+    assert (await client_sign_in("203.0.113.1", CLIENT_PASSWORD)).status_code == 429
+    assert (await client_sign_in("203.0.113.2", CLIENT_PASSWORD)).status_code == 200
+
+
+async def test_client_correct_sign_ins_are_refunded(client, setup, frozen_window):
+    await enrolled(client, setup)
+    results = [await client_sign_in("203.0.113.1", CLIENT_PASSWORD) for _ in range(10)]
+    assert {r.status_code for r in results} == {200}
+
+
+async def test_client_email_is_bounded_across_addresses(client, setup, frozen_window):
+    await enrolled(client, setup)
+    for index in range(1, 11):
+        for _ in range(5):
+            assert (await client_sign_in(f"203.0.113.{index}", "incorrect")).status_code == 401
+    assert (await client_sign_in("203.0.113.11", CLIENT_PASSWORD)).status_code == 429
+
+
+async def test_failed_sign_ins_do_not_block_invitation_acceptance(client, setup, frozen_window):
+    _, token = await issue(client, setup)
+    for address in ("203.0.113.1", "203.0.113.2"):
+        for _ in range(5):
+            assert (await client_sign_in(address, "incorrect")).status_code == 401
+    assert (await accept(client, token)).status_code == 200
+
+
+async def test_invitation_acceptance_stays_limited_per_email(client, setup, frozen_window):
+    _, token = await issue(client, setup)
+    statuses = [(await accept(client, token, recover=True)).status_code for _ in range(6)]
+    assert statuses == [409] * 5 + [429]
 
 
 @pytest.mark.parametrize("path", [LOGIN, ACCEPT, INSPECT])
@@ -1041,7 +1085,8 @@ async def test_shared_ip_bound_before_password_hash_and_email_key_growth(
             json={"email": "new-missing@example.test", "password": "wrong"},
         )
     assert result.status_code == 429 and calls == 20
-    assert await database.client_login_limits.count_documents({}) == 21
+    # One address counter, then 20 address+email and 20 email counters.
+    assert await database.client_login_limits.count_documents({}) == 41
 
     def should_not_hash(*args):
         raise AssertionError("Hashing must follow IP throttling")
@@ -1242,3 +1287,206 @@ async def test_invitation_history_and_route_bounds(client, setup):
         )
     ).status_code == 404
     assert await get_database().client_identities.count_documents({}) == 0
+
+
+@pytest.mark.parametrize("operation", ["issue", "revoke"])
+async def test_invitation_write_refused_when_staff_disabled_after_authorization(
+    client, setup, operation
+):
+    database = get_database()
+    pending, _ = await issue(client, setup)
+    path = (
+        ISSUE
+        if operation == "issue"
+        else "/api/studio/client-invitations/" + pending["id"] + "/revoke"
+    )
+    before = await database.client_invitations.find({}).to_list(10)
+    head = await database.client_invitation_heads.find_one({})
+
+    async def disabled_after_check(
+        request: Request, identity: Annotated[dict, Depends(auth.require_staff)]
+    ):
+        identity = await auth.require_staff_write(request, identity)
+        await database.staff_identities.update_one(
+            {"_id": identity["_id"]}, {"$set": {"enabled": False}}
+        )
+        return identity
+
+    app = client._transport.app
+    app.dependency_overrides[auth.require_staff_write] = disabled_after_check
+    try:
+        response = await client.post(path, headers=setup, json={})
+    finally:
+        app.dependency_overrides.clear()
+    assert response.status_code == 401, response.text
+    assert "link" not in response.json()
+    # The earlier invitation is still pending, and no other was added.
+    assert await database.client_invitations.find({}).to_list(10) == before
+    assert await database.client_invitation_heads.find_one({}) == head
+
+
+async def invitation_write(client, setup, operation):
+    """The path of a write on an enquiry that already has a pending invitation."""
+    pending, _ = await issue(client, setup)
+    if operation == "issue":
+        return ISSUE
+    return "/api/studio/client-invitations/" + pending["id"] + "/revoke"
+
+
+@pytest.mark.parametrize("operation", ["issue", "revoke"])
+async def test_failure_after_an_invitation_write_rolls_back_every_record(
+    client, setup, monkeypatch, operation
+):
+    database = get_database()
+    path = await invitation_write(client, setup, operation)
+    names = (
+        "client_invitations", "client_invitation_heads", "staff_identities", "staff_sessions"
+    )
+    before = {name: await database[name].find({}).to_list(10) for name in names}
+    original = access.transaction
+    written = []
+
+    async def fail_after_write(database, callback):
+        async def write(session):
+            written.append(await callback(session))
+            raise ServerSelectionTimeoutError("private-db-diagnostic")
+
+        return await original(database, write)
+
+    monkeypatch.setattr(access, "transaction", fail_after_write)
+    response = await client.post(path, headers=setup, json={})
+    assert response.status_code == 503 and "private" not in response.text
+    assert [item["status"] for item in written] == [
+        "pending" if operation == "issue" else "revoked"
+    ]
+    assert {name: await database[name].find({}).to_list(10) for name in names} == before
+
+
+@pytest.mark.parametrize("operation", ["issue", "revoke"])
+@pytest.mark.parametrize("record_kind", ["account", "session"])
+async def test_invitation_write_refused_when_access_ends_during_the_transaction(
+    client, setup, monkeypatch, operation, record_kind
+):
+    database = get_database()
+    path = await invitation_write(client, setup, operation)
+    before = await database.client_invitations.find({}).to_list(10)
+    head = await database.client_invitation_heads.find_one({})
+    attempts = end_access_during_transaction(monkeypatch, access, record_kind)
+    response = await client.post(path, headers=setup, json={})
+    assert response.status_code == 401, response.text
+    assert len(attempts) >= 2
+    assert await database.client_invitations.find({}).to_list(10) == before
+    assert await database.client_invitation_heads.find_one({}) == head
+
+
+async def test_simultaneous_issues_return_links_that_match_what_was_saved(client, setup):
+    # The fences conflict, so a transaction body runs again: its token must not change.
+    issued = await asyncio.gather(*[issue(client, setup) for _ in range(5)])
+    stored = {
+        item["_id"]: item for item in await get_database().client_invitations.find({}).to_list(10)
+    }
+    assert len(stored) == 5
+    assert all(stored[item["id"]]["token_hash"] == auth.digest(token) for item, token in issued)
+    assert sorted(item["generation"] for item in stored.values()) == [1, 2, 3, 4, 5]
+    assert [item["generation"] for item in stored.values() if item["status"] == "pending"] == [5]
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_newest_grants_bookings_survive_the_hundred_grant_limit(client, setup, legacy):
+    """With ``legacy``, the other grants have no granted_at: they come after the dated one."""
+    database = get_database()
+    await enrolled(client, setup)
+    grant = await database.client_access.find_one({})
+    # Make the enrolled grant the last by every other order: the oldest enquiry, the highest ids
+    # and a booking untouched the longest.
+    newest_id = "ffffffff-ffff-4fff-bfff-ffffffffffff"
+    base = grant["created_at"]
+    await database.client_access.delete_many({})
+
+    def booking(enquiry_id, updated_at):
+        return {
+            "_id": str(uuid4()),
+            "source_enquiry_id": enquiry_id,
+            "reference": "IS-TEST",
+            "event_type": "Wedding",
+            "scheduled_date": "2099-12-20",
+            "state": "planning",
+            "updated_at": updated_at,
+        }
+
+    grants, bookings = [], []
+    for index in range(100):
+        enquiry_id = str(uuid4())
+        dated = {} if legacy else {"granted_at": base + timedelta(minutes=index)}
+        grants.append(
+            {
+                "_id": str(uuid4()),
+                "client_id": grant["client_id"],
+                "enquiry_id": enquiry_id,
+                "created_at": base + timedelta(days=1, minutes=index),
+                **dated,
+            }
+        )
+        bookings.append(booking(enquiry_id, base + timedelta(days=1)))
+    grants.append(
+        {
+            "_id": newest_id,
+            "client_id": grant["client_id"],
+            "enquiry_id": newest_id,
+            "created_at": base,
+            "granted_at": base + timedelta(days=2),
+        }
+    )
+    bookings.append(booking(newest_id, base))
+    await database.client_access.insert_many(grants)
+    await database.bookings.insert_many(bookings)
+    first = await client.get("/api/client/bookings")
+    assert first.status_code == 200, first.text
+    returned = [item["enquiry_id"] for item in first.json()]
+    assert len(returned) == 100 and newest_id in returned
+    if not legacy:
+        assert grants[0]["enquiry_id"] not in returned  # the oldest grant is the one left out
+    assert (await client.get("/api/client/bookings")).json() == first.json()
+
+
+@pytest.mark.parametrize("reader", ["staff", "client"])
+async def test_grants_made_at_the_same_time_are_ordered_by_id(client, setup, reader):
+    """Both lists stop at 100 grants: a tie must not leave a different one out each time."""
+    database = get_database()
+    await enrolled(client, setup)
+    grant = await database.client_access.find_one({})
+    await database.client_access.delete_many({})
+    ids = [str(UUID(int=index + 1, version=4)) for index in range(101)]
+    # Inserted lowest id first, so the order of insertion would leave out the highest.
+    await database.client_access.insert_many(
+        [
+            {
+                "_id": item,
+                "client_id": grant["client_id"] if reader == "client" else str(uuid4()),
+                "enquiry_id": item if reader == "client" else ID,
+                "created_at": grant["created_at"],
+                "granted_at": grant["granted_at"],
+            }
+            for item in ids
+        ]
+    )
+    if reader == "staff":
+        listed = (await client.get(f"/api/studio/enquiries/{ID}/client-access")).json()
+        assert [item["id"] for item in listed] == ids[:0:-1]
+        return
+    await database.bookings.insert_many(
+        [
+            {
+                "_id": str(uuid4()),
+                "source_enquiry_id": item,
+                "reference": "IS-TEST",
+                "event_type": "Wedding",
+                "scheduled_date": "2099-12-20",
+                "state": "planning",
+                "updated_at": grant["created_at"],
+            }
+            for item in ids
+        ]
+    )
+    listed = (await client.get("/api/client/bookings")).json()
+    assert sorted(item["enquiry_id"] for item in listed) == ids[1:]

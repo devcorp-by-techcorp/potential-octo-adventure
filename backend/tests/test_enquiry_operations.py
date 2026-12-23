@@ -162,6 +162,48 @@ async def test_concurrent_bulk_confirms_exactly_one_revision_change(client):
     assert (await get_database().booking_requests.find_one({}))["studio_revision"] == 1
 
 
+async def test_largest_bulk_saves_every_row_beside_other_saves(client):
+    # The app sends at most 50 rows; other saves by the same account conflict with its fences.
+    values = await records(55)
+    request_headers = await headers(client)
+    bulk, *singles = await asyncio.gather(
+        client.post(BASE + "/bulk-triage", headers=request_headers, json=batch(values[:50])),
+        *[
+            client.patch(
+                "/api/studio/enquiries/" + item["_id"],
+                headers=request_headers,
+                json={"expected_revision": 0, "studio_status": "in_review"},
+            )
+            for item in values[50:]
+        ],
+    )
+    assert bulk.status_code == 200, bulk.text
+    assert [item["outcome"] for item in bulk.json()["results"]] == ["updated"] * 50
+    assert [response.status_code for response in singles] == [200] * 5
+    assert await get_database().booking_requests.count_documents({"studio_revision": 1}) == 55
+
+
+async def test_bulk_reports_access_lost_between_the_check_and_the_write(client, monkeypatch):
+    values = await records(2)
+    actual_check = operations.require_staff_write
+
+    async def disabled_after_check(*args):
+        identity = await actual_check(*args)
+        await get_database().staff_identities.update_many({}, {"$set": {"enabled": False}})
+        return identity
+
+    monkeypatch.setattr(operations, "require_staff_write", disabled_after_check)
+    response = await client.post(
+        BASE + "/bulk-triage", headers=await headers(client), json=batch(values)
+    )
+    assert response.status_code == 200 and response.json()["authorization_lost"] is True
+    assert [item["outcome"] for item in response.json()["results"]] == [
+        "authorization_lost",
+        "not_attempted",
+    ]
+    assert await get_database().booking_requests.count_documents({"studio_revision": 1}) == 0
+
+
 async def test_bulk_validation_and_csrf_change_nothing(client):
     values = await records()
     request_headers = await headers(client)

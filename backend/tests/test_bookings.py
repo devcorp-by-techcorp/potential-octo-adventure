@@ -1,6 +1,7 @@
 """Booking lifecycle, optimistic concurrency and narrow client projection."""
 
 import asyncio
+from datetime import datetime
 from uuid import uuid4
 
 import pytest
@@ -354,7 +355,11 @@ async def test_list_default_order_unchanged(client, setup):
     created = await seed_bookings(client, headers, DATES[:3])
     body = (await client.get(PAGE_PATH)).json()
     assert body["next_cursor"] is None
-    ordered = sorted(created, key=lambda b: (b["updated_at"], b["id"]), reverse=True)
+    ordered = sorted(
+        created,
+        key=lambda b: (datetime.fromisoformat(b["updated_at"]), b["id"]),
+        reverse=True,
+    )
     assert [item["id"] for item in body["items"]] == [b["id"] for b in ordered]
 
 
@@ -365,7 +370,7 @@ async def test_list_pages_updated_order_completely(client, setup):
     assert [len(page) for page in pages] == [3, 3, 1]
     items = [item for page in pages for item in page]
     assert sorted(item["id"] for item in items) == sorted(b["id"] for b in created)
-    stamps = [item["updated_at"] for item in items]
+    stamps = [datetime.fromisoformat(item["updated_at"]) for item in items]
     assert stamps == sorted(stamps, reverse=True)
 
 

@@ -546,6 +546,16 @@ with MongoClient(os.environ["BROWSER_MONGODB_URI"]) as mongo, sync_playwright() 
     expect(
         staff.get_by_role("button", name="Revoke enquiry access", exact=True)
     ).to_be_visible()
+    # Accepted access is revoked only from the panel above. Check once the client
+    # really holds a grant and the invitation section has finished loading.
+    assert db.client_access.count_documents(
+        {"enquiry_id": enquiry["_id"], "revoked_at": None}
+    )
+    expect(staff.get_by_text(re.compile("^Invitation accepted")).first).to_be_visible()
+    expect(staff.get_by_text("Loading invitation status")).to_have_count(0)
+    expect(
+        staff.get_by_role("button", name="Revoke this accepted access", exact=True)
+    ).to_have_count(0)
     staff.get_by_role("button", name="Revoke enquiry access", exact=True).click()
     expect(staff.get_by_role("status").filter(has_text="Client access revoked")).to_be_visible()
     expect(staff.get_by_text(re.compile("Access revoked"), exact=False)).to_be_visible()

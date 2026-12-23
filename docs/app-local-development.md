@@ -69,6 +69,11 @@ pnpm install --frozen-lockfile
 pnpm mobile
 ```
 
+The root `package.json` moves `tar` to version 7 because version 6 has a critical vulnerability.
+Expo SDK 51's command-line tool expects version 6, so `patches/` fixes how it loads `tar`; without
+that, `expo prebuild` fails. Remove the patch with the Expo upgrade: pnpm stops with
+`ERR_PNPM_UNUSED_PATCH` once that version of the tool is gone.
+
 | Target | `EXPO_PUBLIC_API_URL` |
 | --- | --- |
 | Web (press `w`) | `http://localhost:8000` |

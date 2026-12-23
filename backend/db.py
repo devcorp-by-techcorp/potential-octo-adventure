@@ -10,14 +10,23 @@ Canonical environment variables (no legacy aliases):
 * ``MONGODB_DB_NAME`` — the application database name.
 """
 
+import logging
 import os
+import time
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from fastapi import HTTPException
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
+from pymongo.errors import DuplicateKeyError
+from pymongo.read_concern import ReadConcern
+from pymongo.write_concern import WriteConcern
+
+logger = logging.getLogger("studio-suite")
 
 DEFAULT_APP_NAME = "studio-suite"
 DEFAULT_MAX_POOL_SIZE = 20
 DEFAULT_SERVER_SELECTION_TIMEOUT_MS = 10000
+TRANSACTION_RETRY_SECONDS = 10
 
 _client: AsyncIOMotorClient | None = None
 _db: AsyncIOMotorDatabase | None = None
@@ -112,28 +121,61 @@ def get_database() -> AsyncIOMotorDatabase:
     return _db
 
 
+async def transaction(database, callback):
+    """Run callback in a transaction, starting no attempt after TRANSACTION_RETRY_SECONDS.
+
+    The driver retries for two minutes, but the website stops waiting after 15 seconds and
+    the app after 20. Without this limit a write could be saved long after the person was
+    told that it failed. An attempt that has already started is not cut short.
+    """
+    deadline = time.monotonic() + TRANSACTION_RETRY_SECONDS
+
+    async def attempt_in_time(session):
+        if time.monotonic() >= deadline:
+            raise HTTPException(
+                503, "Studio access is temporarily unavailable. Please try again."
+            )
+        return await callback(session)
+
+    # A unique-index conflict between different invitations enrolling the same
+    # email can require a fresh snapshot. No partially written outcome escapes.
+    for attempt in range(3):
+        try:
+            async with await database.client.start_session() as session:
+                return await session.with_transaction(
+                    attempt_in_time,
+                    read_concern=ReadConcern("snapshot"),
+                    write_concern=WriteConcern("majority"),
+                    max_commit_time_ms=10000,
+                )
+        except DuplicateKeyError:
+            if attempt == 2:
+                raise HTTPException(
+                    409, "Access changed. Sign in and check your enquiries."
+                ) from None
+
+
 async def check_database_connection() -> dict:
-    """Probe MongoDB connectivity and return a status object.
+    """Probe MongoDB connectivity and return a minimal status object.
+
+    The result is ``{"ok": True, "status": "connected"}`` or
+    ``{"ok": False, "status": "unreachable"}``. It carries no database name,
+    pool settings or driver error text, because the health routes are public.
+    The exception's class name alone is logged at warning level.
 
     This never raises: a missing variable or an unreachable database is reported
-    as ``{"ok": False, "status": "unreachable", ...}`` so the readiness endpoint
-    stays available and reports the problem instead of returning a 500.
+    as a status so the readiness endpoint stays available instead of returning a 500.
     """
     try:
         database = get_database()
         await database.client.admin.command("ping")
     except Exception as exc:
-        # A health probe must report problems, never crash the service.
-        return {"ok": False, "status": "unreachable", "error": str(exc)}
+        # A health probe must report problems, never crash the service. Log only the
+        # class name: driver messages can contain host names.
+        logger.warning("Database health check failed (%s)", type(exc).__name__)
+        return {"ok": False, "status": "unreachable"}
 
-    options = _client_options()
-    return {
-        "ok": True,
-        "status": "connected",
-        "database": database.name,
-        "maxPoolSize": options["maxPoolSize"],
-        "serverSelectionTimeoutMS": options["serverSelectionTimeoutMS"],
-    }
+    return {"ok": True, "status": "connected"}
 
 
 def close_database_client() -> None:

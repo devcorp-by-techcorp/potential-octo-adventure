@@ -81,6 +81,17 @@ const hdr = (c, k) => { const h = c.init.headers || {}; const key = Object.keys(
     const t = make('cookie', () => json(204, undefined));
     ok('204 resolves undefined', (await t.api.request('POST', '/x', {})) === undefined);
   }
+  for (const method of ['GET', 'POST']) {
+    // A proxy or a captive network can answer 200 with its own page.
+    const t = make('cookie', () => ({ status: 200, ok: true, headers: { get: () => null }, text: async () => '<html>' }));
+    const err = await t.api.request(method, '/x', method === 'POST' ? {} : undefined).then(() => 'resolved', (e) => e);
+    ok(`a 200 ${method} whose body is not JSON rejects as unavailable`, err instanceof ApiError && err.kind === 'unavailable' && err.status === 0, String(err));
+    ok(`and its ${method} message does not say that nothing was sent or saved`, err instanceof ApiError && !/\b(not|never|n't|fail\w*)\b.*\b(sent|saved|reach\w*)\b|could not reach/i.test(err.message), String(err));
+  }
+  {
+    const t = make('cookie', () => json(200, undefined));
+    ok('a 200 with an empty body resolves undefined', (await t.api.request('POST', '/x', {})) === undefined);
+  }
   // apiBase rules
   const msg = "EXPO_PUBLIC_API_URL must be set to the backend's HTTPS origin";
   const thr = (...a) => { try { resolveApiBase(...a); return null; } catch (e) { return e.message; } };

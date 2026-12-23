@@ -1,6 +1,12 @@
 """Tests for the canonical MongoDB configuration resolver (no legacy aliases)."""
 
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+
 import pytest
+from fastapi import HTTPException
+from motor.core import AgnosticClientSession
+from pymongo.errors import DuplicateKeyError, OperationFailure
 
 import db as db_module
 
@@ -71,3 +77,88 @@ def test_positive_integer_options_validated(monkeypatch):
     monkeypatch.setenv("MONGODB_MAX_POOL_SIZE", "0")
     with pytest.raises(RuntimeError, match="greater than zero"):
         db_module._client_options()
+
+
+@pytest.fixture
+def transactions(monkeypatch):
+    """Run Motor's own retry loop without a server, on a clock the test moves."""
+    clock = SimpleNamespace(now=1000.0, committed=0)
+    monkeypatch.setattr("time.monotonic", lambda: clock.now)
+
+    class Session:
+        in_transaction = False
+        with_transaction = AgnosticClientSession.with_transaction
+
+        @asynccontextmanager
+        async def start_transaction(self, *args):
+            self.in_transaction = True
+            yield
+
+        async def abort_transaction(self):
+            self.in_transaction = False
+
+        async def commit_transaction(self):
+            self.in_transaction = False
+            clock.committed += 1
+
+    @asynccontextmanager
+    async def session():
+        yield Session()
+
+    async def start_session():
+        return session()
+
+    clock.database = SimpleNamespace(client=SimpleNamespace(start_session=start_session))
+    return clock
+
+
+def transient():
+    return OperationFailure(
+        "private-db-diagnostic", code=112,
+        details={"errorLabels": ["TransientTransactionError"]},
+    )
+
+
+async def test_transaction_starts_no_attempt_after_ten_seconds(transactions):
+    started = []
+
+    async def write(session):
+        started.append(transactions.now)
+        transactions.now += 4
+        raise transient()
+
+    with pytest.raises(HTTPException) as refused:
+        await db_module.transaction(transactions.database, write)
+    assert refused.value.status_code == 503
+    assert refused.value.detail == "Studio access is temporarily unavailable. Please try again."
+    # The next attempt would start at 1012 s, two seconds after the limit.
+    assert started == [1000, 1004, 1008] and transactions.committed == 0
+
+
+async def test_transaction_retries_conflicts_within_the_limit(transactions):
+    attempts = 0
+
+    async def write(session):
+        nonlocal attempts
+        attempts += 1
+        transactions.now += 1
+        if attempts < 5:
+            raise transient()
+        return "saved"
+
+    assert await db_module.transaction(transactions.database, write) == "saved"
+    assert attempts == 5 and transactions.committed == 1
+
+
+async def test_duplicate_key_retries_share_the_ten_second_limit(transactions):
+    attempts = 0
+
+    async def write(session):
+        nonlocal attempts
+        attempts += 1
+        transactions.now += 11
+        raise DuplicateKeyError("private-db-diagnostic")
+
+    with pytest.raises(HTTPException) as refused:
+        await db_module.transaction(transactions.database, write)
+    assert refused.value.status_code == 503 and attempts == 1

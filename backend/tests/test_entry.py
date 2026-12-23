@@ -11,6 +11,7 @@ import db as db_module
 import entry
 from config import get_settings
 from luma_policy import validate_reply
+from server import create_app
 
 
 @pytest.fixture(autouse=True)
@@ -358,6 +359,18 @@ async def test_booking_rate_limit(client):
     response = await client.post("/api/bookings", json=booking())
     assert response.status_code == 429
     assert response.headers["retry-after"] == "60"
+
+
+@pytest.mark.asyncio
+async def test_booking_rate_limit_counts_an_ipv6_network_as_one_visitor(client):
+    async def enquire(address):
+        transport = httpx.ASGITransport(app=create_app(), client=(address, 50000))
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as visitor:
+            return (await visitor.post("/api/bookings", json=booking())).status_code
+
+    statuses = [await enquire(f"2001:db8:1:2::{index:x}") for index in range(1, 8)]
+    assert statuses == [201] * 6 + [429]
+    assert await enquire("2001:db8:1:3::1") == 201
 
 
 @pytest.mark.parametrize(

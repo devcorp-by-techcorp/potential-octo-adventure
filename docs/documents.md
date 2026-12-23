@@ -16,6 +16,8 @@ DOCUMENT_STORAGE_LOCAL_ROOT=/absolute/private/directory/outside/repository
 DOCUMENT_MAX_BYTES=10485760
 ```
 
+The web proxy refuses request bodies over 11 MB (11,000,000 bytes), which leaves room for a default-size upload and its multipart wrapping. Raising `DOCUMENT_MAX_BYTES` above the default also needs that limit raised, in both places in `web/Caddyfile`.
+
 Local files use exclusive creation, restricted permissions and no-follow reads. Object identifiers consist only of server-created UUIDs; filenames cannot select a storage path. The local adapter rejects storage within the repository and production use. Railway's ephemeral application filesystem is not durable object storage.
 
 For R2, set `DOCUMENT_STORAGE_BACKEND=r2` and the existing server-only `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `R2_BUCKET_ORIGINALS`. The account ID must be a 32-character hexadecimal ID. Use a private bucket with public bucket/website access disabled and appropriately scoped credentials. The adapter connects to `https://{account_id}.r2.cloudflarestorage.com`, region `auto`, and uses S3 conditional object creation. It does not set public ACLs or return presigned or public URLs. Bucket access configuration requires operator verification before live use.

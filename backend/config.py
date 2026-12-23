@@ -55,6 +55,8 @@ class Settings(BaseSettings):
     auth_allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     auth_session_seconds: int = Field(default=28800, ge=60, le=604800)
     client_invitation_seconds: int = Field(default=86400, ge=60, le=604800)
+    # Web address used in invitation links issued by native (bearer) sessions.
+    public_web_origin: str | None = None
 
     @model_validator(mode="after")
     def validate_auth_origins(self):
@@ -76,6 +78,9 @@ class Settings(BaseSettings):
                 raise ValueError("AUTH_ALLOWED_ORIGINS must contain origins only")
             if self.is_production and parsed.scheme != "https":
                 raise ValueError("Production staff authentication requires HTTPS origins")
+        self.public_web_origin = (self.public_web_origin or "").strip().rstrip("/") or None
+        if self.public_web_origin and self.public_web_origin not in origins:
+            raise ValueError("PUBLIC_WEB_ORIGIN must be one of AUTH_ALLOWED_ORIGINS")
         if self.is_production and ("*" in self.cors_origin_list() or self.cors_origin_regex):
             raise ValueError("Production credentialed CORS requires explicit origins")
         return self

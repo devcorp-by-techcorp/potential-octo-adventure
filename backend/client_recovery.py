@@ -24,6 +24,7 @@ from auth import (
     password_hash,
     require_origin,
     throttle,
+    visitor_address,
 )
 from client_access import transaction
 from client_auth import cookie_name
@@ -120,7 +121,7 @@ async def ensure_indexes(database):
 
 
 async def budget(database, request, email=None, reset=False):
-    host = request.client.host if request.client else "unknown"
+    host = visitor_address(request)
     await throttle(
         database,
         "reset-ip" if reset else "request-ip",

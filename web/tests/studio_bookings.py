@@ -347,7 +347,6 @@ with (
                 assert db.staff_sessions.count_documents({
                     "identity_id": "browser-staff", "revoked_at": None
                 }) == 0
-        page.unroute(api_path, invalidate_save)
         assert db.bookings.find_one({"_id": booking["_id"]}) == before_denial
         assert db.booking_requests.find_one({"_id": enquiry["_id"]}) == enquiry
         expect(page).to_have_url(BASE + "/studio")
@@ -360,6 +359,9 @@ with (
             (artifact / f"booking-denial-{change}.txt").write_text(page.content())
             print(f"Booking denial render failure: {change}; URL {page.url}", flush=True)
             raise
+        # Keep interception on until the sign-in form is visible: turning it off
+        # while the page's session check is in flight can lose that request.
+        page.unroute(api_path, invalidate_save)
         assert not page.get_by_label("Private staff note").count()
         assert reference not in page.locator("body").inner_text()
         db.staff_identities.update_one(

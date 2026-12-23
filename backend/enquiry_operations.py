@@ -147,6 +147,7 @@ async def bulk_triage(
                 TriageUpdate(
                     expected_revision=target.expected_revision, studio_status=body.studio_status
                 ),
+                request,
                 actor,
             )
             results.append(

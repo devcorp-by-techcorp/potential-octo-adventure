@@ -162,7 +162,7 @@ async def test_staff_revocation_cannot_survive_changed_auth(client, setup, monke
 
     await enrolled(client, setup)
     grant = (await client.get(ACCESS)).json()[0]
-    original = client_access.fence_staff_session
+    original = client_access.fence_staff_write
     changed = False
 
     async def fence(database, request, identity, session):
@@ -177,7 +177,7 @@ async def test_staff_revocation_cannot_survive_changed_auth(client, setup, monke
                 await change_staff(action, EMAIL, password=PASSWORD if action == "reset" else None)
         await original(database, request, identity, session)
 
-    monkeypatch.setattr(client_access, "fence_staff_session", fence)
+    monkeypatch.setattr(client_access, "fence_staff_write", fence)
     response = await client.post(ACCESS + "/" + grant["id"] + "/revoke", headers=setup, json={})
     assert response.status_code == 401
     assert not (await get_database().client_access.find_one({"_id": grant["id"]})).get("revoked_at")

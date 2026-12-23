@@ -1,0 +1,70 @@
+# Weekly dependency updates. Minor and patch updates arrive as one pull request for each ecosystem;
+# each major update gets its own.
+
+version: 2
+updates:
+  # "/" means .github/workflows. Dependabot also updates the version comment beside each commit ID.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directory: /web
+    schedule:
+      interval: weekly
+    groups:
+      docker:
+        update-types: [minor, patch]
+
+  # uv generates the lock files here, so its updater regenerates them. It leaves out
+  # `-c requirements.txt` for the development lock, which could then hold different versions from
+  # production: before merging, run the second command under "Updating backend dependencies" in
+  # docs/deployment.md again on the update's branch.
+  - package-ecosystem: uv
+    directory: /backend
+    schedule:
+      interval: weekly
+    groups:
+      python:
+        update-types: [minor, patch]
+    # The app's tests use the npm package and these tests the Python one, with one shared browser
+    # download, so update the two together by hand.
+    ignore:
+      - dependency-name: "playwright"
+
+  # The pnpm workspace: the root manifest and lockfile cover web, apps/* and packages/*. Never add
+  # _ds, which is hash-verified.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      javascript:
+        update-types: [minor, patch]
+    # An Expo SDK fixes the versions of these packages, so they move together in an SDK upgrade.
+    # Patch updates still arrive, and security updates are not affected. The rules cannot tell the
+    # app from the website, so minor and major updates of the website's own React are held back too:
+    # make those by hand.
+    ignore:
+      # Must match the Python version: see the backend entry above.
+      - dependency-name: "playwright"
+      - dependency-name: "expo"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "expo-*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "@expo/*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "react-native"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "react-native-*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "react"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "react-dom"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "@types/react"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

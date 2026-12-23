@@ -21,6 +21,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pymongo.errors import DuplicateKeyError
 
+from auth import visitor_address
 from config import get_settings
 from db import get_database
 from luma_policy import safe_reply, validate_reply
@@ -80,7 +81,7 @@ _buckets: OrderedDict = OrderedDict()
 
 
 def limit(request: Request, kind: str, count: int):
-    key = (request.client.host if request.client else "unknown", kind)
+    key = (visitor_address(request), kind)
     now = time.monotonic()
     bucket = _buckets.pop(key, deque())
     while bucket and bucket[0] < now - 60:

@@ -1,0 +1,10 @@
+# Keys trusted to sign release tags. Read from main by .github/workflows/release.yml.
+#
+# One line per key, holding the PUBLIC half only (the contents of the .pub file):
+#
+#   release-signer namespaces="git" ssh-ed25519 AAAA...
+#   release-signer namespaces="git" sk-ssh-ed25519@openssh.com AAAA...
+#
+# The second form is for a key kept on a hardware security key. Use the name release-signer,
+# never an email address, and leave out the comment at the end of the .pub file: this file is
+# public. While no key is listed, every release tag is refused. See docs/releasing.md.

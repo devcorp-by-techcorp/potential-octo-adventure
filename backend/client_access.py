@@ -8,9 +8,6 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from pymongo import ReturnDocument
-from pymongo.errors import DuplicateKeyError
-from pymongo.read_concern import ReadConcern
-from pymongo.write_concern import WriteConcern
 from starlette.concurrency import run_in_threadpool
 
 import client_auth as clients
@@ -18,17 +15,19 @@ from auth import (
     TokenSessionResponse,
     database_errors,
     digest,
-    fence_staff_session,
+    fence_staff_write,
     normalize_email,
     now,
     password_hash,
     require_origin,
     require_staff,
     require_staff_write,
+    throttle,
     verify_password,
+    visitor_address,
 )
 from config import get_settings
-from db import get_database
+from db import get_database, transaction
 from studio_enquiries import next_cursor, page_query, projection, public_record
 
 router = APIRouter(prefix="/api")
@@ -164,25 +163,6 @@ async def ensure_indexes(database):
     )
 
 
-async def transaction(database, callback):
-    # A unique-index conflict between different invitations enrolling the same
-    # email can require a fresh snapshot. No partially written outcome escapes.
-    for attempt in range(3):
-        try:
-            async with await database.client.start_session() as session:
-                return await session.with_transaction(
-                    callback,
-                    read_concern=ReadConcern("snapshot"),
-                    write_concern=WriteConcern("majority"),
-                    max_commit_time_ms=10000,
-                )
-        except DuplicateKeyError:
-            if attempt == 2:
-                raise HTTPException(
-                    409, "Access changed. Sign in and check your enquiries."
-                ) from None
-
-
 def invitation_status(item):
     if item["status"] == "pending" and item["expires_at"].replace(tzinfo=UTC) <= now():
         return "expired"
@@ -198,6 +178,20 @@ def invitation_public(item):
     }
 
 
+def invitation_origin(request: Request) -> str:
+    """Web origin for an invitation link, chosen by the transport staff signed in with.
+
+    Cookie writes have already had their Origin verified. Bearer clients are not
+    browsers, so any Origin they send is ignored in favour of PUBLIC_WEB_ORIGIN.
+    """
+    if request.state.staff_transport == "cookie":
+        return request.headers["origin"]
+    origin = get_settings().public_web_origin
+    if not origin:
+        raise HTTPException(503, "Client invitations are not configured for the app yet.")
+    return origin
+
+
 @router.post("/studio/enquiries/{enquiry_id}/client-invitations", response_model=IssuedInvitation)
 async def issue(
     enquiry_id: UUID,
@@ -205,6 +199,9 @@ async def issue(
     request: Request,
     identity: Annotated[dict, Depends(require_staff_write)],
 ):
+    # Resolved first: a link that cannot be built must not revoke the pending one.
+    origin = invitation_origin(request)
+    # Chosen once, outside the transaction: its body can run again after a conflict.
     token = secrets.token_urlsafe(32)
     invitation_id = str(uuid4())
     with database_errors():
@@ -212,6 +209,7 @@ async def issue(
         await ensure_indexes(database)
 
         async def write(session):
+            await fence_staff_write(database, request, identity, session)
             enquiry = await database.booking_requests.find_one(
                 {"_id": str(enquiry_id)}, {"email": 1}, session=session
             )
@@ -250,10 +248,7 @@ async def issue(
 
         item = await transaction(database, write)
     # Only the issuing response contains the bearer secret; never a status API.
-    return {
-        **invitation_public(item),
-        "link": request.headers["origin"] + "/client/accept#" + token,
-    }
+    return {**invitation_public(item), "link": origin + "/client/accept#" + token}
 
 
 @router.get("/studio/enquiries/{enquiry_id}/client-invitations", response_model=InvitationPage)
@@ -286,17 +281,27 @@ async def invitation_list(
 
 @router.post("/studio/client-invitations/{invitation_id}/revoke", response_model=InvitationResponse)
 async def revoke(
-    invitation_id: UUID, body: EmptyBody, identity: Annotated[dict, Depends(require_staff_write)]
+    invitation_id: UUID,
+    body: EmptyBody,
+    request: Request,
+    identity: Annotated[dict, Depends(require_staff_write)],
 ):
     with database_errors():
         database = get_database()
-        item = await database.client_invitations.find_one_and_update(
-            {"_id": str(invitation_id), "status": "pending", "expires_at": {"$gt": now()}},
-            {"$set": {"status": "revoked", "revoked_at": now()}},
-            return_document=ReturnDocument.AFTER,
-        )
-        if not item:
-            raise HTTPException(409, "Invitation is no longer pending. Refresh its status.")
+
+        async def write(session):
+            await fence_staff_write(database, request, identity, session)
+            item = await database.client_invitations.find_one_and_update(
+                {"_id": str(invitation_id), "status": "pending", "expires_at": {"$gt": now()}},
+                {"$set": {"status": "revoked", "revoked_at": now()}},
+                return_document=ReturnDocument.AFTER,
+                session=session,
+            )
+            if not item:
+                raise HTTPException(409, "Invitation is no longer pending. Refresh its status.")
+            return item
+
+        item = await transaction(database, write)
     return invitation_public(item)
 
 
@@ -342,15 +347,17 @@ async def accept(body: AcceptBody, request: Request, response: Response):
     with database_errors():
         database = get_database()
         await ensure_indexes(database)
-        await clients.throttle(
+        await throttle(
             database,
             "ip",
-            request.client.host if request.client else "unknown",
+            visitor_address(request),
             20,
             "client_login_limits",
         )
         initial = await token_invitation(database, body)
-        await clients.throttle(database, "email", initial["email"], 5, "client_login_limits")
+        # Its own counter: strangers can fail sign-ins for an email, but cannot reach this
+        # without a valid invitation token.
+        await throttle(database, "accept-email", initial["email"], 5, "client_login_limits")
         encoded = (
             await run_in_threadpool(password_hash, body.password.get_secret_value())
             if body.password
@@ -619,10 +626,13 @@ async def client_bookings(identity: Annotated[dict, Depends(clients.require_clie
     """Project bookings only through active, explicit enquiry grants."""
     with database_errors():
         database = get_database()
+        # The newest 100 grants. A grant without granted_at sorts after every dated one, by id.
+        # An enquiry has at most one booking, so the limit below never drops another.
         grants = (
             await database.client_access.find(
                 {"client_id": identity["_id"], "revoked_at": None}, {"enquiry_id": 1}
             )
+            .sort([("granted_at", -1), ("_id", -1)])
             .limit(100)
             .to_list(length=100)
         )
@@ -738,7 +748,7 @@ async def revoke_grant(
         database = get_database()
 
         async def write(session):
-            await fence_staff_session(database, request, identity, session)
+            await fence_staff_write(database, request, identity, session)
             grant = await database.client_access.find_one(
                 {"_id": str(grant_id), "enquiry_id": str(enquiry_id)}, session=session
             )

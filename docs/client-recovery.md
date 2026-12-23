@@ -28,7 +28,8 @@ message for enabled clients, unknown emails, disabled accounts and other roles.
 Only an enabled existing client receives a token. Email and trusted connection
 IP budgets use existing hashed MongoDB throttle buckets and TTL cleanup.
 Requests are limited to three per email and ten per IP per15-minute window;
-reset attempts are limited to20 per IP in that window. No forwarded IP header is
+reset attempts are limited to20 per IP in that window. An IPv6 address counts as
+its /64 network, and an IPv4-mapped one as its IPv4 address. No forwarded IP header is
 trusted independently. Database outages are reported as service errors.
 
 Each request creates a fresh32-byte random token, stores only its SHA256 hash,

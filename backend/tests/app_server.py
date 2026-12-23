@@ -26,7 +26,7 @@ os.environ["CORS_ORIGIN_REGEX"] = ""
 os.environ["AUTH_SESSION_SECONDS"] = "28800"
 
 import auth  # noqa: E402
-import client_auth  # noqa: E402
+import client_access  # noqa: E402
 from auth import digest, normalize_email, password_hash  # noqa: E402
 from bookings import TRANSITIONS, CalendarDate, State  # noqa: E402
 from config import Settings, get_settings  # noqa: E402
@@ -44,8 +44,8 @@ PASSWORD = "app-test-password"
 FIXTURE_CLIENT = "0a9c11e7-0000-4000-8000-000000000001"
 FIXTURE_CLIENT_EMAIL = "client@example.test"
 
-# The suites sign in far more often than the real 5-per-email budget allows.
-for module in (auth, client_auth):
+# The suites sign in far more often than the real sign-in limits allow.
+for module in (auth, client_access):
     original = module.throttle
 
     async def relaxed(database, kind, value, limit, collection=None, _original=original):

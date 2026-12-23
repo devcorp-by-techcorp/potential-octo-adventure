@@ -100,10 +100,14 @@ reject replies generated against a conversation changed during the API call.
 Conversations contain personal information and are stored for at most one day
 with a MongoDB TTL index (physical deletion follows MongoDB's TTL sweep).
 The chat discloses OpenAI processing and storage. Rate limits bound calls per
-IP and conversation; the IP limiter is process-local. Use deployment-level
-limits for multiple replicas and configure trusted proxy handling before relying
-on client IP limits behind a proxy. The app does not trust arbitrary forwarded
-headers. The model has no live availability calendar; all dates require review.
+IP and conversation; an IPv6 address counts as its /64 network, and an
+IPv4-mapped one as its IPv4 address. The IP limiter is process-local. Use deployment-level
+limits for multiple replicas. Behind Railway and Caddy, IP limits are shared
+between visitors until `TRUSTED_PROXY_RANGES` (web) and `FORWARDED_ALLOW_IPS`
+(backend) are set. The Railway ranges are still to be measured; see
+[proxy trust](deployment.md#proxy-trust) for that and the two-visitor test. By
+default only loopback senders may supply forwarded headers. The model has no live
+availability calendar; all dates require review.
 
 The collection data in `web/src/data/studio.js` and Luma's catalogue prompt in
 `backend/entry.py` must be updated together when studio prices change.
