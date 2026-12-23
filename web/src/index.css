@@ -857,8 +857,12 @@ body[data-theme="light"] .collection-badge {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+/* Padding makes these text links 44px targets; it does not move the text around them. It reaches
+   past the message box, where only a positioned element receives the tap. */
 .form-error a,
 .chat-error a {
+  position: relative;
+  padding-block: var(--space-s4);
   text-decoration: underline;
 }
 .booking-receipt {
@@ -926,7 +930,7 @@ body[data-theme="light"] .collection-badge {
 }
 /* Padding makes these text links 44px targets; it does not move the text around them. */
 .studio-entry p a {
-  padding-block: var(--space-s3);
+  padding-block: var(--space-s2);
 }
 .portal-entry > a:not(.studio-button) {
   padding-block: var(--space-s3);
@@ -965,6 +969,8 @@ body[data-theme="light"] .collection-badge {
   max-height: calc(100dvh - 48px);
   display: flex;
   flex-direction: column;
+  /* In a short window an error message leaves no room for the AI disclosure: let it scroll. */
+  overflow-y: auto;
   border: 1px solid var(--border-gold);
   background: var(--surface-elevated);
   box-shadow: 0 20px 60px #0003;

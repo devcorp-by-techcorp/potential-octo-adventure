@@ -2,7 +2,7 @@
 
 portal_shell.py covers the signed-in portal. This suite covers the surfaces in
 surface_registry.py that anyone can open: at each of the sixteen checkpoints, what the page
-shows, horizontal overflow, theme, and 44 px tap targets that really receive the tap.
+shows, content too wide for the screen, theme, and 44 px tap targets that really receive the tap.
 
 The API is a UI-only fixture (surface_registry.py): this verifies pages, not the server.
 Nothing is tolerated. A violation fails the run, and so does a surface that can't be opened at
@@ -39,7 +39,27 @@ ROOT = Path(__file__).resolve().parents[2]
 ARTIFACTS = Path(os.getenv("PUBLIC_MATRIX_ARTIFACTS", ROOT / "work/public-matrix"))
 SURFACES = sr.PUBLIC + sr.ENTRY
 RANGE = list(dict.fromkeys(SAMPLES + EDGES))
-OVERFLOW_JS = "document.documentElement.scrollWidth - innerWidth"
+# Content that is too wide makes the page scroll sideways, or is cut off inside a container that
+# clips or scrolls. The page's own width never shows the second kind, so measure those too.
+OVERFLOW_JS = """() => [
+  ['the page', document.documentElement.scrollWidth - innerWidth],
+  ...['.studio-page', 'dialog[open]', '.luma-panel:not([hidden])', '.chat-messages'].flatMap(
+    name => [...document.querySelectorAll(name)].map(
+      el => [name, el.scrollWidth - el.clientWidth])),
+].filter(([, extra]) => extra > 0).map(([name, extra]) => `${name}: ${extra}px too wide`)"""
+# Whether something can be read inside `scope`, which may have to be scrolled first.
+REACHABLE_JS = """([selector, scope]) => {
+  const el = document.querySelector(selector);
+  if (!el) return 'not found';
+  el.scrollIntoView({block: 'nearest', behavior: 'instant'});
+  const box = el.getBoundingClientRect();
+  const within = document.querySelector(scope).getBoundingClientRect();
+  const past = Math.max(box.bottom - Math.min(within.bottom, innerHeight),
+                        Math.max(within.top, 0) - box.top);
+  if (past > 0.5) return `${Math.round(past)}px of it cannot be reached`;
+  const top = document.elementFromPoint(box.left + 2, box.bottom - 2);
+  return top && el.contains(top) ? null : `covered by ${top ? top.className : 'nothing'}`;
+}"""
 IMAGE = ('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800">'
          '<rect width="600" height="800" fill="#777"/></svg>')
 
@@ -50,14 +70,18 @@ class Fixture:
     def __init__(self):
         self.replies = {}
         self.calls = set()
+        self.bodies = {}
 
     def expect(self, replies):
         self.replies = replies
         self.calls = set()
+        self.bodies = {}
 
     def handle(self, route):
         path = urlparse(route.request.url).path
         self.calls.add(path)
+        if route.request.method == "POST":
+            self.bodies.setdefault(path, []).append(route.request.post_data_json)
         status, body = self.replies.get(path, (501, {"detail": "No fixture for this call."}))
         route.fulfill(status=status, json=body)
 
@@ -83,9 +107,31 @@ class Matrix:
 def locate(page, how, name):
     if how == "text":
         return page.get_by_text(name, exact=True)
+    if how == "css":
+        return page.locator(name)
     if how == "label":
         return page.get_by_label(name, exact=True)
     return page.get_by_role(how, name=name, exact=True) if name else page.get_by_role(how)
+
+
+def take_steps(page, surface):
+    """Do what the registry says once the surface is open, and wait for the reply to it."""
+    *before, last = surface["steps"]
+    path = list(surface["after"])[-1]
+    for step in before:
+        take_step(page, *step)
+    with page.expect_response(lambda reply: urlparse(reply.url).path == path, timeout=5000):
+        take_step(page, *last)
+    page.evaluate("new Promise(done => requestAnimationFrame(() => setTimeout(done)))")
+
+
+def take_step(page, action, name, text=None):
+    if action == "fill":
+        page.get_by_label(name, exact=True).fill(text, timeout=5000)
+    elif action == "check":
+        page.get_by_label(name, exact=True).check(timeout=5000)
+    else:
+        page.get_by_role("button", name=name, exact=True).click(timeout=5000)
 
 
 def attempt(check):
@@ -104,7 +150,7 @@ def visit(page, fixture, base, surface):
     This replaces a wait for network idle, which costs half a second a page. (The older suite's
     note that the not-found page never reaches network idle was wrong: it does.)
     """
-    fixture.expect(surface["api"])
+    fixture.expect({**surface["api"], **surface["after"]})
     if "#" in surface["route"]:
         # Only the fragment may differ from the last page, which would not load the page again.
         page.goto("about:blank")
@@ -132,9 +178,13 @@ def content_problems(page, fixture, surface):
             locate(page, how, name)).to_have_count(0)))
     problems = [f"{claim}: {failure}" for claim, check in expected
                 if (failure := attempt(check))]
-    if fixture.calls != set(surface["api"]):
-        problems.append(f"API calls were {sorted(fixture.calls)}, "
-                        f"expected {sorted(surface['api'])}")
+    calls = {*surface["api"], *surface["after"]}
+    if fixture.calls != calls:
+        problems.append(f"API calls were {sorted(fixture.calls)}, expected {sorted(calls)}")
+    for path, body in surface["sends"].items():
+        sent = fixture.bodies.get(path, [])
+        if not sent or any(item != body for item in sent):
+            problems.append(f"{path} was sent {sent}, expected {body}")
     return problems
 
 
@@ -160,8 +210,7 @@ def check_surface(page, fixture, matrix, surface, width, height):
 
     record("content", content_problems(page, fixture, surface))
 
-    overflow = page.evaluate(OVERFLOW_JS)
-    record("h-overflow", [f"{overflow}px of horizontal overflow"] if overflow > 0 else [])
+    record("h-overflow", page.evaluate(OVERFLOW_JS))
     record("non-gallery-dark", page.evaluate(NON_GALLERY_DARK_JS))
 
     controls = page.evaluate(EFFECTIVE_TARGET_JS, surface["scope"])
@@ -170,6 +219,9 @@ def check_surface(page, fixture, matrix, surface, width, height):
 
     if surface["targets"]:
         record("hit-area", hit_problems(page, surface))
+    if surface["reachable"]:
+        record("reachable", [f"{name}: {problem}" for name in surface["reachable"]
+                             if (problem := page.evaluate(REACHABLE_JS, [name, surface["scope"]]))])
 
 
 def check_openers(page, matrix, width, height):
@@ -199,7 +251,7 @@ def run(base):
         try:
             for surface in SURFACES:
                 started, first = time.monotonic(), len(matrix.rows)
-                for width, height in CHECKPOINTS:
+                for width, height in [*CHECKPOINTS, *surface["also"]]:
                     if not sr.applicable(surface, width):
                         continue
                     page.set_viewport_size({"width": width, "height": height})
@@ -209,6 +261,11 @@ def run(base):
                         failure = attempt(lambda opener=opener: opener.click(timeout=5000))
                         if failure:
                             matrix.check("opens", surface["id"], width, height, [failure])
+                            continue
+                    if surface["steps"]:
+                        failure = attempt(lambda surface=surface: take_steps(page, surface))
+                        if failure:
+                            matrix.check("steps", surface["id"], width, height, [failure])
                             continue
                     check_surface(page, fixture, matrix, surface, width, height)
                     if surface is landing:
@@ -232,10 +289,8 @@ def run(base):
             for width, height in RANGE:
                 page.set_viewport_size({"width": width, "height": height})
                 visit(page, fixture, base, landing)
-                problems = content_problems(page, fixture, landing)
-                overflow = page.evaluate(OVERFLOW_JS)
-                if overflow > 0:
-                    problems.append(f"{overflow}px of horizontal overflow")
+                problems = (content_problems(page, fixture, landing)
+                            + page.evaluate(OVERFLOW_JS))
                 matrix.check("continuous-range", landing["id"], width, height, problems)
             print(f"Checked {len(RANGE)} further sizes between the checkpoints", flush=True)
             if errors:
