@@ -319,8 +319,9 @@ Do not try to clean up by deleting tags or rewriting history.
 
 ## Limits and follow-ups
 
-- The workflows use GitHub's own `actions/*` at major-version tags, and CI also uses
-  `pnpm/action-setup`. Those tags can change. Pinning each one to a full commit ID is still to do.
+- Every action in the workflows is pinned to a full commit ID, with its version in a comment.
+  Dependabot proposes updates each week. Before merging one, check that the commit is the one the
+  version's tag points to in the action's own repository.
 - The signature shows who approved the code. The checksums and attestation show which files the
   workflow published for it, with the limit on the web files explained under
   [Verify a release](#verify-a-release). None of them shows that the code is free of faults.

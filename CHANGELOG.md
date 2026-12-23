@@ -25,6 +25,8 @@ format. Nothing has been released yet.
   has no screen for this yet.
 - The web server refuses request bodies over 11 MB.
 - Backend packages are installed from a lock file with hashes.
+- GitHub Actions and the web image's base images are pinned to exact versions, and Dependabot
+  proposes updates each week.
 
 ### Fixed
 
@@ -36,6 +38,8 @@ format. Nothing has been released yet.
 ### Security
 
 - Upgraded backend packages with known vulnerabilities.
+- Upgraded React Router, Vite and two app build tools with known vulnerabilities. CI now fails on
+  a critical JavaScript advisory.
 - Sign-in limits now count each visitor and account together, and a successful sign-in no
   longer uses up the limit.
 - Addresses in one IPv6 network now count as one visitor for rate limits.
