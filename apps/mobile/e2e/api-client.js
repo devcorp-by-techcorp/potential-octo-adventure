@@ -1,4 +1,4 @@
-// API client checks: credential modes, error mapping, single 401 callback, base URL rules.
+// API client checks: credential modes, error mapping, single 401 callback, base URL rules, deadline.
 // Transpiles the TypeScript modules that import nothing from react-native or expo; needs only `typescript`.
 const ts = require('typescript'), fs = require('fs'), path = require('path'), os = require('os');
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'api-'));
@@ -131,15 +131,91 @@ const hdr = (c, k) => { const h = c.init.headers || {}; const key = Object.keys(
     const t = make('cookie', hang);
     const controller = new AbortController();
     const pending = auth.signOutRequest(t.api, 'staff', { skipUnauthorized: true, signal: controller.signal }).then(() => 'resolved', (e) => e);
-    ok('the signal is passed to fetch', t.calls[0]?.init.signal === controller.signal);
+    const given = t.calls[0]?.init.signal;
+    ok('fetch gets a signal, not yet aborted', !!given && given.aborted === false);
     controller.abort();
     const err = await pending;
+    ok("aborting the caller's signal aborts the one fetch was given", given?.aborted === true);
     ok('an aborted request rejects as unavailable', err instanceof ApiError && err.kind === 'unavailable', String(err));
   }
   {
     const t = make('cookie', () => ({ status: 200, ok: true, headers: { get: () => null }, text: async () => { throw Object.assign(new Error('aborted'), { name: 'AbortError' }); } }));
     const err = await t.api.request('GET', '/x').then(() => 'resolved', (e) => e);
     ok('an abort while reading the body rejects as unavailable', err instanceof ApiError && err.kind === 'unavailable', String(err));
+  }
+
+  // The default deadline (final review, item 3), on a fake clock.
+  {
+    const real = { setTimeout: global.setTimeout, clearTimeout: global.clearTimeout };
+    let now = 0, ids = 0; const timers = new Map();
+    const flush = () => new Promise((r) => setImmediate(r));
+    const tick = async (ms) => { now += ms; for (const [id, t] of [...timers]) if (t.at <= now) { timers.delete(id); t.fn(); } await flush(); };
+    const watchOf = (p) => { const o = { done: false }; p.then((v) => { o.done = true; o.value = v; }, (e) => { o.done = true; o.error = e; }); return o; };
+    const timedOut = (o) => o.done && o.error instanceof ApiError && o.error.kind === 'unavailable' && o.error.status === 0;
+    global.setTimeout = (fn, ms) => { timers.set(++ids, { fn, at: now + ms }); return ids; };
+    global.clearTimeout = (id) => { timers.delete(id); };
+    const late = []; const onLate = (e) => late.push(String(e)); process.on('unhandledRejection', onLate);
+    try {
+      // Neither fetch nor the body need honour the signal for the request to end.
+      const never = () => new Promise(() => {});
+      {
+        const t = make('cookie', never); const o = watchOf(t.api.request('POST', '/x', {})); await flush();
+        await tick(19999); const early = o.done; await tick(1);
+        ok('a request never answered rejects as unavailable at 20 s, not before', !early && timedOut(o), `early=${early} ${o.error}`);
+        ok('and aborts the fetch', t.calls[0].init.signal?.aborted === true);
+        ok('and leaves no timer', timers.size === 0, String(timers.size));
+        timers.clear();
+      }
+      for (const [what, status] of [['a success', 200], ['an error', 401]]) {
+        let answer; const body = new Promise((r) => { answer = r; });
+        const t = make('cookie', () => ({ status, ok: status === 200, headers: { get: () => null }, text: () => body }));
+        const o = watchOf(t.api.request('GET', '/x')); await flush();
+        await tick(20000);
+        ok(`the deadline covers the body of ${what} answer`, timedOut(o), String(o.error));
+        answer('{"detail":"late"}'); await flush();
+        ok(`${what} body that arrives late changes nothing`, t.unauthCount() === 0 && timedOut(o));
+        timers.clear();
+      }
+      {
+        const t = make('cookie'); await t.api.request('GET', '/x');
+        const bad = make('cookie', () => json(404, {})); await bad.api.request('GET', '/x').catch(() => {});
+        const down = make('cookie', () => { throw new TypeError('down'); }); await down.api.request('GET', '/x').catch(() => {});
+        ok('an answered, a refused and a failed request each clear the timer', timers.size === 0, String(timers.size));
+        timers.clear();
+      }
+      {
+        const caller = new AbortController(); let added = 0, removed = 0;
+        const add = caller.signal.addEventListener.bind(caller.signal), rem = caller.signal.removeEventListener.bind(caller.signal);
+        caller.signal.addEventListener = (...a) => { added++; add(...a); }; caller.signal.removeEventListener = (...a) => { removed++; rem(...a); };
+        const t = make('cookie'); await t.api.request('GET', '/x', undefined, { signal: caller.signal });
+        ok("the listener on the caller's signal is removed afterwards", added === 1 && removed === 1, `${added} ${removed}`);
+        const hung = make('cookie', never); const o = watchOf(hung.api.request('GET', '/x', undefined, { signal: caller.signal })); await flush();
+        caller.abort(); await flush();
+        ok("the caller's own abort still ends it early, and clears the timer", timedOut(o) && timers.size === 0, `${o.error} ${timers.size}`);
+        timers.clear();
+        const refused = make('cookie'); const r = watchOf(refused.api.request('POST', '/x', {}, { signal: caller.signal })); await flush();
+        ok('a signal aborted beforehand sends nothing', timedOut(r) && refused.calls.length === 0 && timers.size === 0, `${r.error} calls=${refused.calls.length}`);
+        timers.clear();
+      }
+      {
+        const t = make('cookie', never, { timeoutMs: 50 }); const o = watchOf(t.api.request('GET', '/x')); await flush(); await tick(50);
+        ok('the limit can be set per client', timedOut(o), String(o.error));
+        timers.clear();
+      }
+      {
+        // React Native 0.74 may lack both helpers.
+        const kept = [AbortSignal.any, AbortSignal.timeout]; AbortSignal.any = undefined; AbortSignal.timeout = undefined;
+        const caller = new AbortController(); const t = make('bearer', never);
+        const o = watchOf(t.api.request('GET', '/x', undefined, { signal: caller.signal })); await flush(); await tick(20000);
+        ok('it works without AbortSignal.any and AbortSignal.timeout', timedOut(o), String(o.error));
+        [AbortSignal.any, AbortSignal.timeout] = kept; timers.clear();
+      }
+      {
+        let fail; const t = make('cookie', () => new Promise((_, reject) => { fail = reject; }));
+        const o = watchOf(t.api.request('GET', '/x')); await flush(); await tick(20000); fail(new Error('late')); await flush();
+        ok('a fetch that fails after the deadline raises nothing further', timedOut(o) && late.length === 0, late.join());
+      }
+    } finally { Object.assign(global, real); process.off('unhandledRejection', onLate); }
   }
 
   console.log(res.join('\n')); const bad = res.filter((r) => r.startsWith('FAIL')).length;

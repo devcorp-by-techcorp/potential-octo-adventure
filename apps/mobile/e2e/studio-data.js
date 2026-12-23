@@ -1702,6 +1702,59 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
       }
     });
 
+    await section('Public enquiry that is never answered', async () => {
+      // The backend receives the enquiry but its answer never arrives. After 20 s the sheet says so
+      // and can be closed; the answers are kept, and sending again makes no second enquiry.
+      const { c, p, e } = await fresh();
+      let letGo = () => {}; const never = new Promise((r) => { letGo = r; });
+      try {
+        await reset(backend);
+        const NAME = `Unanswered Uma ${sn}`;
+        const ids = [];
+        await p.route((url) => url.pathname === '/api/bookings', async (route) => {
+          ids.push(route.request().postDataJSON().request_id);
+          if (ids.length > 1) return route.continue();
+          await route.fetch(); // received and stored
+          await never;
+          await route.abort().catch(() => {});
+        });
+        await p.goto(`${base}/marketing`);
+        const openPublic = async () => { await p.getByRole('button', { name: 'Begin an enquiry' }).first().click(); await p.getByText(/Step 1 of 3/i).first().waitFor(); };
+        const nameBox = p.getByLabel('Full name · required');
+        const consentTick = p.getByRole('checkbox', { name: 'I agree to Illuminate Studios contacting me about this enquiry' });
+        await openPublic();
+        await p.getByRole('button', { name: 'Next month' }).click();
+        await p.getByRole('button', { name: /\b15 [A-Z][a-z]+ \d{4}/ }).first().click();
+        await action(p, 'Continue').click();
+        await nameBox.fill(NAME);
+        await p.getByLabel('Email · required').fill('uma@example.test');
+        await p.getByLabel('Venue or location').fill('Abbotsford Convent');
+        await consentTick.click();
+        const started = Date.now();
+        await action(p, 'Send tentative request').click();
+        const told = await poll(p, async () => (await bodyText(p)).includes(UNAVAILABLE), 30000);
+        const took = Date.now() - started;
+        ok(T('an enquiry never answered shows the retryable message after about 20 s'), told && took > 18000 && took < 26000, `told=${told} after ${took} ms`);
+        ok(T('and does not claim that nothing was sent'), !/not sent|wasn't sent|nothing was sent|could not be sent/i.test(await bodyText(p)));
+        await action(p, 'Close').click();
+        ok(T('"Close" then closes the sheet'), await poll(p, async () => !/Step \d of 3/i.test(await bodyText(p)), 3000));
+        if (/Step \d of 3/i.test(await bodyText(p))) throw new Error('the sheet is still open');
+        await openPublic();
+        await action(p, 'Continue').click();
+        await nameBox.waitFor();
+        ok(T('reopened, the answers are kept'), (await nameBox.inputValue()) === NAME && (await p.getByLabel('Venue or location').inputValue()) === 'Abbotsford Convent' && (await consentTick.getAttribute('aria-checked')) === 'true');
+        await action(p, 'Send tentative request').click();
+        await waitText(p, /IS-[0-9A-F]{12}/);
+        const receipt = /IS-[0-9A-F]{12}/.exec(await bodyText(p));
+        const stored = (await staff('GET', '/api/studio/enquiries?limit=100')).items.filter((x) => x.name === NAME);
+        ok(T('sending again gives one enquiry, not two, and its reference'), ids.length === 2 && ids[0] === ids[1] && stored.length === 1 && !!receipt && receipt[0] === stored[0].reference, `sent=${ids.length} stored=${stored.length} receipt=${receipt}`);
+      } finally {
+        letGo();
+        ok(T('unanswered enquiry: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
     // ── Shoot Tracker (Task 8) ──
     // The phase ladder is driven by booking state: planning → Inquiry Received; confirmed and
     // preparation → Date Confirmed; shoot → Shoot Day; gallery_preparation → Curating Your Gallery;

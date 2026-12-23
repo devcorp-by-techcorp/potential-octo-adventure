@@ -39,7 +39,7 @@ function validationMessage(detail: unknown[]): string {
 export interface RequestOptions {
   /** A 401 still throws, but neither calls onUnauthorized nor arms the one-shot guard (sign-in requests). */
   skipUnauthorized?: boolean;
-  /** Aborting rejects the request as "unavailable". */
+  /** Aborting rejects the request as "unavailable", ahead of the client's own deadline. */
   signal?: AbortSignal;
 }
 
@@ -55,15 +55,49 @@ export interface ApiClientDeps {
   getToken(): string | null;
   getCsrf(): string | null;
   onUnauthorized(message: string): void;
+  /** How long one request may take, its body included; REQUEST_TIMEOUT_MS unless given. */
+  timeoutMs?: number;
 }
+
+/**
+ * A request that has not finished by now is given up as "unavailable". A write given up this way may
+ * still have reached the server, so nothing here or on screen may say that it was not sent; every
+ * write is safe to send again (the same request id, a revision check, or an idempotent change).
+ */
+export const REQUEST_TIMEOUT_MS = 20_000;
 
 export function createApiClient(deps: ApiClientDeps): ApiClient {
   let unauthorizedFired = false;
 
+  /**
+   * The exchange, ended early by the deadline or by the caller's own signal. The race ends it even
+   * where a runtime does not stop a body read on abort. AbortSignal.any and AbortSignal.timeout are
+   * not used: React Native 0.74 may lack them.
+   */
   async function request<T>(method: "GET" | "POST" | "PATCH", path: string, body?: unknown, options?: RequestOptions): Promise<T> {
+    const caller = options?.signal;
+    if (caller?.aborted) throw new ApiError(0, "unavailable", "Could not reach the server");
+    const controller = new AbortController();
+    let stop = () => {};
+    const stopped = new Promise<never>((_, reject) => {
+      stop = () => {
+        reject(new ApiError(0, "unavailable", "Could not reach the server"));
+        controller.abort();
+      };
+    });
+    const timer = setTimeout(stop, deps.timeoutMs ?? REQUEST_TIMEOUT_MS);
+    caller?.addEventListener("abort", stop);
+    try {
+      return await Promise.race([exchange<T>(method, path, body, options, controller.signal), stopped]);
+    } finally {
+      clearTimeout(timer);
+      caller?.removeEventListener("abort", stop);
+    }
+  }
+
+  async function exchange<T>(method: "GET" | "POST" | "PATCH", path: string, body: unknown, options: RequestOptions | undefined, signal: AbortSignal): Promise<T> {
     const headers: Record<string, string> = { Accept: "application/json" };
-    const init: RequestInit = { method, headers };
-    if (options?.signal) init.signal = options.signal;
+    const init: RequestInit = { method, headers, signal };
     if (body !== undefined) {
       headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(body);
@@ -93,6 +127,8 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
       } catch {
         // non-JSON error body
       }
+      // Given up while this was being read: a late 401 must not sign anyone out.
+      if (signal.aborted) throw new ApiError(0, "unavailable", "Could not reach the server");
       const kind = kindFor(response.status);
       const message = detail || `Request failed (${response.status})`;
       if (kind === "unauthorized" && !options?.skipUnauthorized && !unauthorizedFired) {
