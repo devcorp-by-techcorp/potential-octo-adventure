@@ -329,6 +329,34 @@ async def test_public_defaults_retries_preserve_triage_no_leak(client, authorize
     assert "studio_status" not in str(captured)
 
 
+def end_access_during_transaction(monkeypatch, module, record_kind):
+    """Disable the account, or end the session, once the write's snapshot is open.
+
+    The fence must then conflict, and the retry must see the change and refuse.
+    Returns a list that grows by one for each attempt.
+    """
+    original = module.fence_staff_write
+    attempts = []
+
+    async def fence(database, request, identity, session):
+        attempts.append(record_kind)
+        if len(attempts) == 1:
+            await database.staff_identities.find_one({"_id": identity["_id"]}, session=session)
+            if record_kind == "account":
+                await database.staff_identities.update_one(
+                    {"_id": identity["_id"]}, {"$set": {"enabled": False}}
+                )
+            else:
+                await database.staff_sessions.update_one(
+                    {"_id": request.state.staff_session["_id"]},
+                    {"$set": {"revoked_at": auth.now()}},
+                )
+        await original(database, request, identity, session)
+
+    monkeypatch.setattr(module, "fence_staff_write", fence)
+    return attempts
+
+
 @pytest.mark.parametrize("operation", ["list", "detail", "update"])
 @pytest.mark.parametrize("failure_at", ["connection", "operation"])
 async def test_database_failure_generic_no_false_save(
@@ -698,3 +726,47 @@ async def test_simultaneous_saves_by_one_account_all_succeed(client, authorized)
     assert [response.status_code for response in responses] == [200] * 10
     assert {response.json()["studio_revision"] for response in responses} == {1}
     assert await get_database().booking_requests.count_documents({"studio_revision": 1}) == 10
+
+
+async def test_failure_after_the_save_rolls_back_the_save_and_its_fence(
+    client, authorized, monkeypatch
+):
+    path = await seed()
+    database = get_database()
+    before = await database.booking_requests.find_one({})
+    account = await database.staff_identities.find_one({})
+    session_record = await database.staff_sessions.find_one({})
+    original = inbox.transaction
+    written = []
+
+    async def fail_after_write(database, callback):
+        async def write(session):
+            written.append(await callback(session))
+            raise ServerSelectionTimeoutError("private-db-diagnostic")
+
+        return await original(database, write)
+
+    monkeypatch.setattr(inbox, "transaction", fail_after_write)
+    response = await client.patch(
+        path, headers=authorized, json={"expected_revision": 0, "studio_note": "never saved"}
+    )
+    assert response.status_code == 503 and "private" not in response.text
+    assert [item["studio_note"] for item in written] == ["never saved"]
+    assert await database.booking_requests.find_one({}) == before
+    assert await database.staff_identities.find_one({}) == account
+    assert await database.staff_sessions.find_one({}) == session_record
+
+
+@pytest.mark.parametrize("record_kind", ["account", "session"])
+async def test_save_refused_when_access_ends_during_the_transaction(
+    client, authorized, monkeypatch, record_kind
+):
+    path = await seed()
+    before = await get_database().booking_requests.find_one({})
+    attempts = end_access_during_transaction(monkeypatch, inbox, record_kind)
+    response = await client.patch(
+        path, headers=authorized, json={"expected_revision": 0, "studio_note": "never saved"}
+    )
+    assert response.status_code == 401, response.text
+    assert len(attempts) >= 2
+    assert await get_database().booking_requests.find_one({}) == before

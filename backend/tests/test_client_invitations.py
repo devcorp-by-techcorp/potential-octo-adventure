@@ -9,7 +9,7 @@ import time
 from datetime import timedelta
 from pathlib import Path
 from typing import Annotated
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import Depends, Request
@@ -26,7 +26,7 @@ from db import get_database
 from server import create_app
 from staff import change_staff
 from tests.test_auth import EMAIL, ORIGIN, PASSWORD, login, sign_in
-from tests.test_studio_enquiries import record
+from tests.test_studio_enquiries import end_access_during_transaction, record
 
 CLIENT_PASSWORD = "client-test-password-long"
 RECIPIENT = "client@example.test"
@@ -1325,6 +1325,60 @@ async def test_invitation_write_refused_when_staff_disabled_after_authorization(
     assert await database.client_invitation_heads.find_one({}) == head
 
 
+async def invitation_write(client, setup, operation):
+    """The path of a write on an enquiry that already has a pending invitation."""
+    pending, _ = await issue(client, setup)
+    if operation == "issue":
+        return ISSUE
+    return "/api/studio/client-invitations/" + pending["id"] + "/revoke"
+
+
+@pytest.mark.parametrize("operation", ["issue", "revoke"])
+async def test_failure_after_an_invitation_write_rolls_back_every_record(
+    client, setup, monkeypatch, operation
+):
+    database = get_database()
+    path = await invitation_write(client, setup, operation)
+    names = (
+        "client_invitations", "client_invitation_heads", "staff_identities", "staff_sessions"
+    )
+    before = {name: await database[name].find({}).to_list(10) for name in names}
+    original = access.transaction
+    written = []
+
+    async def fail_after_write(database, callback):
+        async def write(session):
+            written.append(await callback(session))
+            raise ServerSelectionTimeoutError("private-db-diagnostic")
+
+        return await original(database, write)
+
+    monkeypatch.setattr(access, "transaction", fail_after_write)
+    response = await client.post(path, headers=setup, json={})
+    assert response.status_code == 503 and "private" not in response.text
+    assert [item["status"] for item in written] == [
+        "pending" if operation == "issue" else "revoked"
+    ]
+    assert {name: await database[name].find({}).to_list(10) for name in names} == before
+
+
+@pytest.mark.parametrize("operation", ["issue", "revoke"])
+@pytest.mark.parametrize("record_kind", ["account", "session"])
+async def test_invitation_write_refused_when_access_ends_during_the_transaction(
+    client, setup, monkeypatch, operation, record_kind
+):
+    database = get_database()
+    path = await invitation_write(client, setup, operation)
+    before = await database.client_invitations.find({}).to_list(10)
+    head = await database.client_invitation_heads.find_one({})
+    attempts = end_access_during_transaction(monkeypatch, access, record_kind)
+    response = await client.post(path, headers=setup, json={})
+    assert response.status_code == 401, response.text
+    assert len(attempts) >= 2
+    assert await database.client_invitations.find({}).to_list(10) == before
+    assert await database.client_invitation_heads.find_one({}) == head
+
+
 async def test_simultaneous_issues_return_links_that_match_what_was_saved(client, setup):
     # The fences conflict, so a transaction body runs again: its token must not change.
     issued = await asyncio.gather(*[issue(client, setup) for _ in range(5)])
@@ -1393,3 +1447,46 @@ async def test_newest_grants_bookings_survive_the_hundred_grant_limit(client, se
     if not legacy:
         assert grants[0]["enquiry_id"] not in returned  # the oldest grant is the one left out
     assert (await client.get("/api/client/bookings")).json() == first.json()
+
+
+@pytest.mark.parametrize("reader", ["staff", "client"])
+async def test_grants_made_at_the_same_time_are_ordered_by_id(client, setup, reader):
+    """Both lists stop at 100 grants: a tie must not leave a different one out each time."""
+    database = get_database()
+    await enrolled(client, setup)
+    grant = await database.client_access.find_one({})
+    await database.client_access.delete_many({})
+    ids = [str(UUID(int=index + 1, version=4)) for index in range(101)]
+    # Inserted lowest id first, so the order of insertion would leave out the highest.
+    await database.client_access.insert_many(
+        [
+            {
+                "_id": item,
+                "client_id": grant["client_id"] if reader == "client" else str(uuid4()),
+                "enquiry_id": item if reader == "client" else ID,
+                "created_at": grant["created_at"],
+                "granted_at": grant["granted_at"],
+            }
+            for item in ids
+        ]
+    )
+    if reader == "staff":
+        listed = (await client.get(f"/api/studio/enquiries/{ID}/client-access")).json()
+        assert [item["id"] for item in listed] == ids[:0:-1]
+        return
+    await database.bookings.insert_many(
+        [
+            {
+                "_id": str(uuid4()),
+                "source_enquiry_id": item,
+                "reference": "IS-TEST",
+                "event_type": "Wedding",
+                "scheduled_date": "2099-12-20",
+                "state": "planning",
+                "updated_at": grant["created_at"],
+            }
+            for item in ids
+        ]
+    )
+    listed = (await client.get("/api/client/bookings")).json()
+    assert sorted(item["enquiry_id"] for item in listed) == ids[1:]

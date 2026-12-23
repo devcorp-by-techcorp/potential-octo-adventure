@@ -12,6 +12,7 @@ Canonical environment variables (no legacy aliases):
 
 import logging
 import os
+import time
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi import HTTPException
@@ -25,6 +26,7 @@ logger = logging.getLogger("studio-suite")
 DEFAULT_APP_NAME = "studio-suite"
 DEFAULT_MAX_POOL_SIZE = 20
 DEFAULT_SERVER_SELECTION_TIMEOUT_MS = 10000
+TRANSACTION_RETRY_SECONDS = 10
 
 _client: AsyncIOMotorClient | None = None
 _db: AsyncIOMotorDatabase | None = None
@@ -120,13 +122,28 @@ def get_database() -> AsyncIOMotorDatabase:
 
 
 async def transaction(database, callback):
+    """Run callback in a transaction, starting no attempt after TRANSACTION_RETRY_SECONDS.
+
+    The driver retries for two minutes, but the website stops waiting after 15 seconds and
+    the app after 20. Without this limit a write could be saved long after the person was
+    told that it failed. An attempt that has already started is not cut short.
+    """
+    deadline = time.monotonic() + TRANSACTION_RETRY_SECONDS
+
+    async def attempt_in_time(session):
+        if time.monotonic() >= deadline:
+            raise HTTPException(
+                503, "Studio access is temporarily unavailable. Please try again."
+            )
+        return await callback(session)
+
     # A unique-index conflict between different invitations enrolling the same
     # email can require a fresh snapshot. No partially written outcome escapes.
     for attempt in range(3):
         try:
             async with await database.client.start_session() as session:
                 return await session.with_transaction(
-                    callback,
+                    attempt_in_time,
                     read_concern=ReadConcern("snapshot"),
                     write_concern=WriteConcern("majority"),
                     max_commit_time_ms=10000,
