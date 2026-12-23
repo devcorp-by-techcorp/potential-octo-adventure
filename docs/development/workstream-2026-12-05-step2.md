@@ -33,7 +33,7 @@ As of 22 December, `main` has not moved since this branch opened.
 | Step 1, foundation | Merged (PR #7, sign-out follow-up in PR #8). |
 | Step 2 | Design and plan approved 18 November. **Tasks 1–2 merged** (PR #11): bookings paging; shared token response model and bearer fence tests. Tasks 3–12 are not on `main`; they are built on this branch. |
 | Backend tests | On `main`: 437 passed, 2 skipped. On this branch: 462 passed, 2 skipped. Schema manifest current (28 collections) on both. |
-| Mobile e2e | On `main`, 427 checks at the step-1 report: finance 22, api-client 42, session-state 18, auth 56, screens 125 clean, kids 88, studio 76. On this branch, 1,511 checks: harness 18, finance 22, api-client 61, session-state 18, query 228, auth 157, screens 125 clean, kids 88, studio 70, studio-data 724. |
+| Mobile e2e | On `main`, 427 checks at the step-1 report: finance 22, api-client 42, session-state 18, auth 56, screens 125 clean, kids 88, studio 76. On this branch, 1,530 checks: harness 18, finance 22, api-client 64, session-state 18, query 228, auth 173, screens 125 clean, kids 88, studio 70, studio-data 724. |
 
 ## The work plan for this branch
 

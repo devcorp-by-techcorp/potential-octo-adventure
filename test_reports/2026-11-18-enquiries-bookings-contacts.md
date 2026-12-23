@@ -41,8 +41,9 @@ Steps 1 and 2 also check that the phone's JavaScript engine supports the Melbour
 
 ## Verification commands and results
 
-All run at commit `6a6b0dc`, the last code change of the final review's fixes; only documents
-and one code comment changed after it. The database was MongoDB 7.0.16, a single-node replica set named `phase3`.
+The app and web checks ran at commit `8115517`, the last code change; only documents changed after it.
+The three backend checks (`ruff`, `pytest` and the schema check) ran at `6a6b0dc`; no backend file
+has changed since. The database was MongoDB 7.0.16, a single-node replica set named `phase3`.
 
 | Check | Result |
 | --- | --- |
@@ -51,7 +52,7 @@ and one code comment changed after it. The database was MongoDB 7.0.16, a single
 | `export_database_schemas.py --check` | 28 collection schemas and index/source manifest are current |
 | `pnpm lint:web` | Passed, no findings |
 | `pnpm typecheck:mobile` | Passed, no errors |
-| The full mobile e2e command (`npm run e2e` in `apps/mobile`, which is what `pnpm e2e:mobile` runs) | Exit 0. 1,511 checks, none failing (table below) |
+| The full mobile e2e command (`npm run e2e` in `apps/mobile`, which is what `pnpm e2e:mobile` runs) | Exit 0. 1,530 checks, none failing (table below) |
 | `node scripts/check-design.mjs` | Token mirrors match; 25 runtime variables resolve |
 
 Notes on how they were run:
@@ -65,15 +66,15 @@ Notes on how they were run:
 | --- | --- |
 | `harness.js` (new) | 18 passed, 0 failed |
 | `finance.js` | 22 passed, 0 failed |
-| `api-client.js` | 61 passed, 0 failed |
+| `api-client.js` | 64 passed, 0 failed |
 | `session-state.js` | 18 passed, 0 failed |
 | `query.js` (new) | 228 passed, 0 failed |
-| `auth.js` | 157 passed, 0 failed |
+| `auth.js` | 173 passed, 0 failed |
 | `screens.js` | 125 clean, 0 with findings |
 | `kids.js` | 88 passed, 0 failed |
 | `studio.js` | 70 passed, 0 failed |
 | `studio-data.js` (new) | 724 passed, 0 failed |
-| Total | 1,511 checks (1,386 passed plus 125 clean screens), 0 failing |
+| Total | 1,530 checks (1,405 passed plus 125 clean screens), 0 failing |
 
 **Not run here:** the web portal's browser suites (`web/tests/`), the production web image and the
 infrastructure tests. This branch changes no file in `web/`, `infra/` or the CI workflows,
@@ -205,6 +206,9 @@ and pass now.
 
 Smaller fixes in the same round: a bulk triage whose answer is lost refreshes the lists, and initials
 keep accented, Greek and Cyrillic letters ("Élodie Martin" is "ÉM").
+
+Found after that round and fixed in `8115517`: a request sent in one session and refused (401) after
+someone else had signed in no longer signs the new person out or loses their unsaved work.
 
 ## Replaced checks
 

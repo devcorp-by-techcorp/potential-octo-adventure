@@ -195,9 +195,10 @@ cd infra/media-worker && npm test     # Worker against in-memory R2 + cache
 Without `TEST_MONGODB_URI`, Phase 3 backend tests fail with "temporarily unavailable". The
 screens suite reports "N clean, M with findings", not "N passed".
 
-Last known results (step 2 branch, commit `6a6b0dc`, 23 December): backend 462 passed / 2 skipped;
-schemas current (28 collections); mobile e2e 1,511 checks — harness 18, finance 22, api-client 61,
-session-state 18, query 228, auth 157, screens 125 clean, kids 88, studio 70, studio-data 724
+Last known results (step 2 branch, 23 December): backend 462 passed / 2 skipped and
+schemas current (28 collections), at `6a6b0dc`, with no backend change since; mobile e2e 1,530 checks
+at `8115517` — harness 18, finance 22, api-client 64,
+session-state 18, query 228, auth 173, screens 125 clean, kids 88, studio 70, studio-data 724
 (`test_reports/2026-11-18-enquiries-bookings-contacts.md`). Worker 25 (16 November on `main`).
 
 ### Open items, in priority order
