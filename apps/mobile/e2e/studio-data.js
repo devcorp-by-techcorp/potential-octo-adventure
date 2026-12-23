@@ -503,9 +503,23 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
           await c.close();
         }
       }
-      // While reporting has not answered, the badge is hidden and the greeting uses the 0 wording.
+      // While reporting has not answered, the badge is hidden and no greeting says anything about new
+      // inquiries: the app does not know. The same once it has failed, with or without an older count.
+      const GREETING = /What would you like to work on\?/;
+      const COUNT_CLAIM = /(No|\d+) new inquir(y|ies) waiting/i;
+      const greetings = async (p, go) => {
+        await p.getByLabel('Ask Luma').click();
+        await waitText(p, GREETING);
+        const luma = await bodyText(p);
+        await p.getByRole('button', { name: 'Close Luma' }).click();
+        await p.getByRole('button', { name: 'Close Luma' }).waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+        await go('/content');
+        await waitText(p, GREETING);
+        return { luma, content: await bodyText(p) };
+      };
+      const silent = (t) => GREETING.test(t) && !COUNT_CLAIM.test(t) && !/Studios\.\s*\./.test(t);
       {
-        const { c, p, e } = await fresh();
+        const { c, p, e, go } = await fresh();
         let release = () => {};
         const held = new Promise((r) => { release = r; });
         try {
@@ -513,13 +527,33 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
           await signInStaff(p, base);
           await p.waitForTimeout(1500); // fixed on purpose: proves no badge shows while reporting is held
           ok(T('while reporting is unanswered, no badge shows'), (await badgeCount(p)) === null);
-          await p.getByLabel('Ask Luma').click();
-          await waitText(p, /No new inquiries waiting/);
-          ok(T('while reporting is unanswered, the Luma greeting uses the 0 wording'), /No new inquiries waiting/.test(await bodyText(p)));
+          const g = await greetings(p, go);
+          ok(T('while reporting is unanswered, the Luma greeting leaves the new inquiries out'), silent(g.luma), g.luma.slice(-400));
+          ok(T('while reporting is unanswered, the Site Content greeting leaves them out'), silent(g.content), (g.content.match(/Good [^\n]*/) || [''])[0]);
         } finally {
           release();
           await p.waitForTimeout(200); // fixed on purpose: proves no late runtime error
           ok(T('reporting held: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+          await c.close();
+        }
+      }
+      {
+        const { c, p, e, go } = await fresh();
+        const answer = /\/api\/studio\/reporting$/;
+        try {
+          await reset(backend);
+          await signInStaff(p, base);
+          let g = await greetings(p, go);
+          ok(T('a real 0 still says "No new inquiries waiting."'), /No new inquiries waiting\./.test(g.luma) && /No new inquiries waiting\./.test(g.content), g.luma.slice(-300));
+          let refused = 0;
+          await p.route(answer, (route) => { refused++; return route.fulfill({ status: 503, json: { detail: 'Unavailable' } }); });
+          await p.evaluate(() => { const now = Date.now; Date.now = () => now() + 31000; window.dispatchEvent(new Event('visibilitychange')); });
+          for (let i = 0; i < 100 && refused < 3; i++) await p.waitForTimeout(100);
+          await waitText(p, /at Illuminate Studios\. What would/);
+          g = await greetings(p, go);
+          ok(T('after a failed refresh, neither greeting repeats the old 0'), refused >= 3 && silent(g.luma) && silent(g.content), `refused=${refused} ${g.luma.slice(-300)}`);
+        } finally {
+          ok(T('reporting failed: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
           await c.close();
         }
       }

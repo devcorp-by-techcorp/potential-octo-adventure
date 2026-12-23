@@ -58,3 +58,12 @@ export function useReporting() {
 export function useNewEnquiryCount(): number | null {
   return useReporting().data?.new_enquiries ?? null;
 }
+
+/**
+ * The same count for a sentence that states it as fact (the staff greeting): null as well once a
+ * refresh has failed, because the older figure may no longer be true.
+ */
+export function useKnownNewEnquiryCount(): number | null {
+  const report = useReporting();
+  return report.isError ? null : report.data?.new_enquiries ?? null;
+}

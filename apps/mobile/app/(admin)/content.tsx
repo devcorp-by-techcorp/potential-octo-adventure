@@ -10,7 +10,7 @@ import { useTokens } from "~/theme/useTokens";
 import { useResponsive } from "~/hooks/useResponsive";
 import { Eyebrow, Body, Card, Badge, Button } from "~/components/ui";
 import { MARKETING, PROOFS, proofUri } from "~/data/seed";
-import { useNewEnquiryCount } from "~/api/studio/reporting";
+import { useKnownNewEnquiryCount } from "~/api/studio/reporting";
 import { useStudio, adminGreeting } from "~/state/studio";
 import type { IdentityKey } from "~/data/studio";
 
@@ -39,7 +39,7 @@ export default function SiteContent() {
   const { identity, setIdentityField } = useStudio();
   const [identityFlash, setIdentityFlash] = React.useState<string | null>(null);
   // The live new-enquiry count from reporting (0 wording until it has loaded); nothing else here changes.
-  const newInquiries = useNewEnquiryCount() ?? 0;
+  const newInquiries = useKnownNewEnquiryCount();
   const twoCol = width >= 760;
   const frameCols = width < 560 ? 3 : 6;
 

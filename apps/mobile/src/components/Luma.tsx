@@ -12,7 +12,7 @@ import { Icon } from "./Icon";
 import { lumaReply, LUMA_OPENERS, LUMA_QUICKS } from "~/data/seed";
 import { useSession } from "~/state/session";
 import { useStudio, adminGreeting } from "~/state/studio";
-import { useNewEnquiryCount } from "~/api/studio/reporting";
+import { useKnownNewEnquiryCount } from "~/api/studio/reporting";
 import { useIdentityRoot } from "~/query/QueryProvider";
 
 /** The opener's text follows the live new-enquiry count, so it is worked out when shown. */
@@ -48,8 +48,8 @@ const LumaDrawer: React.FC<{ visible: boolean; onClose: () => void }> = ({ visib
   // Studio staff are greeted by the name held in Site Content, so a change
   // there is the name Luma uses on the next open.
   const { identity } = useStudio();
-  // The live count from reporting; until it has loaded the greeting uses the "No new inquiries" wording.
-  const newEnquiries = useNewEnquiryCount() ?? 0;
+  // The live count from reporting; while it is not known the greeting leaves it out.
+  const newEnquiries = useKnownNewEnquiryCount();
   const openerFor = (p: typeof persona) =>
     p === "admin" ? adminGreeting(identity, newEnquiries) : LUMA_OPENERS[p];
   const [input, setInput] = useState("");
