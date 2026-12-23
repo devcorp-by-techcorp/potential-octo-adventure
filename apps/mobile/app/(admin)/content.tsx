@@ -25,7 +25,7 @@ const BLOCKS: [string, string, string, boolean][] = [
   ["headline", "Hero headline", MARKETING.headline, false],
   ["lede", "Hero lede", MARKETING.lede, true],
   ["place", "Location line", MARKETING.place, false],
-  ["email", "Studio email", "studio@illuminatestudios.com.au", false],
+  ["email", "Studio email", "enquiries@illuminatestudios.com.au", false],
   ["address", "Studio address", "Collingwood · Melbourne VIC", false],
   ["print", "Print collection note", MARKETING.printNote, true],
 ];
