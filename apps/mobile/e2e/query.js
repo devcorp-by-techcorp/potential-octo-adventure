@@ -7,7 +7,7 @@
 const ts = require('typescript'), fs = require('fs'), path = require('path'), os = require('os');
 const assert = require('assert');
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'query-'));
-const sources = [['api', 'client'], ['query', 'keys'], ['query', 'invalidation'], ['query', 'retry'], ['query', 'placeholder'], ['api', 'publicEnquiry'], ['data', 'dates'], ['api/studio', 'contacts'], ['query', 'transition'], ['api/studio', 'enquiries'], ['api/studio', 'operations'], ['api/studio', 'reporting'], ['api/studio', 'bookings'], ['data', 'shootPhases'], ['data', 'seed']];
+const sources = [['api', 'client'], ['query', 'keys'], ['query', 'invalidation'], ['query', 'retry'], ['query', 'placeholder'], ['api', 'publicEnquiry'], ['data', 'dates'], ['api/studio', 'contacts'], ['query', 'transition'], ['api/studio', 'enquiries'], ['api/studio', 'operations'], ['api/studio', 'reporting'], ['api/studio', 'bookings'], ['data', 'shootPhases'], ['data', 'seed'], ['data', 'studio']];
 for (const [dir, f] of sources) {
   const src = fs.readFileSync(path.join(__dirname, '../src', dir, f + '.ts'), 'utf8')
     .replace(/(["'])~\/api\/client\1/g, '"./client"') // the transpiled files sit side by side
@@ -31,6 +31,7 @@ const reporting = require(path.join(out, 'reporting.js'));
 const bookings = require(path.join(out, 'bookings.js'));
 const shootPhases = require(path.join(out, 'shootPhases.js'));
 const seedData = require(path.join(out, 'seed.js'));
+const { initialsOf } = require(path.join(out, 'studio.js'));
 // TanStack's own matcher (what invalidateQueries uses) and observer, from the installed query-core.
 const { QueryClient, QueryObserver, keepPreviousData, matchQuery } = require('@tanstack/query-core');
 const { invalidationsFor } = require(path.join(out, 'invalidation.js'));
@@ -39,6 +40,14 @@ const res = []; const ok = (n, c, x = '') => res.push(`${c ? 'PASS' : 'FAIL'}  $
 const same = (a, b) => { try { assert.deepStrictEqual(a, b); return true; } catch { return false; } };
 const show = (v) => JSON.stringify(v);
 const pending = []; // async checks started above, awaited before the report
+
+// Initials: a name keeps its accents, plain names read as they always have, and a name in a script
+// without capital letters gives none, so the caller shows its fallback.
+for (const [name, want] of [
+  ['Élodie Martin', 'ÉM'], ['E\u0301lodie Martin', 'ÉM'], ['Åsa Öberg', 'ÅÖ'], ['ángel núñez', 'ÁN'], ['Иван Петров', 'ИП'], ['Ελένη Παππά', 'ΕΠ'],
+  ['App Client', 'AC'], ['Eleanor & James Whitfield', 'EJ'], ['Victoria Caine', 'VC'], ['madonna', 'M'], ['Ann  Lee', 'AL'], ['Ann 2nd Lee', 'AL'],
+  ['王小明', ''], ['محمد علي', ''], ['王 Wei', 'W'], ['🎉 Party', 'P'], ['2027', ''], ['', ''], [undefined, ''],
+]) ok(`the initials of ${show(name) ?? 'no name'} are ${show(want)}`, initialsOf(name) === want, show(initialsOf(name)));
 
 // The invalidation map, exactly (order matters).
 {

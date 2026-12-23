@@ -15,6 +15,7 @@ import { useResponsive } from "~/hooks/useResponsive";
 import { Eyebrow, Display, Body, Card, Badge, Button } from "~/components/ui";
 import { Icon } from "~/components/Icon";
 import { useSession } from "~/state/session";
+import { initialsOf } from "~/data/studio";
 import { keys } from "~/query/keys";
 import { useStudioQuery, useStudioMutation } from "~/query/QueryProvider";
 import { calendarLabel } from "~/data/dates";
@@ -23,8 +24,6 @@ import {
   type ContactSummary, type ContactRelationship,
 } from "~/api/studio/contacts";
 
-const initials = (name: string) =>
-  name.split(" ").filter((w) => /[a-z]/i.test(w[0] ?? "")).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 const accessLabel = (enabled: boolean) => (enabled ? "Access enabled" : "Access disabled");
 
 export default function Contacts() {
@@ -91,7 +90,7 @@ function ClientCard({ client, onPress }: { client: ContactSummary; onPress: () =
       <Card style={{ padding: 18 }}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 10, marginBottom: 14 }}>
           <View style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: theme.border.default, backgroundColor: theme.surface.inset, alignItems: "center", justifyContent: "center" }}>
-            <Text style={{ fontFamily: "Cinzel_600SemiBold", fontSize: 13, color: theme.brand.gold }}>{initials(client.name) || "—"}</Text>
+            <Text style={{ fontFamily: "Cinzel_600SemiBold", fontSize: 13, color: theme.brand.gold }}>{initialsOf(client.name) || "—"}</Text>
           </View>
           <Badge label={label} tone={client.enabled ? "success" : "muted"} />
         </View>

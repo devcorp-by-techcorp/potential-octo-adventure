@@ -3,7 +3,8 @@
 // count (Task 5); the inquiry detail: triage save, conflict reconcile, a dropped save and the
 // planning booking (Task 6) and unsaved drafts (R6); the Bookings list and detail: paging, filter, edits, stage moves and a
 // Los Angeles viewer (Task 7); the Shoot Tracker: phases from booking state and its moves (Task 8);
-// the Dashboard, the Kids sample-data label and the touch-target sweep (Task 10). Every section starts from `reset` and
+// the Dashboard, the Kids sample-data label and the touch-target sweep (Task 10); then the final review's: the pane
+// keeping its record, offline writes, an unanswered public enquiry and a lost bulk triage. Every section starts from `reset` and
 // seeds what it reads through `seed`; the Inquiries sections also sign in from a fresh browser context.
 const { chromium } = require('playwright');
 const { attach } = require('./serve');
@@ -1785,6 +1786,34 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
       } finally {
         letGo();
         ok(T('unanswered enquiry: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
+    if (sn === 'desktop') await section('Bulk triage whose answer is lost', async () => {
+      // The backend makes the change, but the answer never arrives: the lists and counts are read again.
+      const { c, p, e, go } = await fresh();
+      try {
+        await reset(backend);
+        await seed(backend, { enquiries: [{ name: 'Bulk Ann', preferred_date: '2027-05-01' }, { name: 'Bulk Bea', preferred_date: '2027-05-02' }] });
+        await signInStaff(p, base);
+        await go('/inquiries');
+        await p.getByRole('button', { name: 'Bulk Bea, New' }).waitFor({ timeout: 10000 });
+        await waitBadge(p, 2);
+        await p.route('**/api/studio/operations/bulk-triage', async (route) => { await route.fetch(); await route.abort('connectionreset'); });
+        await action(p, 'Select').click();
+        await p.getByRole('checkbox', { name: 'Select Bulk Bea' }).click();
+        await p.getByRole('radio', { name: 'Archived', exact: true }).click();
+        const counts = []; p.on('request', (r) => { if (r.url().endsWith('/api/studio/reporting')) counts.push(r.url()); });
+        await action(p, 'Apply').click();
+        await waitText(p, new RegExp(UNAVAILABLE.replace(/\./g, '\\.')));
+        ok(T('a bulk triage whose answer is lost shows the retryable message and keeps the selection'), (await bodyText(p)).includes(UNAVAILABLE) && /1 selected/i.test(await bodyText(p)));
+        await waitBadge(p, 1);
+        ok(T('and reads the counts again'), counts.length >= 1 && (await badgeCount(p)) === 1, `reads=${counts.length} badge=${await badgeCount(p)}`);
+        await action(p, 'Cancel').click();
+        ok(T('and the list, which shows what the backend holds'), await poll(p, async () => (await p.getByRole('button', { name: 'Bulk Bea, Archived' }).count()) === 1), JSON.stringify(await p.getByRole('button', { name: /^Bulk / }).evaluateAll((x) => x.map((y) => y.getAttribute('aria-label')))));
+      } finally {
+        ok(T('bulk triage, lost answer: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
         await c.close();
       }
     });

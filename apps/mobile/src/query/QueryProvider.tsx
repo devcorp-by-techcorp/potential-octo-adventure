@@ -104,8 +104,15 @@ export function useStudioQuery<T>(key: readonly unknown[], fn: () => Promise<T>,
  * A studio write. On success it invalidates rootedKey(root, prefix) for every prefix the invalidation
  * map gives. A call made while another is pending (a double click) is ignored: mutate returns
  * false and mutateAsync returns null, and no second request is sent.
+ *
+ * `refreshOnError` names what to read again after a failure too, for a write that may have landed
+ * although its answer was lost. The failure is reported at once; it does not wait for those reads.
  */
-export function useStudioMutation<V, R>(fn: (v: V) => Promise<R>, toMutation: (v: V, r: R) => Mutation) {
+export function useStudioMutation<V, R>(
+  fn: (v: V) => Promise<R>,
+  toMutation: (v: V, r: R) => Mutation,
+  options?: { refreshOnError?: (v: V) => Mutation }
+) {
   const client = useQueryClient();
   const root = useIdentityRoot();
   const rootRef = useRef(root);
@@ -115,16 +122,19 @@ export function useStudioMutation<V, R>(fn: (v: V) => Promise<R>, toMutation: (v
   // The root the pending call started under; invalidation targets that identity's cache.
   const callRootRef = useRef<string | null>(null);
 
+  const invalidate = async (m: Mutation) => {
+    const callRoot = callRootRef.current;
+    if (!callRoot) return;
+    await Promise.all(
+      invalidationsFor(m).map((prefix) => client.invalidateQueries({ queryKey: rootedKey(callRoot, prefix) }))
+    );
+  };
+
   const mutation = useMutation<R, Error, V>({
     mutationFn: fn,
-    onSuccess: async (result, variables) => {
-      const callRoot = callRootRef.current;
-      if (!callRoot) return;
-      await Promise.all(
-        invalidationsFor(toMutation(variables, result)).map((prefix) =>
-          client.invalidateQueries({ queryKey: rootedKey(callRoot, prefix) })
-        )
-      );
+    onSuccess: (result, variables) => invalidate(toMutation(variables, result)),
+    onError: (_error, variables) => {
+      if (options?.refreshOnError) void invalidate(options.refreshOnError(variables));
     },
     onSettled: () => {
       pendingRef.current = false;

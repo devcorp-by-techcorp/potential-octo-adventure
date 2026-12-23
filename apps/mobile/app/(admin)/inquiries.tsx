@@ -31,6 +31,7 @@ import { readSession } from "~/api/auth";
 import { keys } from "~/query/keys";
 import type { TriageStatus } from "~/query/keys";
 import { useStudioQuery, useStudioMutation } from "~/query/QueryProvider";
+import type { Mutation } from "~/query/invalidation";
 import { calendarLabel, melbourneDate, melbourneDateTime } from "~/data/dates";
 import {
   listEnquiries, getEnquiry, updateEnquiry, statusLabel, collectionLabel, enquiriesLoadMessage, triageChanges, savedSummary,
@@ -57,6 +58,7 @@ interface ListView { status?: TriageStatus; cursor?: string; query: string; offs
 interface Picked { id: string; name: string; reference: string; revision: number }
 interface Outcome { status: TriageStatus; rows: (Picked & { outcome: BulkOutcome })[] }
 
+const bulkTriaged = (body: BulkTriageBody): Mutation => ({ kind: "bulkTriage", enquiryIds: body.items.map((i) => i.id) });
 const tone = (status: string) => (status === "new" ? "gold" : status === "in_review" ? "warning" : "muted") as "gold" | "warning" | "muted";
 
 export default function Inquiries() {
@@ -97,7 +99,9 @@ export default function Inquiries() {
   const [outcome, setOutcome] = React.useState<Outcome | null>(null);
   const bulk = useStudioMutation(
     (body: BulkTriageBody) => bulkTriage(api, body),
-    (body) => ({ kind: "bulkTriage", enquiryIds: body.items.map((i) => i.id) })
+    bulkTriaged,
+    // Some or all of it may have been changed although the answer was lost: show what the backend holds.
+    { refreshOnError: bulkTriaged }
   );
 
   const setFilter = (s: TriageStatus | undefined) => setView((v) => ({ ...v, status: s, cursor: undefined, offset: 0 }));
