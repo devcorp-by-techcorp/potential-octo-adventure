@@ -57,19 +57,6 @@ export const BOOKINGS: Booking[] = [
   { id: "b6", clientName: "Holloway · Beatrice", eventType: "Family", date: "2026-05-24", time: "4:30 PM – 6:00 PM", venue: "Carlton Gardens", phase: 5, status: "confirmed", value: 3200, pkg: "Essentials", bookedBy: "Victoria Caine · Studio Director", notes: "Extended family of 12, two toddlers. Short and playful. Dog joins for final frames." },
 ];
 
-export const INQUIRIES = [
-  { name: "Astrid Lindqvist", type: "Wedding", message: "Considering Signature or Atelier for a 150-guest wedding at Mona Farm. Could we arrange a call?" },
-  { name: "Nile Bashir", type: "Editorial", message: "Looking for a fine-art editorial session for a magazine feature." },
-  { name: "Priya Rajaram", type: "Wedding", message: "Three-day wedding at Stamford Plaza. Interested in Atelier with travel." },
-];
-
-export const KPIS = [
-  { label: "Upcoming shoots", value: "6", delta: "2 this week", tone: "muted" as const },
-  { label: "New inquiries", value: "3", delta: "+2 today", tone: "success" as const },
-  { label: "Awaiting deposit", value: "2", delta: "AUD 4,560 held", tone: "warning" as const },
-  { label: "Revenue · May", value: "24.6k", delta: "AUD · +18%", tone: "success" as const },
-];
-
 // ── Client portal: correspondence, filed documents, print collection ──
 export interface InboxItem {
   id: string; title: string; from: string; sentAt: string;
@@ -211,27 +198,6 @@ export const CONTACTS: Contact[] = [
   { id: "c4", name: "Mira Chen", email: "mira@chenmira.studio", phone: "+61 432 119 448", bookingId: "b4", assigned: false, tags: ["Press"] },
   { id: "c5", name: "Theo & Marcus Aldridge", email: "t.aldridge@me.com", phone: "+61 408 776 512", bookingId: "b5", assigned: true, tags: [] },
   { id: "c6", name: "Beatrice Holloway", email: "bea.holloway@gmail.com", phone: "+61 421 904 677", bookingId: "b6", assigned: true, tags: ["Family"] },
-];
-
-export interface Inquiry {
-  id: string; name: string; email: string; date: string; type: string; receivedAt: string; status: string; message: string;
-  /** Present on enquiries raised through the public "Begin an enquiry" sheet. */
-  ref?: string; source?: string; phone?: string; venue?: string; pkg?: string;
-  audit?: import("./enquiry").AuditEntry[];
-}
-export const INQUIRIES_FULL: Inquiry[] = [
-  { id: "q1", name: "Astrid Lindqvist", email: "astrid@northstudio.co", date: "2026-09-12", type: "Wedding", receivedAt: "2026-05-13", status: "new", message: "Considering Signature or Atelier for a 150-guest wedding at Mona Farm. Could we arrange a call?" },
-  { id: "q2", name: "Nile Bashir", email: "nile.b@gmail.com", date: "2026-07-05", type: "Editorial", receivedAt: "2026-05-12", status: "new", message: "Looking for a fine-art editorial session for a magazine feature." },
-  { id: "q3", name: "Priya Rajaram", email: "priya.r@outlook.com", date: "2026-10-04", type: "Wedding", receivedAt: "2026-05-10", status: "reviewing", message: "Three-day wedding at Stamford Plaza. Interested in Atelier with travel." },
-];
-
-export const ACTIVITY = [
-  { time: "2h", text: "Eleanor Whitfield viewed her gallery" },
-  { time: "6h", text: "Sofia Marchetti signed Wedding Agreement" },
-  { time: "1d", text: "New inquiry from Astrid Lindqvist (Sep 12)", gold: true },
-  { time: "2d", text: "Adaeze Okonkwo paid Essentials retainer (960)" },
-  { time: "3d", text: "Beatrice Holloway · gallery delivered (218 images)" },
-  { time: "5d", text: "Theo & Marcus Aldridge moved to Confirmed" },
 ];
 
 /** The studio's reusable template library — [num, name, type, group]. */

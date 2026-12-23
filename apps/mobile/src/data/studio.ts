@@ -294,6 +294,12 @@ export function fmtDay(iso: string): string {
   if (!iso) return "—";
   return new Date(iso).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" });
 }
+/**
+ * The first letters of the first two words that start with one, as capitals: "Élodie Martin" is "ÉM".
+ * A letter here is a character with a capital form, so accented, Greek and Cyrillic names have
+ * initials. A script without capitals (Chinese, Arabic) gives "", and the caller shows its fallback.
+ */
 export function initialsOf(name: string): string {
-  return (name || "").split(" ").filter((w) => /[a-z]/i.test(w[0] || "")).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+  // Composed first, so an accent stored as its own character stays with its letter.
+  return (name || "").normalize("NFC").split(" ").map((w) => Array.from(w)[0] ?? "").filter((c) => c.toLowerCase() !== c.toUpperCase()).slice(0, 2).join("").toUpperCase();
 }
