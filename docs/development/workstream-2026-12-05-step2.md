@@ -10,9 +10,9 @@ Read these in order before any work:
 4. `docs/development/workplan-2026-12-04.md` (the status review and later workstreams);
 5. `HANDOFF.md` (environment and working rules).
 
-**Status, 22 December 2026:** Tasks 3–11 are built on this branch. The results are in
-`test_reports/2026-11-18-enquiries-bookings-contacts.md`. **Still open: Task 12, then the final
-whole-branch review.** Nothing on this branch is merged.
+**Status, 23 December 2026:** Tasks 3–12 are built on this branch. The results are in
+`test_reports/2026-11-18-enquiries-bookings-contacts.md`. **Still open: the final whole-branch
+review.** Nothing on this branch is merged.
 
 ## Why a new branch
 
@@ -30,13 +30,13 @@ As of 22 December, `main` has not moved since this branch opened.
 | `main` | `56e7bad` (PR #13 merged). CI green on all four checks: backend (ruff + pytest), web (eslint + build + browser regressions), production web image and routing, R0 infrastructure tests. |
 | Open PRs | This one (PR #14), and draft PR #15: the 22 December project assessment, release workplan and hardening. PR #15 is separate work; none of it is on this branch. |
 | Step 1, foundation | Merged (PR #7, sign-out follow-up in PR #8). |
-| Step 2 | Design and plan approved 18 November. **Tasks 1–2 merged** (PR #11): bookings paging; shared token response model and bearer fence tests. Tasks 3–11 are not on `main`; they are built on this branch. |
-| Backend tests | On `main`: 437 passed, 2 skipped. On this branch: 439 passed, 2 skipped. Schema manifest current (28 collections) on both. |
-| Mobile e2e | On `main`, 427 checks at the step-1 report: finance 22, api-client 42, session-state 18, auth 56, screens 125 clean, kids 88, studio 76. On this branch, 1,343 checks: finance 22, api-client 46, session-state 18, query 209, auth 104, screens 125 clean, kids 88, studio 70, studio-data 661. |
+| Step 2 | Design and plan approved 18 November. **Tasks 1–2 merged** (PR #11): bookings paging; shared token response model and bearer fence tests. Tasks 3–12 are not on `main`; they are built on this branch. |
+| Backend tests | On `main`: 437 passed, 2 skipped. On this branch: 462 passed, 2 skipped. Schema manifest current (28 collections) on both. |
+| Mobile e2e | On `main`, 427 checks at the step-1 report: finance 22, api-client 42, session-state 18, auth 56, screens 125 clean, kids 88, studio 76. On this branch, 1,396 checks: harness 18, finance 22, api-client 46, session-state 18, query 209, auth 139, screens 125 clean, kids 88, studio 70, studio-data 661. |
 
 ## The work plan for this branch
 
-**Tasks 3–11 are done; Task 12 is next.** The table is the plan as it was set on 5 December.
+**Tasks 3–12 are done; the final whole-branch review is next.** The table is the plan as it was set on 5 December.
 
 Each task follows the build plan exactly: a fresh builder for each task; tests written first and
 seen failing; an independent review against the spec and the `_ds/apps/mobile` design before the
@@ -77,6 +77,8 @@ report:
    `waitForTimeout` where suites touch step-2 screens;
 3. `WWW-Authenticate: Bearer` on bearer 401s (check that the web portal ignores it);
 4. let the dev seed repair a half-finished run.
+
+All four were built on 23 December. The results are in the test report, under "Task 12".
 
 ### Rulings made during the build
 

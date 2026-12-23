@@ -130,8 +130,9 @@ Luma answers from a small offline fallback.
 
 `pnpm typecheck` and `pnpm e2e` (from `apps/mobile`). The browser scripts need
 Playwright with Chromium available to Node, and a MongoDB replica set: see
-[local app development](../../docs/app-local-development.md). `e2e` runs nine suites:
+[local app development](../../docs/app-local-development.md). `e2e` runs ten suites:
 
+- `harness.js` — the test harness itself: it leaves no backend running and survives failed requests.
 - `finance.js` — the bookkeeping engine: cash flow must agree with the double-entry
   ledger's bank account for every period (wages leave the bank net of PAYG withholding).
 - `api-client.js`, `session-state.js` and `query.js` — the API client, the session rules, and the

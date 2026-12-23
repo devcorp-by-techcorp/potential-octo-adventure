@@ -4,9 +4,9 @@ Use this file to set up or check the Claude Code cloud environment for this repo
 brief a new session that runs in it. Part 1 is for the owner. Part 2 is the brief for the new
 session: paste it as the first message, or tell the session to read this file.
 
-State as of 22 December 2026: `main` at `56e7bad` (PRs #1–#13 merged or closed; CI green).
-Step 2 Tasks 1–2 merged with PR #11. Tasks 3–11 are built on branch `claude/step2-tasks-3-11`
-(PR #14, not merged); Task 12 and the final review remain. Read
+State as of 23 December 2026: `main` at `56e7bad` (PRs #1–#13 merged or closed; CI green).
+Step 2 Tasks 1–2 merged with PR #11. Tasks 3–12 are built on branch `claude/step2-tasks-3-11`
+(PR #14, not merged); the final whole-branch review remains. Read
 `docs/development/workstream-2026-12-05-step2.md` first (work plan, known gaps, session
 requirements), then `docs/development/workplan-2026-12-04.md`; both supersede the state notes
 below where they differ.
@@ -182,8 +182,8 @@ cd backend && .venv/bin/python export_database_schemas.py --check
 pnpm typecheck:mobile
 BROWSER_MONGODB_URI='mongodb://127.0.0.1:27017/?replicaSet=phase3' \
   APP_TEST_PYTHON=backend/.venv/bin/python pnpm e2e:mobile
-#   builds the web export with EXPO_PUBLIC_* blanked, runs finance / api-client / session-state /
-#   query, then starts backend/tests/app_server.py and runs auth / screens / kids / studio /
+#   builds the web export with EXPO_PUBLIC_* blanked, runs harness / finance / api-client /
+#   session-state / query, then starts backend/tests/app_server.py and runs auth / screens / kids / studio /
 #   studio-data against it.
 #   One suite only: node apps/mobile/e2e/run.js auth   (after a build)
 
@@ -194,15 +194,15 @@ cd infra/media-worker && npm test     # Worker against in-memory R2 + cache
 Without `TEST_MONGODB_URI`, Phase 3 backend tests fail with "temporarily unavailable". The
 screens suite reports "N clean, M with findings", not "N passed".
 
-Last known results (step 2 branch, commit `ad75fea`, 22 December): backend 439 passed / 2 skipped;
-schemas current (28 collections); mobile e2e 1,343 checks — finance 22, api-client 46,
-session-state 18, query 209, auth 104, screens 125 clean, kids 88, studio 70, studio-data 661
+Last known results (step 2 branch, commit `049f83c`, 23 December): backend 462 passed / 2 skipped;
+schemas current (28 collections); mobile e2e 1,396 checks — harness 18, finance 22, api-client 46,
+session-state 18, query 209, auth 139, screens 125 clean, kids 88, studio 70, studio-data 661
 (`test_reports/2026-11-18-enquiries-bookings-contacts.md`). Worker 25 (16 November on `main`).
 
 ### Open items, in priority order
 
-1. **Finish step 2: enquiries, bookings and contacts.** Tasks 1–11 are built. Task 12 (the step-1
-   leftovers) and the final whole-branch review remain, on branch `claude/step2-tasks-3-11`. See
+1. **Finish step 2: enquiries, bookings and contacts.** Tasks 1–12 are built. The final
+   whole-branch review remains, on branch `claude/step2-tasks-3-11`. See
    `docs/development/workstream-2026-12-05-step2.md`.
 2. **Deploy the gallery media Worker** (`infra/media-worker`; steps in its README). Done: the
    `illuminatemygallery.com.au` zone is active on the owner's Cloudflare account; the Worker is
@@ -227,8 +227,8 @@ session-state 18, query 209, auth 104, screens 125 clean, kids 88, studio 70, st
    (`docs/development/patches/finance-core-wage-cashflow.patch`), which has to be applied in the
    Claude Design project because `_ds/` is hash-verified.
 
-The work plan also lists smaller step-1 follow-ups (client-facing staff wording in the phone
-"More" menu, test-harness robustness, `WWW-Authenticate` on bearer 401s).
+The smaller step-1 follow-ups (client wording in the phone "More" menu, test-harness robustness,
+`WWW-Authenticate` on bearer 401s, dev seed repair) were built in step 2 Task 12.
 
 ### Mobile app notes
 

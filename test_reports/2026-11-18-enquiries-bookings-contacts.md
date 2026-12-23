@@ -1,16 +1,16 @@
 # Enquiries, bookings and contacts verification: step 2
 
-The file name carries the plan's date. The checks below were run on **22 December 2026 (UTC)**.
+The file name carries the plan's date. The checks below were run on **23 December 2026 (UTC)**.
 
 Scope: six surfaces of the Expo app now read and write the real backend: the public enquiry sheet,
 Inquiries, Bookings, the Shoot Tracker, Contacts and the Dashboard. This covers Tasks 1–11 of
-`docs/superpowers/plans/2026-11-18-enquiries-bookings-contacts.md`.
+`docs/superpowers/plans/2026-11-18-enquiries-bookings-contacts.md`, and Task 12, the leftovers from
+step 1.
 
 Branch: `claude/step2-tasks-3-11` (PR #14). Tasks 1 and 2 merged earlier in PR #11. Nothing on this
 branch has been merged or deployed.
 
-**Still open in step 2:** Task 12 (the step-1 leftovers), which re-runs these checks and updates
-this report, and then the final whole-branch review.
+**Still open in step 2:** the final whole-branch review.
 
 ## Native verification: NOT RUN
 
@@ -39,18 +39,17 @@ Steps 1 and 2 also check that the phone's JavaScript engine supports the Melbour
 
 ## Verification commands and results
 
-Run at commit `ad75fea`. The only later code change in Task 11 deletes two unused sample lists
-(`INQUIRIES` and `KPIS`). After it, the typecheck and the `finance.js`, `screens.js` and `kids.js`
-suites were run again, with the same results; the other checks were not. The database was MongoDB 7.0.16, a single-node replica set named `phase3`.
+All run at commit `049f83c`, the last code change of Task 12; only documents changed after it. The
+database was MongoDB 7.0.16, a single-node replica set named `phase3`.
 
 | Check | Result |
 | --- | --- |
 | `ruff check .` (backend) | All checks passed |
-| `pytest` (backend, full) | 439 passed, 2 skipped, 1 warning. Both skips are in `test_deploy_server.py`: "IPv6 unavailable" in this container |
+| `pytest` (backend, full) | 462 passed, 2 skipped, 1 warning. Both skips are in `test_deploy_server.py`: "IPv6 unavailable" in this container |
 | `export_database_schemas.py --check` | 28 collection schemas and index/source manifest are current |
 | `pnpm lint:web` | Passed, no findings |
 | `pnpm typecheck:mobile` | Passed, no errors |
-| The full mobile e2e command (`npm run e2e` in `apps/mobile`, which is what `pnpm e2e:mobile` runs) | Exit 0. 1,343 checks, none failing (table below) |
+| The full mobile e2e command (`npm run e2e` in `apps/mobile`, which is what `pnpm e2e:mobile` runs) | Exit 0. 1,396 checks, none failing (table below) |
 | `node scripts/check-design.mjs` | Token mirrors match; 25 runtime variables resolve |
 
 Notes on how they were run:
@@ -62,19 +61,20 @@ Notes on how they were run:
 
 | Suite | Result |
 | --- | --- |
+| `harness.js` (new) | 18 passed, 0 failed |
 | `finance.js` | 22 passed, 0 failed |
 | `api-client.js` | 46 passed, 0 failed |
 | `session-state.js` | 18 passed, 0 failed |
 | `query.js` (new) | 209 passed, 0 failed |
-| `auth.js` | 104 passed, 0 failed |
+| `auth.js` | 139 passed, 0 failed |
 | `screens.js` | 125 clean, 0 with findings |
 | `kids.js` | 88 passed, 0 failed |
 | `studio.js` | 70 passed, 0 failed |
 | `studio-data.js` (new) | 661 passed, 0 failed |
-| Total | 1,343 checks (1,218 passed plus 125 clean screens), 0 failing |
+| Total | 1,396 checks (1,271 passed plus 125 clean screens), 0 failing |
 
-**Not run in this task:** the web portal's browser suites (`web/tests/`), the production web image
-and the infrastructure tests. This branch changes no file in `web/`, `infra/` or the CI workflows,
+**Not run here:** the web portal's browser suites (`web/tests/`), the production web image and the
+infrastructure tests. This branch changes no file in `web/`, `infra/` or the CI workflows,
 and CI runs these checks on each push.
 
 ## No step-2 screen reads seeded data
@@ -145,6 +145,33 @@ refreshed list no longer replaces it either. The checks are in the "Inquiry unsa
 of `studio-data.js`, for example "clicking another enquiry keeps the unsaved note" and ""Discard
 changes" restores the saved note and status".
 
+## Task 12: the leftovers from step 1
+
+1. **The client's menu speaks to the client.** On a small screen, the client's "More" sheet now
+   shows their own name and initials, "Client portal", "Your profile", "Switch to studio portal"
+   and Sign out. It used to show the studio manager. The avatar in the header shows the client's
+   initials instead of a sample couple's. Every control in the sheet and in the icon-only side rail
+   has a name for screen readers. The staff sheet is unchanged: before and after screenshots at
+   390×844 are identical. 35 new checks in `auth.js` cover the client at 390, 700 and 820 pixels
+   wide, and staff at 390.
+2. **The test harness stops cleanly.**
+   - `run.js` finds a bare `APP_TEST_PYTHON`, such as `python3.12`, through `PATH`.
+   - It asks the running suite and the backend to stop, and kills either one after 5 seconds.
+   - `serve.js` survives aborted requests and a lost backend. `harness.js` tests all of this.
+   - By hand, with the real backend and a browser suite running, Ctrl+C (SIGINT) ended with exit
+     code 130 and SIGTERM with 143. Neither left a process behind.
+   - The browser suites now wait for the page to finish (`waits.js`) instead of for a fixed time.
+     The fixed waits that remain each prove that something does not happen, and say so.
+3. **A refused bearer token gets `WWW-Authenticate: Bearer`** with its 401. Cookie sessions and
+   failed sign-ins don't. Nine new cases in `test_bearer_sessions.py`. The web portal ignores the
+   header: with and without it, its studio and client pages showed the same screen and no browser
+   prompt.
+4. **The dev seed finishes a half-finished run.** It creates only what is missing and says what it
+   created and what was already there. A second run after a complete one changes nothing. 14 new
+   tests in `test_seed_dev_accounts.py`, plus one run by hand.
+
+Task 12 trimmed nothing and replaced no check: no existing check was removed or reworded.
+
 ## Replaced checks
 
 These existed on `main` and changed because the screens moved to real data. The list comes from
@@ -211,7 +238,7 @@ task comments.
 
 Every trim is in the "Deferred, recorded as trimmed" table of
 `docs/superpowers/specs/2026-11-16-enquiries-bookings-contacts-design.md` or in the task comments on
-PR #14. The consolidated list is posted on the PR after Task 12.
+PR #14. Task 12 added none. The consolidated list is to be posted on the PR.
 
 ## Known limits
 
@@ -225,6 +252,8 @@ PR #14. The consolidated list is posted on the PR after Task 12.
   refreshes when it returns to the foreground.
 - **No request timeout:** the app waits for as long as a request hangs. On a phone, the booking
   sheet's Close button stays blocked until that request ends.
+- **Sample names that remain:** the client's Home and profile pages still show a sample couple, and
+  the staff "More" sheet shows the sample studio manager. Those pages belong to later steps.
 - **Web portal revoke button:** see the open items in `docs/development/app-work-plan.md`.
 
 ## Not covered
