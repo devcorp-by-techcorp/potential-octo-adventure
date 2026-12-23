@@ -8,9 +8,11 @@ import statistics
 import time
 from datetime import timedelta
 from pathlib import Path
+from typing import Annotated
 from uuid import uuid4
 
 import pytest
+from fastapi import Depends, Request
 from httpx import ASGITransport, AsyncClient
 from motor.motor_asyncio import AsyncIOMotorCollection
 from pymongo.errors import ServerSelectionTimeoutError
@@ -1285,3 +1287,109 @@ async def test_invitation_history_and_route_bounds(client, setup):
         )
     ).status_code == 404
     assert await get_database().client_identities.count_documents({}) == 0
+
+
+@pytest.mark.parametrize("operation", ["issue", "revoke"])
+async def test_invitation_write_refused_when_staff_disabled_after_authorization(
+    client, setup, operation
+):
+    database = get_database()
+    pending, _ = await issue(client, setup)
+    path = (
+        ISSUE
+        if operation == "issue"
+        else "/api/studio/client-invitations/" + pending["id"] + "/revoke"
+    )
+    before = await database.client_invitations.find({}).to_list(10)
+    head = await database.client_invitation_heads.find_one({})
+
+    async def disabled_after_check(
+        request: Request, identity: Annotated[dict, Depends(auth.require_staff)]
+    ):
+        identity = await auth.require_staff_write(request, identity)
+        await database.staff_identities.update_one(
+            {"_id": identity["_id"]}, {"$set": {"enabled": False}}
+        )
+        return identity
+
+    app = client._transport.app
+    app.dependency_overrides[auth.require_staff_write] = disabled_after_check
+    try:
+        response = await client.post(path, headers=setup, json={})
+    finally:
+        app.dependency_overrides.clear()
+    assert response.status_code == 401, response.text
+    assert "link" not in response.json()
+    # The earlier invitation is still pending, and no other was added.
+    assert await database.client_invitations.find({}).to_list(10) == before
+    assert await database.client_invitation_heads.find_one({}) == head
+
+
+async def test_simultaneous_issues_return_links_that_match_what_was_saved(client, setup):
+    # The fences conflict, so a transaction body runs again: its token must not change.
+    issued = await asyncio.gather(*[issue(client, setup) for _ in range(5)])
+    stored = {
+        item["_id"]: item for item in await get_database().client_invitations.find({}).to_list(10)
+    }
+    assert len(stored) == 5
+    assert all(stored[item["id"]]["token_hash"] == auth.digest(token) for item, token in issued)
+    assert sorted(item["generation"] for item in stored.values()) == [1, 2, 3, 4, 5]
+    assert [item["generation"] for item in stored.values() if item["status"] == "pending"] == [5]
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_newest_grants_bookings_survive_the_hundred_grant_limit(client, setup, legacy):
+    """With ``legacy``, the other grants have no granted_at: they come after the dated one."""
+    database = get_database()
+    await enrolled(client, setup)
+    grant = await database.client_access.find_one({})
+    # Make the enrolled grant the last by every other order: the oldest enquiry, the highest ids
+    # and a booking untouched the longest.
+    newest_id = "ffffffff-ffff-4fff-bfff-ffffffffffff"
+    base = grant["created_at"]
+    await database.client_access.delete_many({})
+
+    def booking(enquiry_id, updated_at):
+        return {
+            "_id": str(uuid4()),
+            "source_enquiry_id": enquiry_id,
+            "reference": "IS-TEST",
+            "event_type": "Wedding",
+            "scheduled_date": "2099-12-20",
+            "state": "planning",
+            "updated_at": updated_at,
+        }
+
+    grants, bookings = [], []
+    for index in range(100):
+        enquiry_id = str(uuid4())
+        dated = {} if legacy else {"granted_at": base + timedelta(minutes=index)}
+        grants.append(
+            {
+                "_id": str(uuid4()),
+                "client_id": grant["client_id"],
+                "enquiry_id": enquiry_id,
+                "created_at": base + timedelta(days=1, minutes=index),
+                **dated,
+            }
+        )
+        bookings.append(booking(enquiry_id, base + timedelta(days=1)))
+    grants.append(
+        {
+            "_id": newest_id,
+            "client_id": grant["client_id"],
+            "enquiry_id": newest_id,
+            "created_at": base,
+            "granted_at": base + timedelta(days=2),
+        }
+    )
+    bookings.append(booking(newest_id, base))
+    await database.client_access.insert_many(grants)
+    await database.bookings.insert_many(bookings)
+    first = await client.get("/api/client/bookings")
+    assert first.status_code == 200, first.text
+    returned = [item["enquiry_id"] for item in first.json()]
+    assert len(returned) == 100 and newest_id in returned
+    if not legacy:
+        assert grants[0]["enquiry_id"] not in returned  # the oldest grant is the one left out
+    assert (await client.get("/api/client/bookings")).json() == first.json()

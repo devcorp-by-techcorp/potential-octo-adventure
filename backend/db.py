@@ -14,7 +14,11 @@ import logging
 import os
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from fastapi import HTTPException
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
+from pymongo.errors import DuplicateKeyError
+from pymongo.read_concern import ReadConcern
+from pymongo.write_concern import WriteConcern
 
 logger = logging.getLogger("studio-suite")
 
@@ -113,6 +117,25 @@ def get_database() -> AsyncIOMotorDatabase:
         )
         _db = _client[_database_name(uri)]
     return _db
+
+
+async def transaction(database, callback):
+    # A unique-index conflict between different invitations enrolling the same
+    # email can require a fresh snapshot. No partially written outcome escapes.
+    for attempt in range(3):
+        try:
+            async with await database.client.start_session() as session:
+                return await session.with_transaction(
+                    callback,
+                    read_concern=ReadConcern("snapshot"),
+                    write_concern=WriteConcern("majority"),
+                    max_commit_time_ms=10000,
+                )
+        except DuplicateKeyError:
+            if attempt == 2:
+                raise HTTPException(
+                    409, "Access changed. Sign in and check your enquiries."
+                ) from None
 
 
 async def check_database_connection() -> dict:

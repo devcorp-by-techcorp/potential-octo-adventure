@@ -157,7 +157,13 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
     } catch {
       throw new ApiError(0, "unavailable", "Could not reach the server"); // includes an abort mid-body
     }
-    return (text ? JSON.parse(text) : undefined) as T;
+    if (!text) return undefined as T;
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      // Such as a proxy's own page. A write may have been saved, so the message must not deny it.
+      throw new ApiError(0, "unavailable", "The server's reply could not be read");
+    }
   }
 
   return {

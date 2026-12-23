@@ -437,30 +437,3 @@ async def logout(
 @router.get("/studio/home")
 async def studio_home(identity: Annotated[dict, Depends(require_staff)]):
     return {"identity": public_identity(identity)}
-
-
-async def fence_staff_session(database, request, identity, session):
-    """Fence transactional writes against a concurrent logout/reset/disable."""
-    current = request.state.staff_session
-    account = await database.staff_identities.update_one(
-        {
-            "_id": identity["_id"],
-            "enabled": True,
-            "role": "staff",
-            "auth_version": identity["auth_version"],
-        },
-        {"$inc": {"transaction_checks": 1}},
-        session=session,
-    )
-    active = await database.staff_sessions.update_one(
-        {
-            "_id": current["_id"],
-            "revoked_at": None,
-            "expires_at": {"$gt": now()},
-            "auth_version": identity["auth_version"],
-        },
-        {"$inc": {"transaction_checks": 1}},
-        session=session,
-    )
-    if not account.matched_count or not active.matched_count:
-        raise HTTPException(401, EXPIRED)

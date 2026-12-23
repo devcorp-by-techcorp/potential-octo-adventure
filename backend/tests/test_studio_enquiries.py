@@ -7,9 +7,11 @@ import statistics
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Annotated
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi import Depends, Request
 from httpx import ASGITransport, AsyncClient
 from pymongo.errors import ServerSelectionTimeoutError
 
@@ -342,7 +344,8 @@ async def test_database_failure_generic_no_false_save(
     else:
         from types import SimpleNamespace
 
-        collection = get_database().booking_requests
+        database = get_database()
+        collection = database.booking_requests
 
         class FailedOperation:
             def __getattr__(self, key):
@@ -366,9 +369,14 @@ async def test_database_failure_generic_no_false_save(
             async def find_one_and_update(self, *args, **kwargs):
                 fail()
 
-        monkeypatch.setattr(
-            inbox, "get_database", lambda: SimpleNamespace(booking_requests=FailedOperation())
+        # A save also needs the client for its transaction, and the records its fence updates.
+        failing = SimpleNamespace(
+            client=database.client,
+            staff_identities=database.staff_identities,
+            staff_sessions=database.staff_sessions,
+            booking_requests=FailedOperation(),
         )
+        monkeypatch.setattr(inbox, "get_database", lambda: failing)
     response = await (
         client.patch(
             path, headers=authorized, json={"expected_revision": 0, "studio_note": "private"}
@@ -382,18 +390,16 @@ async def test_database_failure_generic_no_false_save(
 
 async def test_uncertain_save_retry_recovery(client, authorized, monkeypatch):
     path = await seed()
-    original = type(get_database().booking_requests).find_one_and_update
+    original = inbox.transaction
 
-    async def uncertain(self, *args, **kwargs):
-        result = await original(self, *args, **kwargs)
-        if self.name == "booking_requests":
-            raise ServerSelectionTimeoutError("private uncertain response")
-        return result
+    async def uncertain(*args):
+        await original(*args)  # committed, but the answer is lost
+        raise ServerSelectionTimeoutError("private uncertain response")
 
-    monkeypatch.setattr(type(get_database().booking_requests), "find_one_and_update", uncertain)
+    monkeypatch.setattr(inbox, "transaction", uncertain)
     body = {"expected_revision": 0, "studio_note": "persisted once"}
     assert (await client.patch(path, headers=authorized, json=body)).status_code == 503
-    monkeypatch.setattr(type(get_database().booking_requests), "find_one_and_update", original)
+    monkeypatch.setattr(inbox, "transaction", original)
     assert (await client.patch(path, headers=authorized, json=body)).status_code == 409
     detail = (await client.get(path)).json()
     assert detail["studio_revision"] == 1 and detail["studio_note"] == "persisted once"
@@ -648,3 +654,47 @@ async def test_null_status_reads_as_new(client, authorized):
         path, headers=authorized, json={"expected_revision": 0, "studio_status": None}
     )
     assert response.status_code == 422
+
+
+async def test_update_refused_when_staff_disabled_after_authorization(client, authorized):
+    path = await seed()
+    database = get_database()
+    before = await database.booking_requests.find_one({})
+
+    async def disabled_after_check(
+        request: Request, identity: Annotated[dict, Depends(auth.require_staff)]
+    ):
+        identity = await auth.require_staff_write(request, identity)
+        await database.staff_identities.update_one(
+            {"_id": identity["_id"]}, {"$set": {"enabled": False}}
+        )
+        return identity
+
+    app = client._transport.app
+    app.dependency_overrides[auth.require_staff_write] = disabled_after_check
+    try:
+        response = await client.patch(
+            path, headers=authorized, json={"expected_revision": 0, "studio_note": "never saved"}
+        )
+    finally:
+        app.dependency_overrides.clear()
+    assert response.status_code == 401, response.text
+    assert await database.booking_requests.find_one({}) == before
+
+
+async def test_simultaneous_saves_by_one_account_all_succeed(client, authorized):
+    # Every fence updates the same account and session, so these transactions conflict and retry.
+    paths = [await seed(index=index + 1) for index in range(10)]
+    responses = await asyncio.gather(
+        *[
+            client.patch(
+                path,
+                headers=authorized,
+                json={"expected_revision": 0, "studio_status": "in_review"},
+            )
+            for path in paths
+        ]
+    )
+    assert [response.status_code for response in responses] == [200] * 10
+    assert {response.json()["studio_revision"] for response in responses} == {1}
+    assert await get_database().booking_requests.count_documents({"studio_revision": 1}) == 10
