@@ -2,12 +2,14 @@
 // Task 10 adds the 401 while a studio screen is open, and cache isolation between sign-ins.
 const { chromium } = require('playwright');
 const { reset, seed } = require('./fixtures');
+const { watch, quiet } = require('./waits');
 const base = process.env.APP_BASE_URL, backend = process.env.APP_BACKEND_URL;
 if (!base || !backend) { console.error('auth.js needs APP_BASE_URL and APP_BACKEND_URL (run it through e2e/run.js)'); process.exit(2); }
 const PASSWORD = 'app-test-password';
 const STAFF = 'staff@example.test', CLIENT = 'client@example.test';
 const res = []; const ok = (n, c, x = '') => res.push(`${c ? 'PASS' : 'FAIL'}  ${n}${c ? '' : '  ' + x}`);
 const SESSION_URL = /\/api\/auth\/(client\/)?session$/;
+const LOGIN_URL = /\/api\/auth\/(client\/)?login$/;
 const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
 
 (async () => {
@@ -15,22 +17,23 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
   for (const [sn, w, h] of [['phone', 390, 844], ['desktop', 1280, 800]]) {
     const T = (x) => `[${sn}] ${x}`;
     const fresh = async () => {
-      const ctx = await b.newContext({ viewport: { width: w, height: h } }); const pg = await ctx.newPage(); pg.setDefaultTimeout(8000);
+      const ctx = await b.newContext({ viewport: { width: w, height: h } }); const pg = watch(await ctx.newPage()); pg.setDefaultTimeout(8000);
       pg.on('pageerror', (e) => ok(T('no page errors'), false, String(e).slice(0, 200)));
       return { ctx, pg };
     };
     const text = (pg) => pg.evaluate(() => document.body.innerText);
     const path = (pg) => pg.evaluate(() => location.pathname);
-    const settle = async (pg, want) => { await pg.waitForFunction((p) => location.pathname === p, want).catch(() => {}); await pg.waitForTimeout(400); return path(pg); };
+    // Wait to arrive at `want`, then for the page to finish, so a further redirect would show.
+    const settle = async (pg, want, except) => { await pg.waitForFunction((p) => location.pathname === p, want).catch(() => {}); await quiet(pg, { except }); return path(pg); };
     const signIn = async (pg, role, email, password = PASSWORD) => {
       await pg.goto(base + '/sign-in');
       if (role === 'staff') await pg.getByText(/^studio$/i).first().click();
       await pg.getByLabel('Email').fill(email); await pg.getByLabel('Password').fill(password);
-      await pg.getByText(/^Enter .* portal$/i).click(); await pg.waitForTimeout(700);
+      await Promise.all([pg.waitForResponse((r) => LOGIN_URL.test(r.url())), pg.getByText(/^Enter .* portal$/i).click()]); await quiet(pg);
     };
     const signOut = async (pg) => {
       if (!(await pg.getByText('Sign out').first().isVisible().catch(() => false))) await pg.getByRole('button', { name: /^More/ }).click().catch(() => {});
-      await pg.getByText('Sign out').first().click(); await pg.waitForTimeout(700);
+      await pg.getByText('Sign out').first().click(); await settle(pg, '/marketing');
     };
     const expireSessions = async () => { const r = await fetch(backend + '/__test/expire-sessions', { method: 'POST' }); if (!r.ok) throw new Error('expire-sessions ' + r.status); };
     try {
@@ -38,7 +41,7 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
       { const { ctx, pg } = await fresh();
         await signIn(pg, 'staff', STAFF);
         ok(T('staff signs in and lands on /dashboard'), (await settle(pg, '/dashboard')) === '/dashboard', await path(pg));
-        await pg.reload(); await pg.waitForTimeout(900);
+        await pg.reload(); await settle(pg, '/dashboard');
         ok(T('staff session survives a reload'), (await path(pg)) === '/dashboard' && /ACTIVE ENQUIRIES/i.test(await text(pg)), await path(pg));
         await ctx.close(); }
 
@@ -60,16 +63,16 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
       { const { ctx, pg } = await fresh();
         await signIn(pg, 'client', CLIENT);
         ok(T('client signs in and lands on /home'), (await settle(pg, '/home')) === '/home', await path(pg));
-        await pg.reload(); await pg.waitForTimeout(900);
+        await pg.reload(); await settle(pg, '/home');
         ok(T('client session survives a reload'), (await path(pg)) === '/home', await path(pg));
-        await pg.goto(base + '/dashboard'); await pg.waitForTimeout(900);
+        await pg.goto(base + '/dashboard'); await settle(pg, '/home');
         ok(T('a signed-in client visiting /dashboard is redirected to /home'), (await path(pg)) === '/home', await path(pg));
         await ctx.close(); }
 
       // Staff guarded from the client portal.
       { const { ctx, pg } = await fresh();
         await signIn(pg, 'staff', STAFF); await settle(pg, '/dashboard');
-        await pg.goto(base + '/home'); await pg.waitForTimeout(900);
+        await pg.goto(base + '/home'); await settle(pg, '/dashboard');
         ok(T('a signed-in staff user visiting /home is redirected to /dashboard'), (await path(pg)) === '/dashboard', await path(pg));
         await ctx.close(); }
 
@@ -85,7 +88,7 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
         await signIn(pg, 'staff', STAFF); await settle(pg, '/dashboard');
         await signOut(pg);
         ok(T('sign-out returns to the marketing page'), (await path(pg)) === '/marketing', await path(pg));
-        await pg.goto(base + '/dashboard'); await pg.waitForTimeout(900);
+        await pg.goto(base + '/dashboard'); await settle(pg, '/sign-in');
         ok(T('/dashboard then redirects to /sign-in'), (await path(pg)) === '/sign-in', await path(pg));
         await ctx.close(); }
 
@@ -99,12 +102,13 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
         let release; const held = new Promise((r) => { release = r; });
         await pg.route(LOGOUT_URL, async (route) => { await held; await route.continue(); });
         if (!(await pg.getByText('Sign out').first().isVisible().catch(() => false))) await pg.getByRole('button', { name: 'More studio surfaces' }).click();
-        await pg.getByText('Sign out').first().click(); await pg.waitForTimeout(700);
+        await pg.getByText('Sign out').first().click();
+        await pg.waitForTimeout(700); // fixed on purpose: proves the app does NOT navigate meanwhile
         const during = await text(pg);
         ok(T('while the logout is pending the app has not navigated'), (await path(pg)) === '/dashboard', await path(pg));
         ok(T('while the logout is pending no studio data is shown'), !/ACTIVE ENQUIRIES/i.test(during), during.slice(0, 200));
         await pg.evaluate(() => { history.pushState(null, '', '/sign-in?role=staff'); window.dispatchEvent(new PopStateEvent('popstate')); });
-        await settle(pg, '/sign-in');
+        await settle(pg, '/sign-in', LOGOUT_URL);
         const before = await count();
         await pg.getByLabel('Email').fill(STAFF); await pg.getByLabel('Password').fill(PASSWORD);
         await pg.getByText(/^Enter studio portal$/i).click();
@@ -118,7 +122,7 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
         // mid-way would cut the remaining cross-portal logouts short.
         ok(T('the held sign-out then lands on /marketing'), (await settle(pg, '/marketing')) === '/marketing', await path(pg));
         await pg.unroute(LOGOUT_URL);
-        await pg.goto(base + '/dashboard'); await pg.waitForTimeout(900);
+        await pg.goto(base + '/dashboard'); await settle(pg, '/sign-in');
         ok(T('after the held sign-out completes the studio is not restored'), (await path(pg)) === '/sign-in', await path(pg));
         await signIn(pg, 'staff', STAFF);
         ok(T('sign-in works again once the sign-out has finished'), (await settle(pg, '/dashboard')) === '/dashboard', await path(pg));
@@ -130,7 +134,7 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
         let release; const held = new Promise((r) => { release = r; });
         await pg.route(LOGOUT_URL, async (route) => { await held; await route.continue(); });
         if (!(await pg.getByText('Sign out').first().isVisible().catch(() => false))) await pg.getByRole('button', { name: 'More studio surfaces' }).click();
-        await pg.getByText('Sign out').first().click(); await pg.waitForTimeout(700);
+        await Promise.all([pg.waitForRequest(LOGOUT_URL), pg.getByText('Sign out').first().click()]);
         release();
         ok(T('a held sign-out lands on /marketing once the logout completes'), (await settle(pg, '/marketing')) === '/marketing', await path(pg));
         await ctx.close(); }
@@ -165,11 +169,11 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
       { const { ctx, pg } = await fresh();
         await signIn(pg, 'staff', STAFF); await settle(pg, '/dashboard');
         await signOut(pg);
-        await pg.goto(base + '/sign-in'); await pg.waitForTimeout(900);
+        await pg.goto(base + '/sign-in'); await settle(pg, '/sign-in');
         const t = await text(pg);
         ok(T('after sign-out and reload the user is still signed out'), (await path(pg)) === '/sign-in', await path(pg));
         ok(T('after sign-out and reload there is no expiry message'), !t.includes('Your session has expired'), t.slice(0, 200));
-        await pg.goto(base + '/dashboard'); await pg.waitForTimeout(900);
+        await pg.goto(base + '/dashboard'); await settle(pg, '/sign-in');
         ok(T('after sign-out and reload /dashboard redirects to /sign-in'), (await path(pg)) === '/sign-in', await path(pg));
         await ctx.close(); }
 
@@ -179,12 +183,12 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
         await signIn(pg, 'client', CLIENT);
         ok(T('switching portals signs the client in'), (await settle(pg, '/home')) === '/home', await path(pg));
         await signOut(pg);
-        await pg.goto(base + '/sign-in'); await pg.waitForTimeout(900);
+        await pg.goto(base + '/sign-in'); await settle(pg, '/sign-in');
         const t = await text(pg);
         ok(T('after a portal switch and sign-out the reload is signed out'), (await path(pg)) === '/sign-in' && !t.includes('Your session has expired'), await path(pg));
-        await pg.goto(base + '/dashboard'); await pg.waitForTimeout(900);
+        await pg.goto(base + '/dashboard'); await settle(pg, '/sign-in');
         ok(T('the staff portal is not restored after sign-out'), (await path(pg)) === '/sign-in', await path(pg));
-        await pg.goto(base + '/home'); await pg.waitForTimeout(900);
+        await pg.goto(base + '/home'); await settle(pg, '/sign-in');
         ok(T('the client portal is not restored after sign-out'), (await path(pg)) === '/sign-in', await path(pg));
         await ctx.close(); }
 
@@ -192,7 +196,7 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
       // client portal to clients. Widths: a phone, a wider compact screen, and the icon-only rail.
       if (sn === 'phone') {
         const at = async (width, height) => {
-          const ctx = await b.newContext({ viewport: { width, height } }); const pg = await ctx.newPage(); pg.setDefaultTimeout(8000);
+          const ctx = await b.newContext({ viewport: { width, height } }); const pg = watch(await ctx.newPage()); pg.setDefaultTimeout(8000);
           pg.on('pageerror', (e) => ok(T('no page errors'), false, String(e).slice(0, 200)));
           return { ctx, pg };
         };
@@ -272,7 +276,7 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
 
       // Expired staff session preselects the Studio role.
       { const { ctx, pg } = await fresh();
-        await pg.goto(base + '/dashboard'); await pg.waitForTimeout(900);
+        await pg.goto(base + '/dashboard'); await settle(pg, '/sign-in');
         ok(T('a signed-out visit to /dashboard preselects the Studio role'), (await path(pg)) === '/sign-in' && (await pg.getByText(/^Enter studio portal$/i).count()) === 1, await path(pg));
         await ctx.close(); }
 
@@ -281,7 +285,7 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
         const { ctx, pg } = await fresh();
         await signIn(pg, role, email); await settle(pg, home);
         await expireSessions();
-        await pg.reload(); await pg.waitForTimeout(900);
+        await pg.reload(); await settle(pg, '/sign-in');
         const t = await text(pg);
         ok(T(`an expired ${role} session lands on /sign-in`), (await path(pg)) === '/sign-in', await path(pg));
         ok(T(`an expired ${role} session says so`), t.includes('Your session has expired. Please sign in again.'), t.slice(0, 200));
@@ -292,10 +296,11 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
         await signIn(pg, 'staff', STAFF); await settle(pg, '/dashboard');
         let release; const gate = new Promise((r) => { release = r; });
         await pg.route(SESSION_URL, async (route) => { await gate; await route.continue(); });
-        await pg.reload(); await pg.waitForTimeout(1200);
+        await pg.reload();
+        await pg.waitForTimeout(1200); // fixed on purpose: proves no studio data shows while the session is held
         const during = await text(pg);
         ok(T('restore renders no studio data before the session resolves'), !/ACTIVE ENQUIRIES|CLIENTS WITH ACCESS|UPCOMING SHOOTS|CONTACTS/i.test(during), during.slice(0, 200));
-        release(); await pg.waitForTimeout(900);
+        release(); await settle(pg, '/dashboard');
         ok(T('restore completes into the dashboard'), (await path(pg)) === '/dashboard' && /ACTIVE ENQUIRIES/i.test(await text(pg)), await path(pg));
         await ctx.close(); }
 
@@ -303,11 +308,11 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
       { const { ctx, pg } = await fresh();
         await signIn(pg, 'staff', STAFF); await settle(pg, '/dashboard');
         await pg.route(SESSION_URL, (route) => route.abort());
-        await pg.reload(); await pg.waitForTimeout(1200);
+        await pg.reload(); await pg.getByRole('button', { name: 'Try again' }).waitFor().catch(() => {}); await quiet(pg);
         const t = await text(pg);
         ok(T('an unreachable backend shows the unavailable panel'), t.includes('The studio is temporarily unavailable. Please try again.') && !/ACTIVE ENQUIRIES/i.test(t), t.slice(0, 200));
         await pg.unroute(SESSION_URL);
-        await pg.getByRole('button', { name: 'Try again' }).click(); await pg.waitForTimeout(900);
+        await pg.getByRole('button', { name: 'Try again' }).click(); await settle(pg, '/dashboard');
         ok(T('Try again restores the session'), (await path(pg)) === '/dashboard' && /ACTIVE ENQUIRIES/i.test(await text(pg)), await path(pg));
         await ctx.close(); }
 
@@ -334,7 +339,7 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
         await pg.evaluate(() => { window.__noReload = true; });
         // Let every read this screen started finish (on desktop the first enquiry opens by itself), so
         // the filter change is what meets the 401.
-        await pg.waitForLoadState('networkidle').catch(() => {}); await pg.waitForTimeout(800);
+        await quiet(pg);
         await expireSessions();
         await pg.getByRole('tab', { name: 'Archived', exact: true }).click();
         const landed = await settle(pg, '/sign-in');

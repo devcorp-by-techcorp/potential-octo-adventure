@@ -7,6 +7,7 @@
 // seeds what it reads through `seed`; the Inquiries sections also sign in from a fresh browser context.
 const { chromium } = require('playwright');
 const { attach } = require('./serve');
+const { watch, quiet } = require('./waits');
 const { reset, seed, signInStaff, STAFF, PASSWORD } = require('./fixtures');
 const root = process.argv[2];
 const backend = process.env.APP_BACKEND_URL;
@@ -162,7 +163,7 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         await row(target).getByRole('button', { name: 'End access' }).dblclick();
       }
       for (let i = 0; i < 80 && !/Access ended/i.test(await rowText(target)); i++) await pg.waitForTimeout(100);
-      await pg.waitForTimeout(300); // room for a second request, if one were sent
+      await pg.waitForTimeout(300); // fixed on purpose: proves no second request is sent
       pg.off('request', count);
       const done = await rowText(target);
       ok(T('revoking one shows "Access ended"'), /Access ended/i.test(done) && !/Access active/i.test(done) && !done.includes(UNAVAILABLE), done);
@@ -204,7 +205,7 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
     // The Inquiries sections each sign in from a fresh browser context, so nothing of an earlier
     // section's session or cache carries over.
     const fresh = async () => {
-      const c = await b.newContext({ viewport: { width: w, height: h } }); const p = await c.newPage(); p.setDefaultTimeout(8000);
+      const c = await b.newContext({ viewport: { width: w, height: h } }); const p = watch(await c.newPage()); p.setDefaultTimeout(8000);
       const e = pageErrors(p);
       const go = async (path) => { await p.evaluate((x) => { history.pushState({}, '', x); window.dispatchEvent(new PopStateEvent('popstate')); }, path); };
       return { c, p, e, go };
@@ -261,7 +262,7 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         p.on('request', watch);
         await p.getByRole('tab', { name: 'New', exact: true }).click();
         await waitRows(p, INBOX_NEW);
-        await p.waitForTimeout(300);
+        await p.waitForTimeout(300); // fixed on purpose: proves the old cursor is never sent
         p.off('request', watch);
         const news = await rowNames(p);
         const wantNew = INBOX.filter((x) => x.studio_status === 'new').map((x) => `${x.name}, New`).reverse();
@@ -389,7 +390,7 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         if (sn === 'desktop') await apply.dblclick(); else await apply.click();
         const results = p.getByTestId('bulk-results');
         await results.waitFor({ timeout: 10000 }).catch(() => {});
-        await p.waitForTimeout(300);
+        await p.waitForTimeout(300); // fixed on purpose: proves no second request is sent
         p.off('request', count);
         const rt = (await results.count()) ? await results.innerText() : '';
         ok(T('bulk triage shows "Updated" ×2 and "Changed by someone else" ×1'), (rt.match(/Updated/g) || []).length === 2 && (rt.match(/Changed by someone else/g) || []).length === 1, rt);
@@ -510,14 +511,14 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         try {
           await p.route('**/api/studio/reporting', async (route) => { await held; await route.abort().catch(() => {}); });
           await signInStaff(p, base);
-          await p.waitForTimeout(1500);
+          await p.waitForTimeout(1500); // fixed on purpose: proves no badge shows while reporting is held
           ok(T('while reporting is unanswered, no badge shows'), (await badgeCount(p)) === null);
           await p.getByLabel('Ask Luma').click();
           await waitText(p, /No new inquiries waiting/);
           ok(T('while reporting is unanswered, the Luma greeting uses the 0 wording'), /No new inquiries waiting/.test(await bodyText(p)));
         } finally {
           release();
-          await p.waitForTimeout(200);
+          await p.waitForTimeout(200); // fixed on purpose: proves no late runtime error
           ok(T('reporting held: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
           await c.close();
         }
@@ -579,7 +580,7 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         const counter = patchCounter(p);
         await saveBtn(p).dblclick();
         await waitText(p, /Changes saved\./);
-        await p.waitForTimeout(400); // room for a second request, if one were sent
+        await p.waitForTimeout(400); // fixed on purpose: proves no second request is sent
         counter.stop();
         t = await bodyText(p);
         ok(T('a triage save shows "Changes saved."'), t.includes(SAVED), t.slice(0, 600));
@@ -649,7 +650,7 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         await waitText(p, /Saved again/);
         const second = patchCounter(p);
         await p.getByRole('button', { name: USE_SAVED }).click();
-        await p.waitForTimeout(300);
+        await p.waitForTimeout(300); // fixed on purpose: proves the choice sends nothing
         second.stop();
         t = await bodyText(p);
         held = await staff('GET', `/api/studio/enquiries/${id}`);
@@ -750,7 +751,7 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         await saveBtn(p).click();
         ok(T('while a save answered 503 is pending, "Changes saved." never shows'), await neverSaved());
         await waitText(p, new RegExp(UNAVAILABLE.replace(/\./g, '\\.')));
-        await p.waitForTimeout(300);
+        await p.waitForTimeout(300); // fixed on purpose: proves neither "saved" nor a raw status follows the message
         t = await bodyText(p);
         ok(T('a 503 save shows the unavailable message, never a raw status, and keeps the draft'), t.includes(UNAVAILABLE) && !/\b503\b|Request failed/.test(t) && !t.includes(SAVED) && (await noteBox(p).inputValue()) === 'Kept through a drop', t.slice(0, 600));
         let held = await staff('GET', `/api/studio/enquiries/${id}`);
@@ -873,7 +874,8 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
       // Which enquiry the reader shows, by its email (the list shows none).
       const shows = async (p, email) => (await bodyText(p)).includes(email);
       const waitShows = async (p, email) => { for (let i = 0; i < 80 && !(await shows(p, email)); i++) await p.waitForTimeout(100); return shows(p, email); };
-      // Room for a debounced search and the reader that would replace this one.
+      // Fixed on purpose: proves the reader is NOT replaced, with room for a debounced search and
+      // the read that would replace it.
       const settle = (p) => p.waitForTimeout(1200);
       const ANN = 'enquiry1@example.test';
       const BEA = 'enquiry2@example.test';
@@ -1014,7 +1016,7 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         p.on('request', count); p.on('response', answer);
         await createBtn(p).dblclick();
         await openBtn(p).waitFor({ timeout: 10000 }).catch(() => {});
-        await p.waitForTimeout(400);
+        await p.waitForTimeout(400); // fixed on purpose: proves no second create is sent
         p.off('request', count); p.off('response', answer);
         const mine = await bookingsFor(di.id);
         ok(T('a double click on "Create planning booking" sends one request and creates one booking'), posts === 1 && mine.length === 1, `posts=${posts} bookings=${mine.length}`);
@@ -1206,11 +1208,11 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
           // Unsaved detail edits are never dropped by closing the sheet.
           await locationBox(p).fill('Unsaved place');
           await close.click();
-          await p.waitForTimeout(400);
+          await p.waitForTimeout(400); // fixed on purpose: proves the sheet does NOT close
           ok(T('"Close" with unsaved edits keeps the sheet open and says why'), (await locationBox(p).count()) === 1 && (await locationBox(p).inputValue()) === 'Unsaved place'
             && (await bodyText(p)).includes(LEAVE));
           await p.getByLabel('Close booking').click({ position: { x: 20, y: 20 } });
-          await p.waitForTimeout(400);
+          await p.waitForTimeout(400); // fixed on purpose: proves the sheet does NOT close
           ok(T('a scrim tap with unsaved edits keeps the sheet open'), (await locationBox(p).count()) === 1 && (await locationBox(p).inputValue()) === 'Unsaved place');
           await action(p, 'Discard changes').click();
           for (let i = 0; i < 30 && (await bodyText(p)).includes(LEAVE); i++) await p.waitForTimeout(100);
@@ -1298,7 +1300,7 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         const twice = bookingPatches(p);
         await saveDetails(p).dblclick();
         await waitText(p, /Booking details saved\./);
-        await p.waitForTimeout(400);
+        await p.waitForTimeout(400); // fixed on purpose: proves no second PATCH is sent
         twice.stop();
         held = await staff('GET', `/api/studio/bookings/${id}`);
         ok(T('a double-clicked "Save booking details" sends one PATCH'), twice.sent.length === 1 && twice.sent[0].expected_revision === 4 && held.revision === 5 && held.location === 'Double click place'
@@ -1309,7 +1311,7 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         const sameTick = bookingPatches(p);
         await saveDetails(p).evaluate((el) => { el.click(); el.click(); });
         await waitText(p, /Booking details saved\./);
-        await p.waitForTimeout(400);
+        await p.waitForTimeout(400); // fixed on purpose: proves no second PATCH is sent
         sameTick.stop();
         held = await staff('GET', `/api/studio/bookings/${id}`);
         ok(T('two "Save booking details" clicks in the same tick send one PATCH'), sameTick.sent.length === 1 && held.revision === 6 && held.location === 'Same tick place'
@@ -1389,7 +1391,7 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         const panel = p.getByTestId('reconcile-panel');
         await panel.getByRole('button', { name: 'Try again', exact: true }).waitFor({ timeout: 15000 }).catch(() => {});
         await action(p, 'Close').click();
-        await p.waitForTimeout(400);
+        await p.waitForTimeout(400); // fixed on purpose: proves the sheet does NOT close
         ok(T('with the conflict open, "Close" is refused with the notice'), (await locationBox(p).count()) === 1 && (await bodyText(p)).includes(LEAVE));
         const drop = action(p, 'Discard my draft');
         ok(T('a failed refresh offers "Discard my draft", at least 44×44'), (await drop.count()) === 1 && (await big(drop)));
@@ -1455,7 +1457,7 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         // mutation's own guard stops the second request.
         await move.evaluate((el) => { el.click(); el.click(); });
         await waitText(p, /Booking moved to Selected-gallery preparation\./);
-        await p.waitForTimeout(400);
+        await p.waitForTimeout(400); // fixed on purpose: proves no second PATCH is sent
         twice.stop();
         held = await staff('GET', `/api/studio/bookings/${rex}`);
         ok(T('a shoot booking moves to "Selected-gallery preparation"'), held.state === 'gallery_preparation' && /Selected-gallery preparation/.test(await detailText(p)), held.state);
@@ -1582,7 +1584,7 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         const twice = bookingPatches(p);
         await trackCard(p, rex).getByRole('button', { name: NEXT_ACTION.preparation, exact: true }).evaluate((el) => { el.click(); el.click(); });
         await waitTrack(p, async () => (await ladderAt(p, rex, 3, 'Shoot Day').count()) === 1);
-        await p.waitForTimeout(400);
+        await p.waitForTimeout(400); // fixed on purpose: proves no second PATCH is sent
         twice.stop();
         held = await staff('GET', `/api/studio/bookings/${rex}`);
         ok(T('the refusal on one booking stays shown after another booking moves'), (await trackCard(p, pia).getByRole('alert').allInnerTexts()).some((a) => a.includes(CONFIRM_REFUSED)));
@@ -2037,7 +2039,7 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
       // A link inside running text is exempt (WCAG 2.5.8): one drawn inline within a text block.
       const { c, p, e, go } = await fresh();
       const sweep = async (name) => {
-        await p.waitForTimeout(500); // a sheet may still be sliding in
+        await quiet(p); // a sheet may still be sliding in
         const found = await p.evaluate(() => {
           const ROLES = ['button', 'checkbox', 'link', 'textbox'];
           const roleOf = (el) => {

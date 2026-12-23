@@ -3,6 +3,7 @@
 // backend (Task 9).
 const { chromium } = require('playwright');
 const { attach } = require('./serve');
+const { watch, quiet } = require('./waits');
 const { reset, seed, STAFF, PASSWORD } = require('./fixtures');
 const root = process.argv[2];
 const backend = process.env.APP_BACKEND_URL;
@@ -142,7 +143,7 @@ const pageErrors = (pg) => {
     // sheet's own sending guard stops the second request.
     else await pg.getByRole('button', { name: 'Send tentative request' }).evaluate((el) => { el.click(); el.click(); });
     await waitText(pg, REF);
-    await pg.waitForTimeout(300); // room for a second request, if one were sent
+    await pg.waitForTimeout(300); // fixed on purpose: proves no second request is sent
     pg.off('request', count);
     if (doubleTap) ok(T('a double tap on "Send tentative request" sends exactly one POST'), posts === 1, `posts=${posts}`);
     else ok(T('two "Send tentative request" clicks in the same tick send exactly one POST'), posts === 1, `posts=${posts}`);
@@ -159,9 +160,9 @@ const pageErrors = (pg) => {
   }
 
   for (const [sn, w, h] of [['phone', 390, 844], ['tablet-land', 1180, 820]]) {
-    const ctx = await b.newContext({ viewport: { width: w, height: h } }); const pg = await ctx.newPage(); pg.setDefaultTimeout(8000);
+    const ctx = await b.newContext({ viewport: { width: w, height: h } }); const pg = watch(await ctx.newPage()); pg.setDefaultTimeout(8000);
     const errs = pageErrors(pg);
-    const nav = async (p) => { await pg.evaluate((p) => { history.pushState({}, '', p); window.dispatchEvent(new PopStateEvent('popstate')); }, p); await pg.waitForTimeout(600); };
+    const nav = async (p) => { await pg.evaluate((p) => { history.pushState({}, '', p); window.dispatchEvent(new PopStateEvent('popstate')); }, p); await quiet(pg); };
     const text = () => bodyText(pg);
     const T = (x) => `[${sn}] ${x}`;
     let t;
@@ -178,7 +179,7 @@ const pageErrors = (pg) => {
         { name: 'Nile Bashir', email: 'nile.b@example.test', preferred_date: '2027-05-18', event_type: 'Editorial' },
       ] });
       const nileId = inbox.enquiries[1].id;
-      await nav('/sign-in'); await pg.getByText(/^studio$/i).first().click(); await pg.getByLabel('Email').fill('staff@example.test'); await pg.getByLabel('Password').fill('app-test-password'); await pg.getByText(/^Enter .* portal$/i).click(); await pg.waitForTimeout(700);
+      await nav('/sign-in'); await pg.getByText(/^studio$/i).first().click(); await pg.getByLabel('Email').fill('staff@example.test'); await pg.getByLabel('Password').fill('app-test-password'); await pg.getByText(/^Enter .* portal$/i).click(); await pg.waitForFunction(() => location.pathname === '/dashboard'); await quiet(pg);
       await waitText(pg, /CLIENTS WITH ACCESS\s*1/);
       t = await text();
       ok(T('dashboard counts the backend\'s enquiries (2 active, 1 new) and 1 client with access'), /ACTIVE ENQUIRIES\s*2/i.test(t) && /\bNEW\s*1\b/i.test(t) && /CLIENTS WITH ACCESS\s*1/i.test(t), t.slice(0, 300));
@@ -238,8 +239,8 @@ const pageErrors = (pg) => {
       await pg.getByRole('button', { name: 'Close', exact: true }).last().click();
       // Finance → Suppliers' add button opens the Suppliers register's own (seeded) form, as in _ds,
       // until suppliers move to the backend in step 4. It no longer hands over to Contacts.
-      await nav('/finance'); await pg.getByText(/^Suppliers$/i).first().click(); await pg.waitForTimeout(300);
-      await pg.getByRole('button', { name: /^(Add supplier|Add partner)$/ }).click(); await pg.waitForTimeout(600);
+      await nav('/finance'); await pg.getByText(/^Suppliers$/i).first().click(); await quiet(pg);
+      await pg.getByRole('button', { name: /^(Add supplier|Add partner)$/ }).click(); await quiet(pg);
       t = await text();
       ok(T('Finance "Add supplier" / "Add partner" opens the Suppliers form'), (await pg.evaluate(() => location.pathname)) === '/finance'
         && /New supplier or service partner/i.test(t) && /REGISTERED BUSINESS NAME · REQUIRED/i.test(t) && (await pg.getByPlaceholder('e.g. Hunter & Vale Print Atelier').count()) === 1
@@ -255,7 +256,7 @@ const pageErrors = (pg) => {
     ['phone · resend', {}, nextMonth(melbourneToday().slice(0, 7)) + '-16', true],
   ];
   for (const [sn, extra, iso, loseFirst] of runs) {
-    const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, ...extra }); const pg = await ctx.newPage(); pg.setDefaultTimeout(8000);
+    const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, ...extra }); const pg = watch(await ctx.newPage()); pg.setDefaultTimeout(8000);
     const errs = pageErrors(pg);
     const T = (x) => `[${sn}] ${x}`;
     const name = 'Quinn Tester ' + sn.replace(/\W/g, '');
@@ -296,10 +297,11 @@ const pageErrors = (pg) => {
       if (loseFirst) {
         // While the send is pending the form is locked: no date change, and the sheet won't close,
         // so the outcome can only land on the form that was sent.
-        await pg.waitForTimeout(300);
-        const changeDisabled = await pg.getByRole('button', { name: 'Change date' }).isDisabled();
+        const change = pg.getByRole('button', { name: 'Change date' });
+        for (let i = 0; i < 50 && !(await change.isDisabled()); i++) await pg.waitForTimeout(100);
+        const changeDisabled = await change.isDisabled();
         await pg.getByRole('button', { name: 'Close', exact: true }).click().catch(() => {});
-        await pg.waitForTimeout(200);
+        await pg.waitForTimeout(500); // fixed on purpose: proves the sheet does NOT close
         const stillOpen = await pg.getByRole('button', { name: 'Send tentative request' }).count();
         ok(T('while a send is pending, "Change date" is disabled and the sheet stays open'), changeDisabled && stillOpen === 1, `changeDisabled=${changeDisabled} open=${stillOpen}`);
         releaseFirst();
