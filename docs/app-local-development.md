@@ -54,7 +54,12 @@ It prompts for a staff password and a client password (12 or more characters, re
 `getpass`; never passed as arguments). It refuses to run when `ENVIRONMENT=production`, and uses
 only real paths: staff are provisioned as `staff.py` does, and the client is created by a public
 enquiry, a staff invitation and invitation acceptance. Defaults are `staff@example.test` and
-`client@example.test`; override with `--staff-email` and `--client-email`. Re-running is safe.
+`client@example.test`; override with `--staff-email` and `--client-email`.
+
+Re-running finishes whatever an earlier run left undone and prints what it created and what was
+already there. It never changes an existing password, so type the ones you used before if
+something is still missing. A complete seed is left exactly as it is. The seed refuses a client
+address whose account it didn't create and that has no enquiry.
 
 ## 4. The app
 
