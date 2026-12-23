@@ -154,7 +154,13 @@ SCHEMAS = {
             "email": S,
             "phone": S,
             "event_type": choice(
-                "Wedding", "Editorial", "Family", "Portrait", "Brand / Commercial", "Other"
+                "Wedding",
+                "Editorial",
+                "Family",
+                "Portrait",
+                "Brand / Commercial",
+                "Other",
+                "Illuminate Kids",
             ),
             "preferred_date": DATE_STRING,
             "collection": choice("essentials", "signature", "atelier", "undecided"),

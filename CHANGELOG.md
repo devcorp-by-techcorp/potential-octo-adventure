@@ -8,6 +8,8 @@ format. Nothing has been released yet.
 ### Added
 
 - Public enquiry form on the website.
+- Public Illuminate Kids page on the website, with an enquiry form for schools, centres and clubs.
+  Its enquiries reach the studio inbox marked `Illuminate Kids`. Parent registration is not open.
 - Studio web portal: a shared enquiry inbox with private notes, planning bookings created from
   enquiries, and a contacts directory. A booking cannot yet be marked confirmed.
 - Client invitations, giving a client access to their own enquiry.

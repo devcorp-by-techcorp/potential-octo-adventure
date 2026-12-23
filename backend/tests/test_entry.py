@@ -61,6 +61,27 @@ async def test_booking_saved_once_and_pending(client):
 
 
 @pytest.mark.asyncio
+async def test_kids_enquiry_reaches_the_studio_inbox_as_a_tentative_request(client):
+    payload = booking(
+        event_type="Illuminate Kids",
+        collection="undecided",
+        venue="Example Kindergarten",
+        message="Organisation: Example Kindergarten\nApprox. number of children: 45",
+    )
+    response = await client.post("/api/bookings", json=payload)
+    assert response.status_code == 201
+    assert response.json()["booking_state"] == "awaiting_studio_confirmation"
+    stored = await db_module.get_database().booking_requests.find_one({})
+    assert stored["event_type"] == "Illuminate Kids"
+    assert stored["message"] == payload["message"]
+    assert stored["studio_status"] == "new"
+
+
+def test_luma_cannot_suggest_a_kids_enquiry():
+    assert entry.clean_draft({"event_type": "Illuminate Kids", "name": "Alex"}) == {"name": "Alex"}
+
+
+@pytest.mark.asyncio
 async def test_idempotency_cannot_overwrite(client):
     payload = booking()
     await client.post("/api/bookings", json=payload)

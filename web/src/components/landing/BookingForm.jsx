@@ -3,6 +3,7 @@ import { ArrowRight, Check } from "lucide-react";
 import Dialog from "./Dialog";
 import { collections, studioEmail } from "@/data/studio";
 import { api } from "@/lib/api";
+import { studioToday } from "@/lib/studio-date";
 
 export default function BookingForm({
   initial = {},
@@ -25,14 +26,7 @@ export default function BookingForm({
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState(null);
   const requestId = useRef(crypto.randomUUID());
-  const dateParts = new Intl.DateTimeFormat("en-AU", {
-    timeZone: "Australia/Melbourne",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-  const datePart = (type) => dateParts.find((part) => part.type === type).value;
-  const today = `${datePart("year")}-${datePart("month")}-${datePart("day")}`;
+  const today = studioToday();
   const update = (event) => {
     setForm({ ...form, [event.target.name]: event.target.value });
   };

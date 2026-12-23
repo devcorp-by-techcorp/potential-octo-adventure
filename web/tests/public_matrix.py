@@ -37,13 +37,13 @@ from viewport_matrix import (
 
 ROOT = Path(__file__).resolve().parents[2]
 ARTIFACTS = Path(os.getenv("PUBLIC_MATRIX_ARTIFACTS", ROOT / "work/public-matrix"))
-SURFACES = sr.PUBLIC + sr.ENTRY
+SURFACES = sr.PUBLIC + sr.KIDS + sr.ENTRY
 RANGE = list(dict.fromkeys(SAMPLES + EDGES))
 # Content that is too wide makes the page scroll sideways, or is cut off inside a container that
 # clips or scrolls. The page's own width never shows the second kind, so measure those too.
 OVERFLOW_JS = """() => [
   ['the page', document.documentElement.scrollWidth - innerWidth],
-  ...['.studio-page', 'dialog[open]', '.luma-panel:not([hidden])', '.chat-messages'].flatMap(
+  ...['.studio-page', '.kids-page', 'dialog[open]', '.luma-panel:not([hidden])', '.chat-messages'].flatMap(
     name => [...document.querySelectorAll(name)].map(
       el => [name, el.scrollWidth - el.clientWidth])),
 ].filter(([, extra]) => extra > 0).map(([name, extra]) => `${name}: ${extra}px too wide`)"""
@@ -128,6 +128,8 @@ def take_steps(page, surface):
 def take_step(page, action, name, text=None):
     if action == "fill":
         page.get_by_label(name, exact=True).fill(text, timeout=5000)
+    elif action == "select":
+        page.get_by_label(name, exact=True).select_option(text, timeout=5000)
     elif action == "check":
         page.get_by_label(name, exact=True).check(timeout=5000)
     else:
@@ -225,9 +227,9 @@ def check_surface(page, fixture, matrix, surface, width, height):
 
 
 def check_openers(page, matrix, width, height):
-    """Each opener is visible exactly where the registry offers its surface."""
+    """Each home page opener is visible exactly where the registry offers its surface."""
     for surface in SURFACES:
-        if surface["opens"]:
+        if surface["opens"] and surface["route"] == "/":
             offered = sr.applicable(surface, width)
             visible = page.locator(surface["opens"]).first.is_visible()
             matrix.check("opener", surface["id"], width, height, [] if visible == offered else [

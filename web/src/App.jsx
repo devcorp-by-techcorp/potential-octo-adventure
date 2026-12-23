@@ -1,5 +1,6 @@
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 
+import Kids from "@/pages/Kids";
 import Landing from "@/pages/Landing";
 import PortalEntry from "@/pages/PortalEntry";
 import Studio from "@/pages/Studio";
@@ -10,6 +11,7 @@ export default function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/" element={<Landing />} />
+        <Route path="/kids" element={<Kids />} />
         <Route path="/client" element={<Client />} />
         <Route path="/client/accept" element={<Client key="accept" />} />
         <Route path="/client/home" element={<Client />} />

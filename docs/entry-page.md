@@ -80,6 +80,22 @@ limited by the provider's retention window; inspect ambiguous old deliveries
 before retrying them. A visitor receives a receipt in the page; this milestone
 does not send a separate customer confirmation email.
 
+## Illuminate Kids
+
+`/kids` is the public page for schools, centres and clubs, linked from the home page. It has its
+own look, taken from the app's Kids page. Its hero is a drawing: no child's photo is used until
+the studio supplies images cleared for it.
+
+Its form sends an ordinary enquiry to `POST /api/bookings` with the session type
+`Illuminate Kids`. The organisation is saved as the venue. Its type, the approximate number of
+children, other dates and notes are saved in the message, so staff see them in the same inbox and
+email alert. The form asks people not to include children's names. The home page form and Luma
+never offer this session type.
+
+Parent registration, consent records and the organisation area are not on the website. The page
+says that online registration isn't open. They need server storage, sign-in and a privacy review
+first. The app's screens for them still use sample data.
+
 ## Luma
 
 `POST /api/luma/chat` accepts only a user message and an optional opaque session

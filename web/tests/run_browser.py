@@ -104,6 +104,7 @@ def main():
             wait_ready("http://127.0.0.1:5173", processes[-1])
             suites = (
                 "entry_page.py",
+                "kids_page.py",
                 "studio_auth.py",
                 "studio_inbox.py",
                 "client_invitations.py",

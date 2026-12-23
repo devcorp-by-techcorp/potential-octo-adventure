@@ -18,8 +18,8 @@ Fields:
             (role, accessible name)
   absent    the same, for what must not be there
   opens     the control that opens the surface
-  steps     what to do once it is open: ("fill", label, text), ("check", label) or
-            ("click", button name). The last step must call the last path in `after`
+  steps     what to do once it is open: ("fill", label, text),
+            ("select", label, option), ("check", label) or ("click", button name). The last step must call the last path in `after`
   after     more replies like `api`, for the calls that the steps make
   min_width, max_width, reason
             the sizes at which `opens` is offered, and why not elsewhere. The matrix checks
@@ -158,6 +158,35 @@ PUBLIC = [
                     ("heading", "Three ways to work together")],
              absent=[("text", PUBLISHED["content"]["hero_description"]),
                      ("css", ".published-studio-note"), ("alert", None)]),
+]
+
+# --- Illuminate Kids: web/src/pages/Kids.jsx -------------------------------------------------
+KIDS_FORM = [("heading", "Book a photo day"), ("label", "Organisation name"),
+             ("label", "Type of organisation"), ("label", "Your name"),
+             ("label", "Email address"), ("button", "Send enquiry")]
+KIDS = [
+    _surface("kids-default", "/kids", ".kids-page", {}, scope=".kids-page",
+             shows=[("heading", "School and club photos, handled with care."),
+                    ("button", "Enquire for your organisation"),
+                    ("heading", "Register your child"),
+                    ("heading", "You choose each one, for each child"),
+                    ("link", "Illuminate Studios main site")],
+             absent=[("alert", None)], targets=[".kids-brand", ".kids-footer p a"]),
+    _surface("kids-enquiry-open", "/kids", "dialog.kids-dialog", {}, state="overlay",
+             kind=OVERLAY, scope="dialog.kids-dialog", opens=".kids-hero button",
+             shows=KIDS_FORM, targets=[".consent"], also=SHORT),
+    _surface("kids-enquiry-error", "/kids", "dialog.kids-dialog", {}, state="service-error",
+             kind=OVERLAY, scope="dialog.kids-dialog", opens=".kids-hero button",
+             steps=[("fill", "Organisation name", "Example Kindergarten"),
+                    ("select", "Type of organisation", "Primary school"),
+                    ("fill", "Preferred date", "2099-12-20"),
+                    ("fill", "Your name", "Test Visitor"),
+                    ("fill", "Email address", "visitor@example.test"),
+                    ("check", "I agree that the studio may store these details and contact me "
+                              "about this enquiry."),
+                    ("click", "Send enquiry")],
+             after={"/api/bookings": STUDIO_DOWN}, shows=[*KIDS_FORM, ("alert", None)],
+             targets=[".form-error a"], reachable=[".form-error"], also=SHORT),
 ]
 
 # --- Entry and routing: Client.jsx, Studio.jsx and PortalEntry.jsx --------------------------
