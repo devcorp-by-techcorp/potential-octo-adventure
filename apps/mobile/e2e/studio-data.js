@@ -1641,6 +1641,67 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
       }, INBOX);
     });
 
+    await section('Offline', async () => {
+      // Offline, a write fails at once with the retryable message; it is never held back and sent
+      // later. A read says so too, and is read again on reconnect.
+      const { c, p, e, go } = await fresh();
+      const LATER_MS = 2500; // fixed on purpose: proves nothing is sent after the reconnect
+      const said = () => poll(p, async () => (await bodyText(p)).includes(UNAVAILABLE), 12000);
+      try {
+        await reset(backend);
+        const seeded = await seed(backend, {
+          enquiries: [{ name: 'Offline Ada', preferred_date: '2027-06-14' }, { name: 'Offline Ben', preferred_date: '2027-06-15' }],
+          bookings: [{ enquiry: 1, state: 'planning', scheduled_date: '2027-06-15' }],
+        });
+        const [ada, booking] = [seeded.enquiries[0].id, seeded.bookings[0].id];
+        await signInStaff(p, base);
+        await openEnquiry(p, go, 'Offline Ada');
+        await quiet(p);
+        await c.setOffline(true);
+        await noteBox(p).fill('Written offline');
+        await saveBtn(p).click();
+        ok(T('offline, a triage save shows the retryable message'), await said(), (await bodyText(p)).slice(-600));
+        ok(T('the draft stays, can be edited, and Save and Discard work'), (await noteBox(p).inputValue()) === 'Written offline' && (await noteBox(p).isEditable()) && !(await disabled(saveBtn(p))) && !(await disabled(action(p, 'Discard changes')))
+          && !/Changes saved/.test(await bodyText(p)));
+        await go('/dashboard'); // the user leaves the screen
+        await p.waitForFunction(() => location.pathname === '/dashboard');
+        const late = [];
+        p.on('request', (r) => { if (r.method() !== 'GET') late.push(`${r.method()} ${new URL(r.url()).pathname}`); });
+        await c.setOffline(false);
+        await p.waitForTimeout(LATER_MS);
+        let held = await staff('GET', `/api/studio/enquiries/${ada}`);
+        ok(T('after reconnecting no triage write is sent'), late.length === 0 && held.studio_revision === 0 && held.studio_note === '', `${late} ${held.studio_note}`);
+
+        await openBookingById(p, booking);
+        await quiet(p);
+        await c.setOffline(true);
+        await action(p, 'Cancel booking').click();
+        ok(T('offline, a stage move shows the retryable message and claims nothing'), (await said()) && !/Booking moved/.test(await detailText(p)), (await detailText(p)).slice(-400));
+        late.length = 0;
+        await c.setOffline(false);
+        await p.waitForTimeout(LATER_MS);
+        held = await staff('GET', `/api/studio/bookings/${booking}`);
+        ok(T('after reconnecting no stage move is sent'), late.length === 0 && held.state === 'planning' && held.revision === 0, `${late} ${held.state}`);
+        await action(p, 'Cancel booking').click({ timeout: 3000 }).catch(() => {});
+        await waitText(p, /Booking moved to Cancelled\./);
+        held = await staff('GET', `/api/studio/bookings/${booking}`);
+        ok(T('a click after reconnecting sends it, once'), held.state === 'cancelled' && held.revision === 1 && late.length === 1, `${held.state} ${late}`);
+
+        await p.goto(`${base}/contacts`);
+        await quiet(p);
+        await c.setOffline(true);
+        await go('/inquiries');
+        ok(T('a list opened offline says the studio is unavailable'), await said(), (await bodyText(p)).slice(0, 300));
+        await c.setOffline(false);
+        const back = await poll(p, async () => (await p.getByRole('button', { name: /^Offline (Ada|Ben), / }).count()) === 2);
+        ok(T('and loads by itself on reconnect'), back && !(await bodyText(p)).includes(UNAVAILABLE), (await bodyText(p)).slice(0, 300));
+      } finally {
+        await c.setOffline(false).catch(() => {});
+        ok(T('offline: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        await c.close();
+      }
+    });
+
     // ── Shoot Tracker (Task 8) ──
     // The phase ladder is driven by booking state: planning → Inquiry Received; confirmed and
     // preparation → Date Confirmed; shoot → Shoot Day; gallery_preparation → Curating Your Gallery;

@@ -39,8 +39,11 @@ export const QueryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     () =>
       new QueryClient({
         defaultOptions: {
-          queries: { retry: shouldRetry, staleTime: STALE_MS },
-          mutations: { retry: false },
+          // "always": offline, a request is made and fails at once. By default TanStack holds it back
+          // and sends it on reconnect, so a save would hang unexplained and then be written later,
+          // with nobody asking for it. "always" also turns refetching on reconnect off unless asked.
+          queries: { retry: shouldRetry, staleTime: STALE_MS, networkMode: "always", refetchOnReconnect: true },
+          mutations: { retry: false, networkMode: "always" },
         },
       })
   );
