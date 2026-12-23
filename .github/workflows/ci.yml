@@ -150,6 +150,11 @@ jobs:
           PORTAL_TEST_ARTIFACTS: ${{ github.workspace }}/work/c1-b-browser/portal-shell
         run: python web/tests/portal_shell.py
 
+      - name: Production-built public and entry surface matrix
+        env:
+          PUBLIC_MATRIX_ARTIFACTS: ${{ github.workspace }}/work/c1-b-browser/public-matrix
+        run: python web/tests/public_matrix.py
+
       - name: All application browser regressions against local replica-set fixtures
         env:
           ENTRY_TEST_ARTIFACTS: ${{ github.workspace }}/work/c1-b-browser

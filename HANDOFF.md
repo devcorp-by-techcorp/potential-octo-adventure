@@ -188,7 +188,10 @@ BROWSER_MONGODB_URI='mongodb://127.0.0.1:27017/?replicaSet=phase3' \
 #   studio-data against it.
 #   One suite only: node apps/mobile/e2e/run.js auth   (after a build)
 
-python web/tests/{gallery_theme,portal_shell,run_browser}.py   # web browser suites (venv Python)
+# Web browser suites (venv Python), one at a time. run_browser.py needs BROWSER_MONGODB_URI.
+for suite in gallery_theme portal_shell public_matrix run_browser; do
+  python web/tests/$suite.py || break
+done
 cd infra/media-worker && npm test     # Worker against in-memory R2 + cache
 ```
 

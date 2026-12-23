@@ -14,24 +14,11 @@ from urllib.parse import urlparse
 from urllib.request import urlopen
 
 from playwright.sync_api import expect, sync_playwright
+from surface_registry import CLIENT_ROUTES, PORTAL_EMPTY_ROUTES, STUDIO_ROUTES
+from viewport_matrix import CHECKPOINTS, EDGES, SAMPLES, launch_chromium
 
 ROOT = Path(__file__).resolve().parents[2]
 ARTIFACTS = Path(os.getenv("PORTAL_TEST_ARTIFACTS", ROOT / "work/portal-shell"))
-STUDIO_ROUTES = [
-    "/studio/home", "/studio/enquiries", "/studio/bookings", "/studio/contacts",
-    "/studio/content", "/studio/operations", "/studio/booking-resources",
-    "/studio/booking-drafts", "/studio/reporting", "/studio/enquiries/layout-fixture",
-    "/studio/bookings/layout-fixture",
-]
-CLIENT_ROUTES = ["/client/home", "/client/enquiries/layout-fixture"]
-CHECKPOINTS = [
-    (375, 812), (812, 375), (390, 844), (844, 390), (428, 926), (926, 428),
-    (744, 1133), (1133, 744), (834, 1194), (1194, 834), (1152, 1440), (1152, 900),
-    (1280, 700), (1440, 900), (1920, 1080), (2560, 1080),
-]
-SAMPLES = [(width, 700 if width > 700 else 900) for width in range(375, 2561, 80)]
-EDGES = [(width, height) for width in (767, 768, 1151, 1152, 1153)
-         for height in (375, 900)]
 SESSION = {"identity": {"id": "layout-fixture", "name": "Layout fixture",
                         "email": "layout@example.test"}, "csrf_token": "ui-only-fixture"}
 FAILURE = "Layout fixture: service unavailable."
@@ -67,7 +54,7 @@ def geometry(page):
 def run(base):
     rows = []
     with sync_playwright() as p:
-        browser = p.chromium.launch(executable_path="/usr/bin/chromium" if Path("/usr/bin/chromium").exists() else None)
+        browser = launch_chromium(p)
         context = browser.new_context(reduced_motion="reduce")
         context.add_init_script("localStorage.setItem('illuminate-theme', 'dark')")
         state = {"denied": False, "empty": False}
@@ -107,7 +94,7 @@ def run(base):
             state["empty"] = True
             for width, height in CHECKPOINTS:
                 page.set_viewport_size({"width": width, "height": height})
-                for path in ("/studio/home", "/studio/contacts", "/studio/enquiries", "/client/home"):
+                for path in PORTAL_EMPTY_ROUTES:
                     page.goto(base + path, wait_until="networkidle")
                     expect(page.locator(".portal-shell")).to_be_visible()
                     expect(page.get_by_role("alert")).to_have_count(0)
