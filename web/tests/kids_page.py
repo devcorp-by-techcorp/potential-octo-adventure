@@ -51,14 +51,30 @@ with (
     expect(page.get_by_role("heading", level=1)).to_contain_text("School and club photos")
     expect(page).to_have_title("Illuminate Kids — School and club photography")
 
-    # Parents are told that registration isn't open, and are offered nothing that pretends it is.
+    # Parents are told who will contact them. No button suggests that they can register here.
     parents = page.locator(".kids-card.gold")
-    expect(parents).to_contain_text("Online registration isn’t open yet.")
+    expect(parents).to_contain_text("Your organisation will let you know when registrations open")
     expect(parents.get_by_role("button")).to_have_count(0)
     expect(parents.get_by_role("link")).to_have_count(0)
 
+    # The Kids assistant answers for itself, hands over to the form, and gives focus back.
+    chat = page.get_by_role("button", name="Chat with Luma", exact=True)
+    chat.click()
+    panel = page.get_by_role("region", name="Chat with Luma")
+    page.get_by_label("Your message to Luma").fill("How does consent work?")
+    page.get_by_role("button", name="Send message", exact=True).click()
+    expect(panel).to_contain_text("Every consent option starts switched off.")
+    page.get_by_role("button", name="Close Luma chat").click()
+    expect(chat).to_be_focused()
+    chat.click()
+    expect(panel).to_contain_text("Every consent option starts switched off.")
+    panel.get_by_role("button", name="Send an enquiry").click()
+    expect(page.get_by_role("dialog", name="Book a photo day")).to_be_visible()
+    expect(panel).to_be_hidden()
+    page.keyboard.press("Escape")
+
     # Nothing is sent without consent.
-    opener = page.get_by_role("button", name="Send an enquiry", exact=True)
+    opener = page.locator(".kids-card").get_by_role("button", name="Send an enquiry", exact=True)
     opener.click()
     fill(page)
     page.get_by_role("button", name="Send enquiry", exact=True).click()

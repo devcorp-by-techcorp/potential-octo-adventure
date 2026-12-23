@@ -1,11 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, ArrowUpRight, Sparkles, X } from "lucide-react";
 import { api } from "@/lib/api";
-import { studioEmail } from "@/data/studio";
+import { kidsEmail, studioEmail } from "@/data/studio";
 
-const welcomeMessage = {
-  role: "assistant",
-  content: "Hello, I’m Luma, the studio’s AI booking assistant. I can help you explore collections and prepare an enquiry. What are you planning?",
+// Two separate assistants share this panel. The server holds each one's instructions.
+const assistants = {
+  studio: {
+    welcome: "Hello, I’m Luma, the studio’s AI booking assistant. I can help you explore collections and prepare an enquiry. What are you planning?",
+    role: "Your studio guide · AI",
+    placeholder: "Ask about your session…",
+    enquire: "Review and send an enquiry",
+    email: studioEmail,
+    note: "",
+  },
+  kids: {
+    welcome: "Hi, I’m Luma, the Illuminate Kids AI assistant. Ask me anything about photo days, registration or consent.",
+    role: "Illuminate Kids assistant · AI",
+    placeholder: "Type a message",
+    enquire: "Send an enquiry",
+    email: kidsEmail,
+    note: "Please don’t include children’s names. ",
+  },
 };
 
 export default function LumaChat({
@@ -14,7 +29,10 @@ export default function LumaChat({
   onBook,
   session,
   setSession,
+  surface = "studio",
 }) {
+  const assistant = assistants[surface];
+  const welcomeMessage = { role: "assistant", content: assistant.welcome };
   const [messages, setMessages] = useState([welcomeMessage]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -40,6 +58,7 @@ export default function LumaChat({
       const result = await api("/luma/chat", {
         message: content,
         session_id: session?.session_id || null,
+        surface,
       });
       if (typeof result?.reply !== "string" || !result.reply.trim()) {
         throw new Error("Luma returned an empty response. Please retry your message.");
@@ -79,7 +98,7 @@ export default function LumaChat({
         <div>
           <Sparkles size={18} />
           <strong>Luma</strong>
-          <span>Your studio guide · AI</span>
+          <span>{assistant.role}</span>
         </div>
         <button
           className="icon-button"
@@ -109,7 +128,7 @@ export default function LumaChat({
       </div>
       {error && (
         <p className="chat-error" role="alert">
-          {error} <a href={`mailto:${studioEmail}`}>Email the studio</a>
+          {error} <a href={`mailto:${assistant.email}`}>Email the studio</a>
         </p>
       )}
       <button
@@ -128,7 +147,7 @@ export default function LumaChat({
       >
         {session?.booking_state === "awaiting_studio_confirmation"
           ? "Start another enquiry"
-          : "Review and send an enquiry"}{" "}
+          : assistant.enquire}{" "}
         <ArrowUpRight size={14} aria-hidden="true" />
       </button>
       <form className="chat-input" onSubmit={send}>
@@ -138,7 +157,7 @@ export default function LumaChat({
         <input
           ref={inputRef}
           id="luma-message"
-          placeholder="Ask about your session…"
+          placeholder={assistant.placeholder}
           maxLength={2000}
           value={input}
           onChange={(event) => setInput(event.target.value)}
@@ -149,7 +168,7 @@ export default function LumaChat({
         </button>
       </form>
       <p className="chat-disclosure">
-        AI can make mistakes. The studio confirms all dates and bookings.
+        {assistant.note}AI can make mistakes. The studio confirms all dates and bookings.
         Messages are processed by OpenAI and stored to support your enquiry.
       </p>
     </section>

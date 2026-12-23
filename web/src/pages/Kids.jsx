@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import KidsEnquiryForm from "@/components/kids/KidsEnquiryForm";
+import LumaChat from "@/components/landing/LumaChat";
 import { consentChoices, organisationTypes, registrationSteps } from "@/data/kids";
-import { studioEmail } from "@/data/studio";
+import { kidsEmail } from "@/data/studio";
 import "@/components/kids/kids-entry.css";
 import "@/components/kids/kids.css";
 
@@ -35,12 +36,22 @@ function HeroArt() {
 
 export default function Kids() {
   const [enquiring, setEnquiring] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [session, setSession] = useState(null);
+  const chatButton = useRef(null);
   useEffect(() => {
     const title = document.title;
     document.title = "Illuminate Kids — School and club photography";
     return () => { document.title = title; };
   }, []);
-  const enquire = () => setEnquiring(true);
+  const enquire = () => {
+    setChatOpen(false);
+    setEnquiring(true);
+  };
+  const closeChat = () => {
+    setChatOpen(false);
+    chatButton.current?.focus();
+  };
   return (
     <div className="kids-page">
       <a className="skip-link" href="#kids-content">Skip to content</a>
@@ -58,7 +69,10 @@ export default function Kids() {
               <p className="kids-kicker"><span>Illuminate Kids</span>Early learning, schools and clubs</p>
               <h1>School and club photos, <em>handled with care.</em></h1>
               <p>Illuminate Kids is the children’s photography branch of Illuminate Studios. We photograph early childhood centres, kindergartens, schools and clubs, and only children whose parent or guardian has registered them and given consent.</p>
-              <button className="kids-button" onClick={enquire}>Enquire for your organisation</button>
+              <div className="kids-hero-actions">
+                <button className="kids-button" onClick={enquire}>Enquire for your organisation</button>
+                <button ref={chatButton} className="kids-button secondary" onClick={() => setChatOpen(true)}>Chat with Luma</button>
+              </div>
             </div>
             <HeroArt />
           </div>
@@ -73,7 +87,7 @@ export default function Kids() {
           <article className="kids-card gold">
             <p className="kids-pill">For parents and guardians</p>
             <h2>Register your child</h2>
-            <p>Online registration isn’t open yet. When it is, your organisation will let you know and give you a code, so you can register your child and choose what you consent to.</p>
+            <p>Your organisation will let you know when registrations open and give you the details to register your child and choose what you consent to.</p>
           </article>
         </section>
         <section className="kids-container kids-section" aria-labelledby="kids-who">
@@ -81,7 +95,7 @@ export default function Kids() {
           <ul className="kids-chips">{organisationTypes.map((type) => <li key={type}>{type}</li>)}</ul>
         </section>
         <section className="kids-container kids-section" aria-labelledby="kids-how">
-          <p className="kids-eyebrow">How registration will work</p>
+          <p className="kids-eyebrow">How registration works</p>
           <h2 id="kids-how">Consent comes first, before any photo is taken</h2>
           <ol className="kids-steps">{registrationSteps.map((step, index) => <li key={step.title}>
             <span aria-hidden="true">{index + 1}</span><h3>{step.title}</h3><p>{step.text}</p>
@@ -102,7 +116,7 @@ export default function Kids() {
         <div className="kids-container">
           <div>
             <p className="kids-footer-brand"><span className="kids-wordmark">Illuminate Studios</span><span className="kids-tag">Kids</span></p>
-            <p><a href={`mailto:${studioEmail}`}>{studioEmail}</a></p>
+            <p><a href={`mailto:${kidsEmail}`}>{kidsEmail}</a></p>
           </div>
           <div className="kids-footer-actions">
             <button className="kids-button" onClick={enquire}>Organisation enquiry</button>
@@ -110,6 +124,7 @@ export default function Kids() {
           </div>
         </div>
       </footer>
+      <LumaChat surface="kids" open={chatOpen} onClose={closeChat} onBook={enquire} session={session} setSession={setSession} />
       {enquiring && <KidsEnquiryForm onClose={() => setEnquiring(false)} />}
     </div>
   );

@@ -1,4 +1,5 @@
 export const studioEmail = "hello@illuminatestudios.com.au";
+export const kidsEmail = "enquiries@illuminatekids.com.au";
 
 // Public sample imagery only. These are not photographs of studio clients.
 // Replacing sample media with approved studio work requires updating this catalog.

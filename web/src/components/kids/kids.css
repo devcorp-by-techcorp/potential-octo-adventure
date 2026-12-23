@@ -27,6 +27,7 @@
 .kids-hero-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 28px; }
 .kids-hero-copy { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; }
 .kids-hero-copy > p:not(.kids-kicker) { max-width: 54ch; }
+.kids-hero-actions { display: flex; flex-wrap: wrap; gap: 12px; }
 .kids-kicker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; }
 .kids-kicker span { padding: 5px 12px; border-radius: 999px; background: var(--k-ink); color: var(--k-gold); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
 .kids-page h1 { font-size: clamp(38px, 6.4vw, 66px); line-height: 1; letter-spacing: -.01em; }
@@ -83,6 +84,29 @@
 .kids-dialog .form-error { border-left-color: #8a2b12; border-radius: 6px; background: #fbe3dc; color: #8a2b12; font-size: 13px; }
 .kids-dialog .booking-form > .kids-button { width: 100%; margin-top: 14px; }
 .kids-receipt { display: grid; gap: 14px; overflow-wrap: anywhere; }
+
+.kids-page .luma-panel { border: 2px solid var(--k-ink); border-radius: 24px; background: var(--k-ground); color: var(--k-body); }
+.kids-page .luma-panel header { border-bottom: 3px solid var(--k-green); background: #0a0a0a; color: #f4ebd9; }
+.kids-page .luma-panel header svg { color: var(--k-gold); }
+.kids-page .luma-panel header strong { font: 700 15px/1.4 var(--font-body); }
+.kids-page .luma-panel header span { color: #c9a96e; font-size: 12px; }
+.kids-page .luma-panel header .icon-button { width: 44px; height: 44px; color: #f4ebd9; }
+.kids-page .luma-panel header .icon-button:hover { background: #221e17; }
+.kids-page .luma-panel header .icon-button svg { color: inherit; }
+.kids-page .luma-panel header button:focus-visible { outline-color: var(--k-gold); }
+.kids-page .chat-message { border: 1.5px solid var(--k-line); border-radius: 18px; background: var(--k-card); color: var(--k-ink); font-size: 14.5px; }
+.kids-page .chat-message.user { border-color: var(--k-ink); background: var(--k-ink); color: var(--k-ground); }
+.kids-page .chat-thinking { color: var(--k-body); font-size: 13px; }
+.kids-page .chat-error { padding: 10px 12px; border-radius: 6px; background: #fbe3dc; color: #8a2b12; font-size: 13px; }
+.kids-page .chat-error a { color: inherit; }
+/* The rounded shapes are drawn behind these two buttons, so their corners can be tapped too. */
+.kids-page :is(.chat-book, .chat-input button) { position: relative; isolation: isolate; border: 0; background: none; }
+.kids-page :is(.chat-book, .chat-input button)::before { content: ""; position: absolute; inset: 0; z-index: -1; border: 1.5px solid var(--k-ink); border-radius: 999px; }
+.kids-page .chat-input button::before { background: var(--k-ink); }
+.kids-page .chat-book { padding-inline: 18px; color: var(--k-ink); font-size: 13px; font-weight: 600; }
+.kids-page .chat-input input { min-height: 48px; border: 1.5px solid #8a8070; border-radius: 999px; background: #fff; color: var(--k-ink); font-size: 16px; padding-inline: 16px; }
+.kids-page .chat-input button { width: 48px; height: 48px; color: var(--k-ground); display: grid; place-items: center; }
+.kids-page .chat-disclosure { color: var(--k-body); font-size: 11px; }
 
 @media (min-width: 560px) { .kids-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (min-width: 760px) {

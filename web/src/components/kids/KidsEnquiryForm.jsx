@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import Dialog from "@/components/landing/Dialog";
 import { enquiryTypes } from "@/data/kids";
-import { studioEmail } from "@/data/studio";
+import { kidsEmail } from "@/data/studio";
 import { api } from "@/lib/api";
 import { kidsBooking } from "@/lib/kids-enquiry";
 import { studioToday } from "@/lib/studio-date";
@@ -79,7 +79,7 @@ export default function KidsEnquiryForm({ onClose }) {
             <input required type="checkbox" />I agree that the studio may store these details and contact me about this enquiry.
           </label>
           <p className="form-note">Sending an enquiry does not book or hold a date.</p>
-          {error && <p className="form-error" role="alert">{error} You can also email <a href={`mailto:${studioEmail}`}>{studioEmail}</a>.</p>}
+          {error && <p className="form-error" role="alert">{error} You can also email <a href={`mailto:${kidsEmail}`}>{kidsEmail}</a>.</p>}
           <button className="kids-button" type="submit" disabled={busy}>{busy ? "Sending your enquiry…" : "Send enquiry"}</button>
         </form>
       )}

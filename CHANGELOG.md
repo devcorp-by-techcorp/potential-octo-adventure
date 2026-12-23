@@ -9,7 +9,10 @@ format. Nothing has been released yet.
 
 - Public enquiry form on the website.
 - Public Illuminate Kids page on the website, with an enquiry form for schools, centres and clubs.
-  Its enquiries reach the studio inbox marked `Illuminate Kids`. Parent registration is not open.
+  Its enquiries reach the studio inbox marked `Illuminate Kids`.
+- Illuminate Kids has its own Luma assistant on the website, separate from the studio's.
+- Luma no longer discusses prices. Its instructions contain none, and a reply that mentions money
+  is rejected before the visitor sees it.
 - Studio web portal: a shared enquiry inbox with private notes, planning bookings created from
   enquiries, and a contacts directory. A booking cannot yet be marked confirmed.
 - Client invitations, giving a client access to their own enquiry.

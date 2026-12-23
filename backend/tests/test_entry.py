@@ -1,6 +1,7 @@
 """Persistence, consent, server state, OpenAI failures and policy regressions."""
 
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -10,7 +11,7 @@ import pytest
 import db as db_module
 import entry
 from config import get_settings
-from luma_policy import validate_reply
+from luma_policy import safe_reply, validate_reply
 from server import create_app
 
 
@@ -428,6 +429,87 @@ def test_image_policy_blocks_for_all_states(text):
 )
 def test_tentative_cannot_sound_confirmed(text):
     assert not validate_reply(text, "tentative_request")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Signature starts at $5,800",
+        "Essentials is AUD 3200",
+        "That would be 9,200 all up",
+        "Around two thousand dollars",
+        "The studio confirms pricing",
+        "There is no booking fee",
+        "I can't quote for that",
+        "A deposit is needed",
+    ],
+)
+def test_money_is_never_discussed_in_any_state(text):
+    assert not validate_reply(text, "collecting")
+    assert not validate_reply(f"{text}. Your request is tentative.", "tentative_request")
+    assert not validate_reply(text, "confirmed")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The studio will go through that personally after reviewing your enquiry.",
+        "Signature includes 600+ selected images and a second photographer.",
+        "Every option starts switched off, and an enquiry is tentative until the studio confirms.",
+    ],
+)
+def test_ordinary_answers_pass_the_money_rule(text):
+    assert validate_reply(text, "collecting")
+
+
+def test_safe_replies_pass_their_own_rules():
+    for state in ("collecting", "awaiting_studio_confirmation"):
+        assert validate_reply(safe_reply(state), state)
+
+
+def test_no_assistant_is_told_a_price():
+    for prompt in entry.PROMPTS.values():
+        assert not re.search(r"\$|\bAUD\b|\d,\d{3}", prompt)
+
+
+@pytest.mark.asyncio
+async def test_kids_luma_is_a_separate_assistant(client, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    get_settings.cache_clear()
+    prompts = []
+
+    async def answer(messages):
+        prompts.append(messages[0]["content"])
+        return {"reply": "Consent comes first.", "draft": {"name": "Alex", "message": "Kids"}}
+
+    monkeypatch.setattr(entry, "generate", answer)
+    kids = await client.post("/api/luma/chat", json={"message": "Hello", "surface": "kids"})
+    assert kids.status_code == 200
+    assert prompts[-1].startswith(entry.KIDS_SYSTEM_PROMPT)
+    assert kids.json()["draft"] == {}
+    saved = await db_module.get_database().luma_sessions.find_one({"surface": "kids"})
+    assert saved["draft"] == {}
+
+    # Neither assistant can continue the other's conversation, and nothing reaches the model.
+    crossed = await client.post(
+        "/api/luma/chat", json={"message": "Hi", "session_id": kids.json()["session_id"]}
+    )
+    earlier = await create_session()
+    crossed_back = await client.post(
+        "/api/luma/chat",
+        json={"message": "Hi", "session_id": earlier["_id"], "surface": "kids"},
+    )
+    assert crossed.status_code == crossed_back.status_code == 404
+    assert len(prompts) == 1
+
+    # A conversation from before this change has no surface, and still works.
+    studio = await client.post(
+        "/api/luma/chat", json={"message": "Hi", "session_id": earlier["_id"]}
+    )
+    assert studio.status_code == 200
+    assert prompts[-1].startswith(entry.SYSTEM_PROMPT)
+    unknown = await client.post("/api/luma/chat", json={"message": "Hi", "surface": "admin"})
+    assert unknown.status_code == 422
 
 
 def test_approved_examples():

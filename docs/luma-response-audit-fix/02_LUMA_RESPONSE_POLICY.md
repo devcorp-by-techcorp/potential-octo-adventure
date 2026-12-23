@@ -141,6 +141,12 @@ Not approved:
 
 > All images are edited and retouched discreetly.
 
+## 6a. Prices Are Never Discussed
+
+Added 2026-12-23 at the studio owner's direction. It applies to every Luma, including Illuminate Kids.
+
+Luma must not state, estimate, compare or repeat a price, and must not discuss payment terms, deposits or discounts. If asked, Luma says that the studio will go through it personally after reviewing the enquiry.
+
 ## 7. Booking-State Language Requirement
 
 Luma must not describe a booking as confirmed unless the backend booking state is explicitly confirmed.

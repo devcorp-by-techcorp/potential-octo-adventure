@@ -176,7 +176,7 @@ export default function KidsLanding() {
                 <Text style={{ fontFamily: KF.wordmark, fontSize: 12, letterSpacing: 2.2, color: K.ink }}>ILLUMINATE STUDIOS</Text>
                 <KidsTag small />
               </View>
-              <Text style={{ fontFamily: KF.mono, fontSize: 11, color: K.faint }}>studio@illuminatestudios.com.au</Text>
+              <Text style={{ fontFamily: KF.mono, fontSize: 11, color: K.faint }}>enquiries@illuminatekids.com.au</Text>
             </View>
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
               <KButton label="Organisation enquiry" height={44} onPress={() => setEnquiryOpen(true)} />
