@@ -44,6 +44,8 @@ with MongoClient(os.environ["MONGODB_URI"]) as mongo:
 
 
 async def answer(messages):
+    if messages[0]["content"].startswith(entry.KIDS_SYSTEM_PROMPT):
+        return {"reply": "Every consent option starts switched off. Can I help with a photo day?"}
     pending = '"booking_state": "awaiting_studio_confirmation"' in messages[0]["content"]
     if pending:
         return {

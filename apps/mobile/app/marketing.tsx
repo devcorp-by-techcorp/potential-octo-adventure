@@ -228,7 +228,7 @@ export default function Marketing() {
             <View style={{ gap: 6, flexShrink: 1, minWidth: 0 }}>
               <Text style={{ fontFamily: "Cinzel_600SemiBold", fontSize: 12, letterSpacing: 2.2, color: theme.ink.primary }}>ILLUMINATE STUDIOS</Text>
               <Text style={{ fontFamily: "JetBrainsMono_400Regular", fontSize: 11, lineHeight: 17, color: theme.ink.tertiary, flexShrink: 1 }} numberOfLines={2}>
-                studio@illuminatestudios.com.au{"\n"}Collingwood · Melbourne VIC
+                enquiries@illuminatestudios.com.au{"\n"}Collingwood · Melbourne VIC
               </Text>
             </View>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>

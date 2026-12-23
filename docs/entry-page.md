@@ -80,10 +80,31 @@ limited by the provider's retention window; inspect ambiguous old deliveries
 before retrying them. A visitor receives a receipt in the page; this milestone
 does not send a separate customer confirmation email.
 
+## Illuminate Kids
+
+`/kids` is the public page for schools, centres and clubs, linked from the home page. It has its
+own look, taken from the app's Kids page. Its hero is a drawing: no child's photo is used until
+the studio supplies images cleared for it.
+
+Its form sends an ordinary enquiry to `POST /api/bookings` with the session type
+`Illuminate Kids`. The organisation is saved as the venue. Its type, the approximate number of
+children, other dates and notes are saved in the message, so staff see them in the same inbox and
+email alert. The form asks people not to include children's names. The home page form and Luma
+never offer this session type.
+
+Parent registration, consent records and the organisation area are not on the website: the page
+tells parents that their organisation will give them the details. They need server storage,
+sign-in and a privacy review first. The app's screens for them still use sample data.
+
+Kids has its own Luma, separate from the studio's. The chat request names it with
+`surface: "kids"`, and `KIDS_SYSTEM_PROMPT` in `backend/entry.py` holds its instructions, taken
+from the app's `KIDS_LUMA_SYSTEM`. It answers questions and never fills in the form. Neither
+assistant can continue the other's conversation. The app's Kids chat is not connected to it yet.
+
 ## Luma
 
-`POST /api/luma/chat` accepts only a user message and an optional opaque session
-UUID. The server owns conversation history, the draft, and the booking state;
+`POST /api/luma/chat` accepts only a user message, an optional opaque session UUID
+and which assistant to use (`studio`, the default, or `kids`). The server owns conversation history, the draft, and the booking state;
 the browser cannot inject assistant messages or declare a confirmed booking.
 Luma uses OpenAI Chat Completions with JSON mode to return a plain-text reply
 and suggested form fields. It has no tools that reserve dates, send requests,
@@ -109,8 +130,9 @@ between visitors until `TRUSTED_PROXY_RANGES` (web) and `FORWARDED_ALLOW_IPS`
 default only loopback senders may supply forwarded headers. The model has no live
 availability calendar; all dates require review.
 
-The collection data in `web/src/data/studio.js` and Luma's catalogue prompt in
-`backend/entry.py` must be updated together when studio prices change.
+Luma never discusses prices or image editing, on any surface. No instructions given to it contain
+a price, and `backend/luma_policy.py` rejects a reply that mentions money. The collection
+inclusions in `web/src/data/studio.js` and `backend/entry.py` must be updated together.
 
 ## UI and content
 

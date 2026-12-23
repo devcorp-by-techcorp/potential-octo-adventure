@@ -154,7 +154,13 @@ SCHEMAS = {
             "email": S,
             "phone": S,
             "event_type": choice(
-                "Wedding", "Editorial", "Family", "Portrait", "Brand / Commercial", "Other"
+                "Wedding",
+                "Editorial",
+                "Family",
+                "Portrait",
+                "Brand / Commercial",
+                "Other",
+                "Illuminate Kids",
             ),
             "preferred_date": DATE_STRING,
             "collection": choice("essentials", "signature", "atelier", "undecided"),
@@ -185,6 +191,7 @@ SCHEMAS = {
     "luma_sessions": record(
         {
             "_id": S,
+            "surface": choice("studio", "kids"),
             "booking_state": choice("collecting", "awaiting_studio_confirmation"),
             "history": array(record({"role": choice("user", "assistant"), "content": S})),
             "draft": obj(
@@ -203,7 +210,7 @@ SCHEMAS = {
             "expires_at": D,
             "booking_id": S,
         },
-        ("booking_id",),
+        ("booking_id", "surface"),
     ),
     "staff_identities": record({**IDENTITY, "role": choice("staff")}, ("updated_at", *COUNTERS)),
     "client_identities": record({**IDENTITY, "role": choice("client")}, ("updated_at", *COUNTERS)),

@@ -170,8 +170,10 @@ export const LUMA_QUICKS: Record<Persona, string[]> = {
 export function lumaReply(text: string, persona: Persona = "client"): string {
   const low = text.toLowerCase();
   if (/book|avail|date|hold|free/.test(low)) return "I can hold a tentative date for you — nothing is confirmed until Victoria reviews it. What date are you considering?";
-  if (/price|cost|package|signature|atelier|essential|include/.test(low)) return "Signature is AUD 5,800 — lead + second photographer, 600+ selected images, a 12-month private gallery, and a 90-minute engagement session. Shall I note your interest?";
-  if (/work|process|how/.test(low)) return "Four steps: you enquire, a 30% retainer secures the date, a short intake questionnaire briefs your photographer, then your private gallery of selected frames arrives.";
+  // Never a price, on any surface: the studio discusses that itself.
+  if (/price|cost|how much|fee|quote|retainer|deposit/.test(low)) return "The studio will go through that with you personally after reviewing your enquiry. What are you planning?";
+  if (/package|signature|atelier|essential|include/.test(low)) return "Signature includes a lead and second photographer, 600+ selected images, a 12-month private gallery, and a 90-minute engagement session. Shall I note your interest?";
+  if (/work|process|how/.test(low)) return "Four steps: you enquire, the studio confirms your date with you, a short intake questionnaire briefs your photographer, then your private gallery of selected frames arrives.";
   // Gallery specifics are client-only — never disclosed to a public visitor.
   if (/gallery|photo|frame|select|album/.test(low)) {
     return persona === "public"

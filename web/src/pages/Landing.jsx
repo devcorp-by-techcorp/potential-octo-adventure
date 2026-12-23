@@ -27,6 +27,7 @@ import BookingForm from "@/components/landing/BookingForm";
 import GalleryViewer from "@/components/landing/GalleryViewer";
 import LumaChat from "@/components/landing/LumaChat";
 import "@/components/landing/marketing.css";
+import "@/components/kids/kids-entry.css";
 
 export default function Landing() {
   const [publishedContent, setPublishedContent] = useState(null);
@@ -98,6 +99,7 @@ export default function Landing() {
           <span>Illuminate Studios</span>
         </a>
         <div className="header-actions">
+          <a className="kids-header-link" href="/kids" aria-label="Illuminate Kids"><span className="kids-tag">Kids</span></a>
           <button className="icon-button bordered" aria-label="Ask Luma" onClick={() => setChatOpen(true)}><Sparkles size={18} /></button>
           <button className="studio-button secondary header-reserve" onClick={() => openBooking()}><CalendarDays size={16} />Reserve a date</button>
           <Link className="studio-button primary" to="/client">Sign in</Link>
@@ -105,6 +107,7 @@ export default function Landing() {
         </div>
         <nav className={`main-nav ${menuOpen ? "is-open" : ""}`} aria-label="Main navigation" id="main-navigation">
           {[["Portfolio", "#portfolio"], ["Experience", "#experience"], ["Investment", "#investment"], ["Print collection", "#prints"]].map(([label, href]) => <a key={label} href={href} onClick={() => setMenuOpen(false)}>{label}</a>)}
+          <a href="/kids">Illuminate Kids</a>
         </nav>
       </header>
       <main id="main-content">
@@ -153,6 +156,17 @@ export default function Landing() {
           <div className="print-preview-grid">{[photos[2], photos[3], photos[4]].map(photo => <figure key={photo.id}>{failedPhotos[photo.id] ? <span className="sample-unavailable">{photo.category} sample image unavailable</span> : <img src={imageUrl(photo, 600)} alt={photo.alt} loading="lazy" width="600" height="800" onError={() => setFailedPhotos(value => ({ ...value, [photo.id]: true }))} />}</figure>)}</div>
           <p className="gallery-note">Illustrative sample photography · Unsplash.</p>
           {publishedContent && (publishedContent.philosophy_title !== "Not just how it looked. How it felt." || publishedContent.philosophy_description !== "Beautiful light. Honest expression. The people you love, exactly as they are. These are the things we want you to remember.") && <aside className="published-studio-note"><h3>{publishedContent.philosophy_title}</h3><p>{publishedContent.philosophy_description}</p></aside>}
+        </section>
+        {/* Plain links, not router links: the Kids page has its own look and opens at its top. */}
+        <section className="kids-entry-section marketing-container" aria-labelledby="kids-entry-title">
+          <div className="kids-entry">
+            <div>
+              <p className="kids-entry-brand">Illuminate <span className="kids-tag">Kids</span></p>
+              <h2 id="kids-entry-title">Photos for centres, schools and clubs</h2>
+              <p>Early childhood centres, kindergartens, schools, sports clubs and dance schools.</p>
+            </div>
+            <a className="kids-entry-link" href="/kids">Visit Illuminate Kids<ArrowRight size={16} aria-hidden="true" /></a>
+          </div>
         </section>
       </main>
       <footer className="studio-footer marketing-footer">

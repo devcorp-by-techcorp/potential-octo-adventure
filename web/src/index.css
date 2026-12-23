@@ -929,8 +929,11 @@ body[data-theme="light"] .collection-badge {
   color: var(--ink-secondary);
 }
 /* Padding makes these text links 44px targets; it does not move the text around them. */
-.studio-entry p a {
-  padding-block: var(--space-s2);
+.portal-entry p a {
+  padding-block: var(--space-s3);
+  /* The studio's address stays on one line on the narrowest phones. */
+  font-size: min(1em, 5.5vw);
+  overflow-wrap: anywhere;
 }
 .portal-entry > a:not(.studio-button) {
   padding-block: var(--space-s3);

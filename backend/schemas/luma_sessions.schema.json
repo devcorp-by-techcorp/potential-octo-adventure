@@ -6,6 +6,13 @@
       "_id": {
         "bsonType": "string"
       },
+      "surface": {
+        "bsonType": "string",
+        "enum": [
+          "studio",
+          "kids"
+        ]
+      },
       "booking_state": {
         "bsonType": "string",
         "enum": [

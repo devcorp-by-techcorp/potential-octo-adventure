@@ -11,6 +11,14 @@ IMAGE_LANGUAGE = re.compile(
     r"mak\w* (?:you|someone) look different|modified after capture)\b",
     re.I,
 )
+# Luma never discusses money, on any surface. The studio does that itself.
+PRICE_LANGUAGE = re.compile(
+    r"[$€£]\s*\d|\b\d{1,3},\d{3}\b|"
+    r"\b(?:aud|dollars?|pric(?:e|es|ed|ey|ing)|cost(?:s|ing)?|fees?|"
+    r"quot(?:e|es|ed|ing|ations?)|discounts?|deposits?|retainers?|budgets?|"
+    r"expensive|cheap\w*|afford\w*)\b",
+    re.I,
+)
 CONFIRMATION = re.compile(
     r"\b(confirm(?:ed|ation)\s*(?:booking|session|reservation)|"
     r"(?:booking|session|date|reservation)\s+(?:(?:is|has been|was)\s+)?"
@@ -38,7 +46,7 @@ UNPERFORMED_ACTION = re.compile(
 
 def validate_reply(text: str, state: str) -> bool:
     text = unicodedata.normalize("NFKC", text).replace("’", "'").replace("—", "-")
-    if not text.strip() or IMAGE_LANGUAGE.search(text):
+    if not text.strip() or IMAGE_LANGUAGE.search(text) or PRICE_LANGUAGE.search(text):
         return False
     if state != "confirmed" and CONFIRMATION.search(text):
         return False
@@ -58,5 +66,6 @@ def safe_reply(state: str) -> str:
     return (
         "I can help you prepare an enquiry. Please use the enquiry form to review "
         "your preferred date and contact details before sending them. "
-        "The studio checks availability and confirms bookings."
+        "The studio checks availability, goes through what is included with you, "
+        "and confirms bookings."
     )
