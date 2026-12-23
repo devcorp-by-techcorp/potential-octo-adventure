@@ -29,6 +29,20 @@ function switchTarget(status: string): { role: "staff" | "client"; label: string
   return null;
 }
 
+/** The signed-in client, or null in the studio portal. Client controls never fall back to seeded people. */
+function useSignedInClient() {
+  const { status, identity } = useSession();
+  return status === "client" ? identity : null;
+}
+
+/** A person's initials, or the user icon when their name gives none. */
+function Initials({ name }: { name: string }) {
+  const { theme } = useTokens();
+  const initials = initialsOf(name);
+  if (!initials) return <Icon name="user" size={18} color={theme.brand.gold} />;
+  return <Text style={{ fontFamily: "Cinzel_600SemiBold", fontSize: 11, color: theme.brand.gold }}>{initials}</Text>;
+}
+
 export interface NavItem { name: string; label: string; icon: IconName; href: string; badge?: number; }
 
 /** Unread marker on a nav icon — 8pt gold dot, ringed so it reads on any surface. */
@@ -53,9 +67,7 @@ function NavIcon({ item, on, size = 22 }: { item: NavItem; on: boolean; size?: n
 export function AppShell({ items, roleLabel, maxTabs }: { items: NavItem[]; roleLabel: string; maxTabs?: number }) {
   const { theme } = useTokens();
   const { isCompact, isWide, width, height, orientation, deviceClass } = useResponsive();
-  // Studio identity comes from Site Content, never a literal.
-  const { identity } = useStudio();
-  const manager = identity.manager;
+  const client = useSignedInClient();
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
   const router = useRouter();
@@ -86,12 +98,12 @@ export function AppShell({ items, roleLabel, maxTabs }: { items: NavItem[]; role
           </Text>
         </View>
       ) : null}
-      {roleLabel === "Client Portal" ? (
-        <Pressable onPress={() => router.replace("/(client)/profile" as any)} accessibilityLabel="Your profile" style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: theme.border.gold, backgroundColor: theme.brand.goldMuted, alignItems: "center", justifyContent: "center" }}>
-          <Text style={{ fontFamily: "Cinzel_600SemiBold", fontSize: 11, color: theme.brand.gold }}>E&J</Text>
+      {client ? (
+        <Pressable onPress={() => router.replace("/(client)/profile" as any)} accessibilityRole="button" accessibilityLabel="Your profile" style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: theme.border.gold, backgroundColor: theme.brand.goldMuted, alignItems: "center", justifyContent: "center" }}>
+          <Initials name={client.name} />
         </Pressable>
       ) : null}
-      <Pressable onPress={luma.open} accessibilityLabel="Ask Luma" style={{ width: 44, height: 44, borderWidth: 1, borderColor: theme.border.default, borderRadius: 4, alignItems: "center", justifyContent: "center" }}>
+      <Pressable onPress={luma.open} accessibilityRole="button" accessibilityLabel="Ask Luma" style={{ width: 44, height: 44, borderWidth: 1, borderColor: theme.border.default, borderRadius: 4, alignItems: "center", justifyContent: "center" }}>
         <Icon name="sparkle" size={20} color={theme.brand.gold} />
       </Pressable>
     </View>
@@ -146,7 +158,8 @@ function SideRail({ items, activeHref, onNav, insets }: { items: NavItem[]; acti
       {items.map((it) => {
         const on = activeHref === it.href;
         return (
-          <Pressable key={it.name} onPress={() => onNav(it.href)} style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 46, paddingHorizontal: 12, borderRadius: 4, backgroundColor: on ? theme.brand.goldMuted : "transparent" }}>
+          // Icons only below 1000, so each control carries its own name.
+          <Pressable key={it.name} onPress={() => onNav(it.href)} accessibilityLabel={showLabels ? undefined : it.badge ? `${it.label}, ${it.badge} new` : it.label} style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 46, paddingHorizontal: 12, borderRadius: 4, backgroundColor: on ? theme.brand.goldMuted : "transparent" }}>
             <NavIcon item={it} on={on} />
             {showLabels ? <Text style={{ fontFamily: on ? "Inter_600SemiBold" : "Inter_500Medium", fontSize: 12.5, color: on ? theme.brand.gold : theme.ink.tertiary }}>{it.label}</Text> : null}
           </Pressable>
@@ -159,7 +172,7 @@ function SideRail({ items, activeHref, onNav, insets }: { items: NavItem[]; acti
           {showLabels ? <Text style={{ fontFamily: "Inter_500Medium", fontSize: 12.5, color: theme.ink.tertiary }}>{other.label}</Text> : null}
         </Pressable>
       ) : null}
-      <Pressable onPress={leave} style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 44, paddingHorizontal: 12, borderRadius: 4 }}>
+      <Pressable onPress={leave} accessibilityRole="button" accessibilityLabel="Sign out" style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 44, paddingHorizontal: 12, borderRadius: 4 }}>
         <Icon name="logout" size={22} color={theme.ink.tertiary} />
         {showLabels ? <Text style={{ fontFamily: "Inter_500Medium", fontSize: 12.5, color: theme.ink.tertiary }}>Sign out</Text> : null}
       </Pressable>
@@ -168,12 +181,15 @@ function SideRail({ items, activeHref, onNav, insets }: { items: NavItem[]; acti
 }
 
 function BottomBar({ items, activeHref, onNav, insetBottom, maxTabs }: { items: NavItem[]; activeHref: string; onNav: (h: string) => void; insetBottom: number; maxTabs?: number }) {
+  // Staff see the studio identity from Site Content; a client sees only who they signed in as.
   const manager = useStudio().identity.manager;
+  const client = useSignedInClient();
   const { theme } = useTokens();
   const { signOut, status } = useSession();
   const router = useRouter();
   const other = switchTarget(status);
   const [moreOpen, setMoreOpen] = React.useState(false);
+  const menuLabel = client ? "More, including your account" : "More studio surfaces";
   const split = maxTabs != null && items.length > maxTabs;
   const bar = split ? items.slice(0, maxTabs) : items;
   const rest = split ? items.slice(maxTabs) : [];
@@ -196,28 +212,29 @@ function BottomBar({ items, activeHref, onNav, insetBottom, maxTabs }: { items: 
       })}
 
       {split ? (
-        <Pressable onPress={() => setMoreOpen(true)} accessibilityRole="button" accessibilityLabel="More studio surfaces" style={{ flex: 1, minWidth: 0, minHeight: 56, alignItems: "center", justifyContent: "center", gap: 3, paddingVertical: 6 }}>
+        <Pressable onPress={() => setMoreOpen(true)} accessibilityRole="button" accessibilityLabel={menuLabel} style={{ flex: 1, minWidth: 0, minHeight: 56, alignItems: "center", justifyContent: "center", gap: 3, paddingVertical: 6 }}>
           {moreOn ? <View style={{ position: "absolute", top: 0, width: 26, height: 2, borderRadius: 2, backgroundColor: theme.brand.gold }} /> : null}
           <Icon name="more" size={22} color={moreOn ? theme.brand.gold : theme.ink.tertiary} />
           <Text style={{ fontFamily: moreOn ? "Inter_600SemiBold" : "Inter_500Medium", fontSize: 9.5, letterSpacing: 0.2, color: moreOn ? theme.brand.gold : theme.ink.tertiary }}>More</Text>
         </Pressable>
       ) : null}
 
-      <Modal visible={moreOpen} transparent animationType="slide" onRequestClose={() => setMoreOpen(false)}>
-        <Pressable onPress={() => setMoreOpen(false)} style={{ flex: 1, backgroundColor: theme.scrim, justifyContent: "flex-end" }}>
-          <Pressable onPress={() => {}} style={{ backgroundColor: theme.surface.raised, borderTopLeftRadius: 12, borderTopRightRadius: 12, borderTopWidth: 1, borderColor: theme.border.gold, paddingBottom: insetBottom + 14 }}>
+      <Modal visible={moreOpen} transparent animationType="slide" onRequestClose={() => setMoreOpen(false)} accessibilityLabel={menuLabel}>
+        {/* The scrim and the panel only catch taps; Close and Escape are the keyboard's way out. */}
+        <Pressable tabIndex={-1} onPress={() => setMoreOpen(false)} style={{ flex: 1, backgroundColor: theme.scrim, justifyContent: "flex-end" }}>
+          <Pressable tabIndex={-1} onPress={() => {}} style={{ backgroundColor: theme.surface.raised, borderTopLeftRadius: 12, borderTopRightRadius: 12, borderTopWidth: 1, borderColor: theme.border.gold, paddingBottom: insetBottom + 14 }}>
             <View style={{ alignItems: "center", paddingTop: 10, paddingBottom: 4 }}>
               <View style={{ width: 40, height: 4, borderRadius: 2, backgroundColor: theme.border.default }} />
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 18, paddingTop: 8, paddingBottom: 14 }}>
               <View style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: theme.border.default, backgroundColor: theme.surface.inset, alignItems: "center", justifyContent: "center" }}>
-                <Text style={{ fontFamily: "Cinzel_600SemiBold", fontSize: 11, color: theme.brand.gold }}>{initialsOf(manager.name) || "IS"}</Text>
+                {client ? <Initials name={client.name} /> : <Text style={{ fontFamily: "Cinzel_600SemiBold", fontSize: 11, color: theme.brand.gold }}>{initialsOf(manager.name) || "IS"}</Text>}
               </View>
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: 19, color: theme.brand.gold }}>{manager.name || "Illuminate Studios"}</Text>
-                <Text style={{ fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 1.8, fontSize: 9, color: theme.ink.tertiary }}>{manager.title || "Studio Manager"}</Text>
+                <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: 19, color: theme.brand.gold }}>{client ? client.name || client.email : manager.name || "Illuminate Studios"}</Text>
+                <Text style={{ fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 1.8, fontSize: 9, color: theme.ink.tertiary }}>{client ? "Client portal" : manager.title || "Studio Manager"}</Text>
               </View>
-              <Pressable onPress={() => setMoreOpen(false)} accessibilityLabel="Close" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+              <Pressable onPress={() => setMoreOpen(false)} accessibilityRole="button" accessibilityLabel="Close" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
                 <Icon name="close" size={20} color={theme.ink.tertiary} />
               </Pressable>
             </View>
@@ -225,7 +242,7 @@ function BottomBar({ items, activeHref, onNav, insetBottom, maxTabs }: { items: 
               {rest.map((it) => {
                 const on = activeHref === it.href;
                 return (
-                  <Pressable key={it.name} onPress={() => go(it.href)} style={{ flexDirection: "row", alignItems: "center", gap: 14, minHeight: 52, paddingHorizontal: 12, borderRadius: 4, backgroundColor: on ? theme.brand.goldMuted : "transparent" }}>
+                  <Pressable key={it.name} onPress={() => go(it.href)} accessibilityRole="button" style={{ flexDirection: "row", alignItems: "center", gap: 14, minHeight: 52, paddingHorizontal: 12, borderRadius: 4, backgroundColor: on ? theme.brand.goldMuted : "transparent" }}>
                     <NavIcon item={it} on={on} />
                     <Text style={{ flex: 1, fontFamily: on ? "Inter_600SemiBold" : "Inter_500Medium", fontSize: 13.5, color: on ? theme.brand.gold : theme.ink.secondary }}>{it.label}</Text>
                   </Pressable>
@@ -234,13 +251,19 @@ function BottomBar({ items, activeHref, onNav, insetBottom, maxTabs }: { items: 
             </View>
             <View style={{ height: 1, backgroundColor: theme.border.subtle, marginHorizontal: 18, marginVertical: 14 }} />
             <View style={{ paddingHorizontal: 18, gap: 10 }}>
+              {client ? (
+                <Pressable onPress={() => go("/(client)/profile")} accessibilityRole="button" style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, minHeight: 48, borderWidth: 1, borderColor: theme.border.default, borderRadius: 3 }}>
+                  <Icon name="user" size={16} color={theme.ink.secondary} />
+                  <Text style={{ fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 1.4, fontSize: 11, color: theme.ink.secondary }}>Your profile</Text>
+                </Pressable>
+              ) : null}
               {other ? (
                 <Pressable onPress={switchRole} accessibilityRole="button" style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, minHeight: 48, borderWidth: 1, borderColor: theme.border.default, borderRadius: 3 }}>
                   <Icon name="user" size={16} color={theme.ink.secondary} />
                   <Text style={{ fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 1.4, fontSize: 11, color: theme.ink.secondary }}>{other.label}</Text>
                 </Pressable>
               ) : null}
-              <Pressable onPress={leave} style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, minHeight: 48, borderWidth: 1, borderColor: theme.border.default, borderRadius: 3 }}>
+              <Pressable onPress={leave} accessibilityRole="button" style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, minHeight: 48, borderWidth: 1, borderColor: theme.border.default, borderRadius: 3 }}>
                 <Icon name="logout" size={16} color={theme.ink.secondary} />
                 <Text style={{ fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 1.4, fontSize: 11, color: theme.ink.secondary }}>Sign out</Text>
               </Pressable>

@@ -29,7 +29,7 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
       await pg.getByText(/^Enter .* portal$/i).click(); await pg.waitForTimeout(700);
     };
     const signOut = async (pg) => {
-      if (!(await pg.getByText('Sign out').first().isVisible().catch(() => false))) await pg.getByRole('button', { name: 'More studio surfaces' }).click().catch(() => {});
+      if (!(await pg.getByText('Sign out').first().isVisible().catch(() => false))) await pg.getByRole('button', { name: /^More/ }).click().catch(() => {});
       await pg.getByText('Sign out').first().click(); await pg.waitForTimeout(700);
     };
     const expireSessions = async () => { const r = await fetch(backend + '/__test/expire-sessions', { method: 'POST' }); if (!r.ok) throw new Error('expire-sessions ' + r.status); };
@@ -188,6 +188,88 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
         ok(T('the client portal is not restored after sign-out'), (await path(pg)) === '/sign-in', await path(pg));
         await ctx.close(); }
 
+      // The account menu (Task 12). The phone "More" sheet speaks as the studio to staff and as the
+      // client portal to clients. Widths: a phone, a wider compact screen, and the icon-only rail.
+      if (sn === 'phone') {
+        const at = async (width, height) => {
+          const ctx = await b.newContext({ viewport: { width, height } }); const pg = await ctx.newPage(); pg.setDefaultTimeout(8000);
+          pg.on('pageerror', (e) => ok(T('no page errors'), false, String(e).slice(0, 200)));
+          return { ctx, pg };
+        };
+        const sheet = (pg) => pg.getByRole('dialog');
+        const openSheet = async (pg) => { await pg.getByRole('button', { name: /^More/ }).click(); await sheet(pg).getByText('Sign out').waitFor(); };
+        const sheetGone = (pg) => sheet(pg).waitFor({ state: 'detached' }).then(() => true, () => false);
+        // Everything a keyboard can stop on, with its accessible name and size.
+        const stops = (root) => root.evaluate((el) => [...el.querySelectorAll('button, a[href], input, [tabindex="0"]')].filter((e) => e.tabIndex >= 0 && e.getClientRects().length).map((e) => { const r = e.getBoundingClientRect(); return { name: (e.getAttribute('aria-label') || e.innerText || '').trim(), w: r.width, h: r.height }; }));
+        const unnamed = (list) => list.filter((c) => !c.name || c.name.includes('\n'));
+        const small = (list) => list.filter((c) => c.w < 44 || c.h < 44);
+        const STUDIO_WORDS = /studio (manager|surfaces)|Victoria|\bVC\b|E&J/i;
+
+        for (const [w2, h2] of [[390, 844], [700, 900]]) {
+          const L = (x) => T(`client menu at ${w2}: ${x}`);
+          const { ctx, pg } = await at(w2, h2);
+          await signIn(pg, 'client', CLIENT); await settle(pg, '/home');
+          const more = pg.getByRole('button', { name: /^More/ });
+          const label = await more.getAttribute('aria-label');
+          ok(L('the button names the account, not the studio'), label === 'More, including your account', label);
+          const avatar = await pg.getByLabel('Your profile').innerText();
+          ok(L("the header shows the client's own initials"), avatar.trim() === 'AC', avatar);
+          await openSheet(pg);
+          const t = await sheet(pg).innerText();
+          ok(L("the sheet shows the signed-in client's name and initials"), t.includes('App Client') && /\bAC\b/.test(t) && /client portal/i.test(t), t);
+          ok(L('the sheet says nothing as the studio'), !STUDIO_WORDS.test(t), t);
+          ok(L('Prints is still in the sheet'), (await sheet(pg).getByText('Prints', { exact: true }).count()) === 1, t);
+          const list = await stops(sheet(pg));
+          ok(L('every control in the sheet has a name'), list.length >= 5 && !unnamed(list).length, JSON.stringify(list));
+          ok(L('every control in the sheet is at least 44 by 44'), !small(list).length, JSON.stringify(small(list)));
+          let inside = true;
+          for (let i = 0; i < list.length + 3; i++) { await pg.keyboard.press('Tab'); inside = inside && (await pg.evaluate(() => !!document.activeElement.closest('[role="dialog"]') || document.activeElement.getAttribute('role') === 'none')); }
+          ok(L('Tab stays in the open sheet'), inside);
+          await pg.keyboard.press('Escape');
+          ok(L('Escape closes the sheet'), await sheetGone(pg));
+          ok(L('and focus returns to the More button'), await more.evaluate((e) => e === document.activeElement));
+          await openSheet(pg);
+          await sheet(pg).getByRole('button', { name: 'Your profile' }).click().catch(() => {});
+          ok(L('Your profile opens the profile and closes the sheet'), (await settle(pg, '/profile')) === '/profile' && (await sheetGone(pg)), await path(pg));
+          if (await sheet(pg).count()) await pg.keyboard.press('Escape');
+          await openSheet(pg);
+          await sheet(pg).getByRole('button', { name: 'Switch to studio portal' }).click();
+          ok(L('Switch to studio portal opens the studio sign-in'), (await settle(pg, '/sign-in')) === '/sign-in' && (await pg.getByText(/^Enter studio portal$/i).count()) === 1, await path(pg));
+          await pg.goto(base + '/home'); await openSheet(pg);
+          await sheet(pg).getByText('Sign out').click();
+          ok(L('Sign out lands on /marketing'), (await settle(pg, '/marketing')) === '/marketing', await path(pg));
+          await pg.goto(base + '/home');
+          ok(L('and the client is signed out'), (await settle(pg, '/sign-in')) === '/sign-in', await path(pg));
+          await ctx.close();
+        }
+
+        // From 760 the rail replaces the sheet. Below 1000 it is icons only, so its names matter.
+        { const L = (x) => T(`client rail at 820: ${x}`);
+          const { ctx, pg } = await at(820, 1100);
+          await signIn(pg, 'client', CLIENT); await settle(pg, '/home');
+          const list = await stops(pg.locator('body'));
+          const has = (n) => list.some((c) => c.name === n);
+          ok(L('profile, portal switch and sign-out are all reachable by name'), has('Your profile') && has('Switch to studio portal') && has('Sign out'), JSON.stringify(list));
+          ok(L('every control on the screen has a name of at least 44 by 44'), !list.filter((c) => !c.name).length && !small(list).length, JSON.stringify(list.filter((c) => !c.name || c.w < 44 || c.h < 44)));
+          await pg.getByRole('button', { name: 'Sign out' }).click({ timeout: 3000 }).catch(() => {});
+          ok(L('Sign out lands on /marketing'), (await settle(pg, '/marketing')) === '/marketing', await path(pg));
+          await ctx.close(); }
+
+        // Staff see what they always have.
+        { const L = (x) => T(`staff menu: ${x}`);
+          const { ctx, pg } = await at(390, 844);
+          await signIn(pg, 'staff', STAFF); await settle(pg, '/dashboard');
+          ok(L('the button is still "More studio surfaces"'), (await pg.getByRole('button', { name: 'More studio surfaces' }).count()) === 1);
+          await openSheet(pg);
+          const lines = (await sheet(pg).innerText()).split('\n').map((x) => x.trim()).filter(Boolean).join(' | ');
+          ok(L('the sheet reads exactly as before'), lines.toLowerCase() === 'vc | victoria caine | studio manager | illuminate kids | contacts | studio staff | documents | finance | site content | switch to client portal | sign out', lines);
+          const list = await stops(sheet(pg));
+          ok(L('every control in the sheet has a name'), !unnamed(list).length, JSON.stringify(unnamed(list)));
+          await pg.keyboard.press('Escape');
+          ok(L('Escape closes the sheet and focus returns to the button'), (await sheetGone(pg)) && (await pg.getByRole('button', { name: 'More studio surfaces' }).evaluate((e) => e === document.activeElement)));
+          await ctx.close(); }
+      }
+
       // Expired staff session preselects the Studio role.
       { const { ctx, pg } = await fresh();
         await pg.goto(base + '/dashboard'); await pg.waitForTimeout(900);
@@ -231,7 +313,7 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
 
       // In-app navigation, with no page load: a reload would empty the cache by itself.
       const go = (pg, p) => pg.evaluate((x) => { history.pushState(null, '', x); window.dispatchEvent(new PopStateEvent('popstate')); }, p);
-      const openMore = async (pg) => { const more = pg.getByRole('button', { name: 'More studio surfaces' }); if (await more.isVisible().catch(() => false)) await more.click(); };
+      const openMore = async (pg) => { const more = pg.getByRole('button', { name: /^More/ }); if (await more.isVisible().catch(() => false)) await more.click(); };
       const signInHere = async (pg, role, email, home) => {
         await pg.getByLabel('Email').waitFor();
         await pg.getByText(role === 'staff' ? /^studio$/i : /^client$/i).first().click();
