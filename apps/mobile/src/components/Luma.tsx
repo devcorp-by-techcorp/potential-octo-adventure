@@ -3,7 +3,7 @@
  * on compact (RN Modal handles the overlay + keyboard). Exposed app-wide via
  * useLuma().open().
  */
-import React, { createContext, useContext, useMemo, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
 import { View, Text, Pressable, Modal, ScrollView, TextInput, KeyboardAvoidingView, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTokens } from "~/theme/useTokens";
@@ -13,6 +13,7 @@ import { lumaReply, LUMA_OPENERS, LUMA_QUICKS } from "~/data/seed";
 import { useSession } from "~/state/session";
 import { useStudio, adminGreeting } from "~/state/studio";
 import { useNewEnquiryCount } from "~/api/studio/reporting";
+import { useIdentityRoot } from "~/query/QueryProvider";
 
 /** The opener's text follows the live new-enquiry count, so it is worked out when shown. */
 interface Msg { who: "you" | "luma"; text: string; opener?: true }
@@ -20,12 +21,20 @@ const LumaContext = createContext<{ open: () => void }>({ open: () => {} });
 export const useLuma = () => useContext(LumaContext);
 
 export const LumaProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [visible, setVisible] = useState(false);
-  const value = useMemo(() => ({ open: () => setVisible(true) }), []);
+  // The drawer belongs to one person: "staff:<id>", "client:<id>", or a public visitor. When that
+  // changes (sign-in, sign-out, expiry, a portal or account switch) it closes, and the key below
+  // discards the conversation, the unsent words and anything still to arrive for the last person.
+  // Both happen in the render that brings the new identity, so no frame shows the old words.
+  const who = useIdentityRoot() ?? "public";
+  const [drawer, setDrawer] = useState({ who, visible: false });
+  if (drawer.who !== who) setDrawer({ who, visible: false });
+  const visible = drawer.who === who && drawer.visible;
+  const setVisible = useCallback((next: boolean) => setDrawer((d) => ({ ...d, visible: next })), []);
+  const value = useMemo(() => ({ open: () => setVisible(true) }), [setVisible]);
   return (
     <LumaContext.Provider value={value}>
       {children}
-      <LumaDrawer visible={visible} onClose={() => setVisible(false)} />
+      <LumaDrawer key={who} visible={visible} onClose={() => setVisible(false)} />
     </LumaContext.Provider>
   );
 };
@@ -44,14 +53,8 @@ const LumaDrawer: React.FC<{ visible: boolean; onClose: () => void }> = ({ visib
   const openerFor = (p: typeof persona) =>
     p === "admin" ? adminGreeting(identity, newEnquiries) : LUMA_OPENERS[p];
   const [input, setInput] = useState("");
-  // Opener is persona-resolved (public visitor / client / studio) — the drawer
-  // is mounted app-wide, so it re-seeds when the persona changes.
+  // Opener is persona-resolved (public visitor / client / studio).
   const [msgs, setMsgs] = useState<Msg[]>([{ who: "luma", text: "", opener: true }]);
-  const lastPersona = useRef(persona);
-  if (lastPersona.current !== persona) {
-    lastPersona.current = persona;
-    setMsgs([{ who: "luma", text: "", opener: true }]);
-  }
   const scroll = useRef<ScrollView>(null);
 
   const send = (t?: string) => {

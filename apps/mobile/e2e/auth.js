@@ -1,5 +1,6 @@
 // Auth: the web build against a real backend (started by run.js). Needs APP_BASE_URL and APP_BACKEND_URL.
-// Task 10 adds the 401 while a studio screen is open, and cache isolation between sign-ins.
+// Task 10 adds the 401 while a studio screen is open, and cache isolation between sign-ins. The final
+// review adds Luma: nothing of one person's conversation reaches the next.
 const { chromium } = require('playwright');
 const { reset, seed } = require('./fixtures');
 const { watch, quiet } = require('./waits');
@@ -346,6 +347,89 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
         const t = await text(pg);
         ok(T('a session that expires on /inquiries lands on /sign-in, without a reload'), landed === '/sign-in' && (await pg.evaluate(() => window.__noReload === true)), landed);
         ok(T('and says "Your session has expired. Please sign in again."'), t.includes('Your session has expired. Please sign in again.') && !t.includes('Open During Expiry'), t.slice(0, 200));
+        await ctx.close(); }
+
+      // Luma belongs to one person: when the signed-in identity changes, what the last person typed
+      // or was told is gone, and the drawer is closed, with no frame that still shows it.
+      { const { ctx, pg } = await fresh();
+        const DRAFT = 'Unsent words about Whitney Hale', SENT = 'Is the Hale album ready', REPLY = 'Open the Gallery tab to add favourites';
+        const box = pg.getByPlaceholder('Message Luma…');
+        const closeLuma = pg.getByRole('button', { name: 'Close Luma' });
+        const openLuma = async () => { await pg.getByLabel('Ask Luma').first().click(); await box.waitFor(); };
+        const shut = async () => { await closeLuma.click(); await closeLuma.waitFor({ state: 'detached' }).catch(() => {}); };
+        // Every frame from here on: where it was and which of the words it showed, in text or a box.
+        const watchFrames = () => pg.evaluate((words) => {
+          window.__frames = 0; window.__leaks = []; const run = (window.__run = (window.__run ?? 0) + 1);
+          const look = () => {
+            if (window.__run !== run) return;
+            const t = [document.body.innerText, ...[...document.querySelectorAll('input, textarea')].map((x) => x.value)].join('\n');
+            window.__frames++; for (const x of words) if (t.includes(x)) window.__leaks.push(`${location.pathname}: ${x}`);
+            requestAnimationFrame(look);
+          };
+          look();
+        }, [DRAFT, SENT, REPLY]);
+        const leaks = () => pg.evaluate(() => ({ frames: window.__frames, leaks: [...new Set(window.__leaks)] }));
+        const sentAndDraft = async () => { await openLuma(); await box.fill(SENT); await box.press('Enter'); await pg.getByText(REPLY).first().waitFor(); await box.fill(DRAFT); };
+        const clean = async (label) => {
+          await pg.waitForTimeout(500); // fixed on purpose: proves nothing of the last person's comes back
+          const seen = await leaks();
+          ok(T(`Luma: ${label}, the box is empty and no frame shows the last person's words or reply`), (await box.inputValue()) === '' && seen.frames > 5 && !seen.leaks.length, `box="${await box.inputValue()}" ${JSON.stringify(seen)}`);
+        };
+        await reset(backend);
+        await signIn(pg, 'staff', STAFF); await settle(pg, '/dashboard');
+        await pg.evaluate(() => { window.__noReload = true; });
+        await sentAndDraft(); await watchFrames(); await pg.waitForTimeout(200); // a few frames, for the control
+        ok(T('Luma: the frame watch sees the words while they are on screen'), (await leaks()).leaks.length === 3, JSON.stringify(await leaks()));
+        await shut();
+        await openLuma();
+        ok(T('Luma: for the same person, closing and reopening keeps the unsent words'), (await box.inputValue()) === DRAFT);
+        await shut();
+        // Staff sign out, then the client signs in.
+        await watchFrames();
+        await signOut(pg);
+        await go(pg, '/sign-in');
+        await signInHere(pg, 'client', CLIENT, '/home');
+        ok(T('Luma: after a sign-out the drawer is closed for the next person'), (await closeLuma.count()) === 0);
+        await openLuma(); await clean('staff to client by sign-out');
+        await shut(); await signOut(pg); await go(pg, '/sign-in');
+        await signInHere(pg, 'staff', STAFF, '/dashboard');
+        await openLuma();
+        ok(T('Luma: staff signing in again start afresh'), (await box.inputValue()) === '' && !(await text(pg)).includes(REPLY));
+        await shut();
+        // Staff switch portals: the staff session stays until the client signs in over it.
+        await sentAndDraft(); await shut(); await watchFrames();
+        await openMore(pg);
+        await pg.getByText('Switch to client portal').first().click(); await settle(pg, '/sign-in');
+        await signInHere(pg, 'client', CLIENT, '/home');
+        await openLuma(); await clean('staff to client by a portal switch');
+        await shut(); await signOut(pg); await go(pg, '/sign-in');
+        // One staff account straight to another: the backend has one staff fixture, so the second
+        // sign-in's identity is renamed on its way back.
+        await signInHere(pg, 'staff', STAFF, '/dashboard');
+        await sentAndDraft(); await shut(); await watchFrames();
+        await go(pg, '/sign-in?role=staff'); await settle(pg, '/sign-in');
+        await pg.route(LOGIN_URL, async (route) => { const r = await route.fetch(); const body = await r.json(); await route.fulfill({ response: r, json: { ...body, identity: { ...body.identity, id: 'other-staff', name: 'Other Staff' } } }); });
+        await signInHere(pg, 'staff', STAFF, '/dashboard');
+        await pg.unroute(LOGIN_URL);
+        await openLuma(); await clean('one staff account to another');
+        await shut();
+        // The session ends with the drawer open: it closes with the identity, before any other screen.
+        await go(pg, '/inquiries'); await quiet(pg);
+        await sentAndDraft();
+        await expireSessions();
+        await pg.evaluate((words) => {
+          window.__late = []; const look = () => {
+            const t = [document.body.innerText, ...[...document.querySelectorAll('input, textarea')].map((x) => x.value)].join('\n');
+            if (location.pathname !== '/inquiries') for (const x of words) if (t.includes(x)) window.__late.push(`${location.pathname}: ${x}`);
+            requestAnimationFrame(look);
+          };
+          look();
+          const now = Date.now; Date.now = () => now() + 31000; window.dispatchEvent(new Event('visibilitychange'));
+        }, [DRAFT, SENT, REPLY]);
+        await pg.waitForFunction(() => location.pathname === '/sign-in').catch(() => {});
+        await pg.waitForTimeout(500); // fixed on purpose: proves the drawer does not stay or return
+        ok(T('Luma: a session that ends with the drawer open closes it, and no later frame shows its words'), (await path(pg)) === '/sign-in' && (await closeLuma.count()) === 0 && !(await pg.evaluate(() => window.__late.length)), `${await path(pg)} drawer=${await closeLuma.count()} ${await pg.evaluate(() => [...new Set(window.__late)].join('; '))}`);
+        ok(T('Luma: the page was never reloaded'), await pg.evaluate(() => window.__noReload === true));
         await ctx.close(); }
 
       // Cache isolation (Review Focus 3): nothing the first sign-in loaded is ever on screen after
