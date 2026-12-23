@@ -30,13 +30,15 @@ backend/.venv/bin/python -m playwright install chromium \
 #    rest. Auth comes from the CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID secrets, never files.
 npm install --global --no-fund --no-audit wrangler@4.156.0 cf@1.0.0-beta.26
 
-# 5. Pre-pull the MongoDB image the backend and app tests use. dockerd is started only for the
-#    pull and stopped again, so no daemon is left running; sessions start it when they need it.
+# 5. Pre-pull the MongoDB image the backend and app tests use, the same one as in
+#    backend/tests/start_mongodb.sh. dockerd is started only for the pull and stopped again, so
+#    no daemon is left running; sessions start it when they need it.
 if command -v dockerd >/dev/null 2>&1 && ! docker info >/dev/null 2>&1; then
   dockerd >/tmp/setup-dockerd.log 2>&1 &
   DOCKERD_PID=$!
   for _ in $(seq 1 60); do docker info >/dev/null 2>&1 && break; sleep 1; done
-  docker pull --quiet mongo:7.0.16 || echo "setup: WARNING could not pre-pull mongo:7.0.16"
+  MONGO_IMAGE="${MONGO_IMAGE:-mongo:7.0.16@sha256:c630c59342c1493d50345136df2af14a76b9e827dd5316bfabee07a0880a5f3a}"
+  docker pull --quiet "$MONGO_IMAGE" || echo "setup: WARNING could not pre-pull $MONGO_IMAGE"
   kill "$DOCKERD_PID" && wait "$DOCKERD_PID" || true
 fi
 

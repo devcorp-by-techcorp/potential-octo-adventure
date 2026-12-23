@@ -1,6 +1,7 @@
 """Hostile build output must not get past the publish job in .github/workflows/release.yml.
 
-Runs the workflow's own "Take exactly the files" step on zips made here. No network.
+Runs the workflow's own "Take exactly the files" step on zips made here. No network. Also checks
+that ci.yml cannot make a release skip that job.
 
 Usage: python3 scripts/tests/release_artifacts_test.py
 """
@@ -19,6 +20,7 @@ import zipfile
 from pathlib import Path
 
 WORKFLOW = Path(__file__).parents[2] / ".github/workflows/release.yml"
+CI = WORKFLOW.with_name("ci.yml")
 STEP = "      - name: Take exactly the files the jobs reported"
 FORBIDDEN = ["actions/checkout", "actions/download-artifact"]
 LIMIT = 100 * 1024 * 1024
@@ -209,6 +211,15 @@ class PublishTest(unittest.TestCase):
                 with self.subTest(comment=comment, action=action):
                     step = f"{comment}\n      - uses: {action}@v4\n{STEP}"
                     self.assertEqual(forbidden_actions(workflow.replace(STEP, step)), [action])
+
+    def test_no_ci_job_can_be_skipped(self):
+        # release.yml calls ci.yml, and `publish` needs it. GitHub skips a job that needs a called
+        # workflow in which any job was skipped, so conditions belong on steps. A job that needs
+        # another could be skipped too.
+        jobs = CI.read_text().split("\njobs:\n")[1].splitlines()
+        self.assertIn("  audit:", jobs)
+        keys = [line for line in jobs if line.startswith(("    if:", "    needs:"))]
+        self.assertEqual(keys, [])
 
 
 if __name__ == "__main__":
