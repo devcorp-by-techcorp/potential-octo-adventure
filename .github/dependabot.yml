@@ -22,8 +22,8 @@ updates:
 
   # uv generates the lock files here, so its updater regenerates them. It leaves out
   # `-c requirements.txt` for the development lock, which could then hold different versions from
-  # production: before merging, run the second command in docs/deployment.md ("Python dependencies")
-  # again on the update's branch.
+  # production: before merging, run the second command under "Updating backend dependencies" in
+  # docs/deployment.md again on the update's branch.
   - package-ecosystem: uv
     directory: /backend
     schedule:

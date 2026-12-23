@@ -1,6 +1,6 @@
 # Studio Suite app work plan
 
-State as of 22 December 2026.
+State as of 23 December 2026.
 
 Read this first in any session that continues the work on the Expo application. It is the
 current plan; `session-handoff.md` and `next-session-prompt.md` in this folder are historical
@@ -38,7 +38,7 @@ keep running until the Expo app matches them, and are then retired.
 | Step | Scope | Status |
 | --- | --- | --- |
 | 1. Foundation | API client, hybrid sign-in, sessions that survive restarts, route guards, browser tests against a real backend | **Merged** in [PR #7](https://github.com/devcorp-by-techcorp/potential-octo-adventure/pull/7); the sign-out follow-up merged in PR #8. Native is not yet run on a device. |
-| 2. Enquiries, bookings and contacts | Public enquiry form, inquiry triage, bookings, shoot tracker, contacts and dashboard, all on endpoints that already exist | **Built, not merged.** Tasks 1–2 merged in PR #11. Tasks 3–12 are on branch `claude/step2-tasks-3-11` (PR #14): all six screens use the real backend, and the checks are in `test_reports/2026-11-18-enquiries-bookings-contacts.md`. The final whole-branch review ran; the five problems it found are fixed. An independent re-review confirmed the fixes. Still to do: the owner's review and merge. Native is not yet run on a device. |
+| 2. Enquiries, bookings and contacts | Public enquiry form, inquiry triage, bookings, shoot tracker, contacts and dashboard, all on endpoints that already exist | **Merged.** Tasks 1–2 in PR #11, Tasks 3–12 in [PR #14](https://github.com/devcorp-by-techcorp/potential-octo-adventure/pull/14) (`589f0b4`, 23 December). All six screens use the real backend, and the checks are in `test_reports/2026-11-18-enquiries-bookings-contacts.md`. Native is not yet run on a device. |
 | 3. Content, documents and client portal home | The backend partly supports these | Planned |
 | 4. New backend services | Inbox and e-signature, finance (invoices, expenses, GST/BAS, audit trail), Illuminate Kids, staff management | Planned |
 | 5. Galleries and prints | Depends on the media Worker being deployed | Planned |
@@ -65,24 +65,29 @@ Done since 16 November:
 - step 2 Tasks 1 (bookings paging) and 2 (shared token model, bearer fence tests), merged with
   PR #11 on 4 December.
 
-- step 2 Tasks 3–12, on branch `claude/step2-tasks-3-11` (PR #14, not merged). The results are in
+- step 2 Tasks 3–12, merged with PR #14 on 23 December (`589f0b4`). The results are in
   `test_reports/2026-11-18-enquiries-bookings-contacts.md`.
 
-- the final whole-branch review of step 2. It found five important problems, which are fixed on the
-  same branch and described in the same report.
+- the final whole-branch review of step 2. It found five important problems, which were fixed before
+  the merge and are described in the same report.
 
-An independent re-review confirmed those fixes. Next: the **owner's review and merge**. The work plan, known gaps and session requirements are
-in `docs/development/workstream-2026-12-05-step2.md`; the wider review is in
-`docs/development/workplan-2026-12-04.md`. Each task gets an independent review before the next
+Next, in order:
+1. the owner's review and merge of draft PR #15, which hardens the backend, website and build, and
+   adds the release process;
+2. the Railway switch to this repository
+   ([deployment](../deployment.md#switching-from-studio-suite_v2));
+3. the release rehearsal (Task 14 of the
+   [release workplan](../superpowers/plans/2026-12-22-release-workplan.md)).
+
+The release workplan's milestones order everything after that, including step 3. The known gaps
+step 2 left are in `docs/development/workstream-2026-12-05-step2.md`. Each task gets an independent review before the next
 starts.
 
 ## Open items from step 2
 
-- **The web portal's "Revoke this accepted access" button does not work.** It calls
-  `DELETE /api/studio/client-access/{id}`, which the backend does not have
-  (`web/src/pages/StudioInvitations.jsx`). The client keeps their access. "Revoke access" in the
-  app's Contacts screen does work, but the app is not merged or deployed yet. Draft PR #15 removes
-  the broken web button. The button is still there on this branch and on `main`.
+- **Closed by PR #15: the web portal's "Revoke this accepted access" button**, which never worked,
+  is removed. "Client enquiry access" on the same page revokes access, and so does "Revoke access"
+  in the app's Contacts screen.
 - **The phone app does not notice the network coming back.** It has no network detection (NetInfo),
   so lists refresh only when the app returns to the foreground.
 - **Trimmed features.** The starting list is the "Deferred, recorded as trimmed" table in

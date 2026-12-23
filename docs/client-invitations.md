@@ -16,8 +16,9 @@ that enquiry and creates one replacement. It cannot restore an obsolete link.
 If issuance times out, check status; the write may have completed. The secret
 cannot be retrieved again: issue a replacement if the successful link was lost.
 Accepted access is durable; revoking a pending replacement does not remove an
-already accepted grant. Removing a client's access in this phase uses operator
-account disable, rather than a new per-grant administration feature.
+already accepted grant. To remove a client's access to one enquiry, open the
+enquiry and choose **Revoke enquiry access** under **Client enquiry access**.
+An operator can remove all of a client's access by disabling the account.
 
 An invitation defaults to **24 hours**. `CLIENT_INVITATION_SECONDS` accepts
 60–604800 seconds (at most seven days). Status and acceptance enforce expiry in
@@ -234,7 +235,7 @@ records. Client lists fetch at most limit+1 grants and limit original enquiries;
 no unbounded production loads. Creation time plus grant UUID provides a stable
 descending cursor, including ties. Newer grants appear on a fresh first page.
 
-CI's `backend/tests/start_mongodb.sh` starts disposable **mongo:7.0.16** with
+CI's `backend/tests/start_mongodb.sh` starts disposable **mongo:7.0.16**, pinned by digest, with
 `--replSet phase3 --bind_ip_all`, initializes a single member advertising
 `127.0.0.1:27017`, and waits for primary readiness. This is test infrastructure,
 not a production topology or deployment. For a fresh local MongoDB binary:

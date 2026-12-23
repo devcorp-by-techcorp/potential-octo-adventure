@@ -63,6 +63,8 @@ they share a database.
 
 This changes a PR #14 file, so do it on that branch with the owner's permission, or straight after it merges.
 
+**Done:** built on the PR #14 branch and merged with it (`589f0b4`, 23 December 2026).
+
 **Files:**
 - Modify: `apps/mobile/app/(admin)/inquiries.tsx`
 - Test: `apps/mobile/e2e/studio-data.js`
@@ -71,7 +73,7 @@ This changes a PR #14 file, so do it on that branch with the owner's permission,
 - Consumes: the pattern in `apps/mobile/app/(admin)/bookings.tsx:61-71`
 - Produces: `EnquiryReader` and `Triage` accept `onDirtyChange?: (dirty: boolean) => void`
 
-- [ ] **Step 1: Write failing tests** in a new section, `Inquiry unsaved draft`. Seed `Older Ann` and `Newest Bea`, open Inquiries at 1280×800, and type `Unsaved words` in `Private studio note`. Run three cases, each on a fresh page:
+- [x] **Step 1: Write failing tests** in a new section, `Inquiry unsaved draft`. Seed `Older Ann` and `Newest Bea`, open Inquiries at 1280×800, and type `Unsaved words` in `Private studio note`. Run three cases, each on a fresh page:
 
 ```js
 // click "Older Ann"; type "Older" in "Search enquiries"; seed a third enquiry, then refetch the list
@@ -81,26 +83,26 @@ ok(T('a refused switch says why'), (await bodyText(p)).includes('Save, discard o
 ```
 
   At 390×844, press `All inquiries` with an unsaved note and make both assertions.
-- [ ] **Step 2:** Run `node e2e/build.js && node e2e/run.js studio-data` in `apps/mobile`. Expected: the new checks fail with an empty note.
-- [ ] **Step 3: Implement.** `Triage` reports dirty when `changes !== null` or a conflict is open, and `false` on unmount. `Inquiries` pins `chosen` to the open enquiry while dirty, and refuses to switch or go back with the notice above. Add a `Discard changes` button to `Triage`, shown only when there are changes, that restores the saved values.
-- [ ] **Step 4:** Rebuild and rerun. Expected: 0 failed. Then run `pnpm typecheck:mobile`.
-- [ ] **Step 5:** Commit: `fix(mobile): keep unsaved triage notes when the open enquiry changes`
+- [x] **Step 2:** Run `node e2e/build.js && node e2e/run.js studio-data` in `apps/mobile`. Expected: the new checks fail with an empty note.
+- [x] **Step 3: Implement.** `Triage` reports dirty when `changes !== null` or a conflict is open, and `false` on unmount. `Inquiries` pins `chosen` to the open enquiry while dirty, and refuses to switch or go back with the notice above. Add a `Discard changes` button to `Triage`, shown only when there are changes, that restores the saved values.
+- [x] **Step 4:** Rebuild and rerun. Expected: 0 failed. Then run `pnpm typecheck:mobile`.
+- [x] **Step 5:** Commit: `fix(mobile): keep unsaved triage notes when the open enquiry changes`
 
 ### Task 2: Fix the intermittent bookings test (R11)
 
 **Files:**
 - Modify: `backend/tests/test_bookings.py:368`
 
-- [ ] **Step 1:** Prove the cause: `'2026-12-22T06:49:47Z' > '2026-12-22T06:49:47.016000Z'` is `True` in Python, although the first is earlier.
-- [ ] **Step 2:** Compare times, not text:
+- [x] **Step 1:** Prove the cause: `'2026-12-22T06:49:47Z' > '2026-12-22T06:49:47.016000Z'` is `True` in Python, although the first is earlier.
+- [x] **Step 2:** Compare times, not text:
 
 ```python
 stamps = [datetime.fromisoformat(item["updated_at"]) for item in items]
 assert stamps == sorted(stamps, reverse=True)
 ```
 
-- [ ] **Step 3:** Run `.venv/bin/pytest -q tests/test_bookings.py` in `backend`. Expected: all pass.
-- [ ] **Step 4:** Commit: `test(backend): compare booking timestamps as times`
+- [x] **Step 3:** Run `.venv/bin/pytest -q tests/test_bookings.py` in `backend`. Expected: all pass.
+- [x] **Step 4:** Commit: `test(backend): compare booking timestamps as times`
 
 ### Task 3: Upgrade and lock backend packages (R2, R10)
 
@@ -111,19 +113,19 @@ assert stamps == sorted(stamps, reverse=True)
 **Interfaces:**
 - Produces: Uvicorn 0.31 or later, which Task 4 needs for network ranges
 
-- [ ] **Step 1:** Move today's direct dependencies into the `.in` files. Use the versions from the review's upgrade trial as minimums: `fastapi>=0.168.4`, `uvicorn>=0.58.0`, `motor>=3.7.1`, `pymongo>=4.20.3,<5`, `cryptography>=51.0.1`. Keep `playwright==1.58.0`.
-- [ ] **Step 2:** Generate both locks for production's Python:
+- [x] **Step 1:** Move today's direct dependencies into the `.in` files. Use the versions from the review's upgrade trial as minimums: `fastapi>=0.168.4`, `uvicorn>=0.58.0`, `motor>=3.7.1`, `pymongo>=4.20.3,<5`, `cryptography>=51.0.1`. Keep `playwright==1.58.0`.
+- [x] **Step 2:** Generate both locks for production's Python:
 
 ```bash
 uv pip compile --python-version 3.11 --generate-hashes requirements.in -o requirements.txt
 uv pip compile --python-version 3.11 --generate-hashes -c requirements.txt requirements-dev.in -o requirements-dev.txt
 ```
 
-- [ ] **Step 3:** Install in a new Python 3.11 environment and run `pytest -q`. Expected: only `test_client_recovery.py` errors, with `'_IncludedRouter' object has no attribute 'path'`.
-- [ ] **Step 4:** In that fixture, check for the route with `BASE + "/status" in app.openapi()["paths"]`. Rerun. Expected: all pass.
-- [ ] **Step 5:** In the CI backend job, after installing, add `pip install pip-audit==<current version>` and `pip-audit --require-hashes -r requirements.txt`. Expected locally: `No known vulnerabilities found`.
-- [ ] **Step 6:** Run `ruff check .`, `python export_database_schemas.py --check`, `python web/tests/run_browser.py` and `pnpm e2e:mobile`. Expected: all pass. Then start `python deploy_server.py` against the local database and expect 200 from `/api/ready`.
-- [ ] **Step 7:** Document the two compile commands in `docs/deployment.md`. Commit: `build(backend): upgrade vulnerable packages and lock with hashes`
+- [x] **Step 3:** Install in a new Python 3.11 environment and run `pytest -q`. Expected: only `test_client_recovery.py` errors, with `'_IncludedRouter' object has no attribute 'path'`.
+- [x] **Step 4:** In that fixture, check for the route with `BASE + "/status" in app.openapi()["paths"]`. Rerun. Expected: all pass.
+- [x] **Step 5:** In the CI backend job, after installing, add `pip install pip-audit==<current version>` and `pip-audit --require-hashes -r requirements.txt`. Expected locally: `No known vulnerabilities found`.
+- [x] **Step 6:** Run `ruff check .`, `python export_database_schemas.py --check`, `python web/tests/run_browser.py` and `pnpm e2e:mobile`. Expected: all pass. Then start `python deploy_server.py` against the local database and expect 200 from `/api/ready`.
+- [x] **Step 7:** Document the two compile commands in `docs/deployment.md`. Commit: `build(backend): upgrade vulnerable packages and lock with hashes`
 
 ### Task 4: Give each visitor their own rate limit (R1)
 
@@ -137,7 +139,7 @@ ignored a forged one. With Uvicorn 0.25 the same settings had no effect.
 **Interfaces:**
 - Produces: `build_config(port: int) -> uvicorn.Config` in `deploy_server.py`; web variable `TRUSTED_PROXY_RANGES` (space-separated); backend variable `FORWARDED_ALLOW_IPS` (comma-separated, read by Uvicorn)
 
-- [ ] **Step 1: Write failing backend tests.** Serve `build_config` on a free port with `FORWARDED_ALLOW_IPS=127.0.0.0/8` and an app that returns `request.client.host`:
+- [x] **Step 1: Write failing backend tests.** Serve `build_config` on a free port with `FORWARDED_ALLOW_IPS=127.0.0.0/8` and an app that returns `request.client.host`:
 
 ```python
 assert seen("6.6.6.6, 203.0.113.9, 127.0.0.1") == "203.0.113.9"   # forged first entry ignored
@@ -148,8 +150,8 @@ with pytest.raises(RuntimeError, match="FORWARDED_ALLOW_IPS"):
     build_config(8000)
 ```
 
-- [ ] **Step 2:** Run them. Expected: FAIL, `build_config` not defined.
-- [ ] **Step 3:** Add `build_config`, which refuses `*`, and use it in `main()`. In the Caddyfile's global options add:
+- [x] **Step 2:** Run them. Expected: FAIL, `build_config` not defined.
+- [x] **Step 3:** Add `build_config`, which refuses `*`, and use it in `main()`. In the Caddyfile's global options add:
 
 ```
 servers {
@@ -158,9 +160,10 @@ servers {
 }
 ```
 
-- [ ] **Step 4:** Extend `production_server.py` so its fake upstream returns `X-Forwarded-For`. With `TRUSTED_PROXY_RANGES=10.0.0.0/8`, a request carrying `X-Forwarded-For: 6.6.6.6` must reach the upstream without `6.6.6.6`. Build the image and run with `--image`. Expected: `Production routing smoke test passed`.
+- [x] **Step 4:** Extend `production_server.py` so its fake upstream returns `X-Forwarded-For`. With `TRUSTED_PROXY_RANGES=10.0.0.0/8`, a request carrying `X-Forwarded-For: 6.6.6.6` must reach the upstream without `6.6.6.6`. Build the image and run with `--image`. Expected: `Production routing smoke test passed`.
 - [ ] **Step 5: Owner-gated.** On a non-production Railway deployment, record the address ranges of Railway's edge and of the web service. Set both variables, listing both ranges in `FORWARDED_ALLOW_IPS`. Then, from two different networks, use up one visitor's enquiry limit and confirm that the other still gets 201 and that a forged header doesn't reset the first.
 - [ ] **Step 6:** Replace the proxy sections in both docs with the measured ranges and this test. Commit: `fix(deploy): apply rate limits to the visitor, not the proxy`
+  Committed, with the test and how to measure. The ranges themselves wait for Step 5.
 
 ### Task 5: Stop strangers locking accounts out (R7)
 
@@ -173,7 +176,7 @@ servers {
 
 Limits for each 15-minute window: 20 per address (unchanged), 5 per email **and** address, and 50 per email from all addresses.
 
-- [ ] **Step 1: Write failing tests** for staff and client sign-in, setting each request's address through the ASGI transport's `client` argument:
+- [x] **Step 1: Write failing tests** for staff and client sign-in, setting each request's address through the ASGI transport's `client` argument:
 
 ```python
 # five wrong passwords from 203.0.113.1, then:
@@ -185,10 +188,10 @@ assert {r.status_code for r in results} == {200}
 assert (await sign_in("203.0.113.11", RIGHT)).status_code == 429
 ```
 
-- [ ] **Step 2:** Run them. Expected: FAIL.
-- [ ] **Step 3:** Implement. Count before checking the password, as now, so parallel guesses can't slip through; after a correct password, `refund_sign_in` takes 1 off all three counters. Recovery limits don't change.
-- [ ] **Step 4:** Run both files. Expected: PASS. Update any existing test that relied on five attempts per email from one address, without weakening its assertion.
-- [ ] **Step 5:** Update the limits in the docs. Commit: `fix(auth): stop one visitor locking another's account`
+- [x] **Step 2:** Run them. Expected: FAIL.
+- [x] **Step 3:** Implement. Count before checking the password, as now, so parallel guesses can't slip through; after a correct password, `refund_sign_in` takes 1 off all three counters. Recovery limits don't change.
+- [x] **Step 4:** Run both files. Expected: PASS. Update any existing test that relied on five attempts per email from one address, without weakening its assertion.
+- [x] **Step 5:** Update the limits in the docs. Commit: `fix(auth): stop one visitor locking another's account`
 
 ### Task 6: Close the database health leak (R8)
 
@@ -196,11 +199,11 @@ assert (await sign_in("203.0.113.11", RIGHT)).status_code == 429
 - Modify: `backend/db.py:112-137`, `README.md`
 - Test: `backend/tests/test_health.py`
 
-- [ ] **Step 1:** Change the two `/api/health/db` tests to expect exactly `{"ok": True, "status": "connected"}`, and, when the database is down, exactly `{"ok": False, "status": "unreachable"}`.
-- [ ] **Step 2:** Run `pytest -q tests/test_health.py`. Expected: 2 failed.
-- [ ] **Step 3:** Return only those fields from `check_database_connection()`. Log the exception's class name at warning level, not its message.
-- [ ] **Step 4:** Rerun. Expected: all pass. Update the README's description.
-- [ ] **Step 5:** Commit: `fix(backend): remove database details from the public health check`
+- [x] **Step 1:** Change the two `/api/health/db` tests to expect exactly `{"ok": True, "status": "connected"}`, and, when the database is down, exactly `{"ok": False, "status": "unreachable"}`.
+- [x] **Step 2:** Run `pytest -q tests/test_health.py`. Expected: 2 failed.
+- [x] **Step 3:** Return only those fields from `check_database_connection()`. Log the exception's class name at warning level, not its message.
+- [x] **Step 4:** Rerun. Expected: all pass. Update the README's description.
+- [x] **Step 5:** Commit: `fix(backend): remove database details from the public health check`
 
 ### Task 7: Make native invitations safe (R4)
 
@@ -211,7 +214,7 @@ assert (await sign_in("203.0.113.11", RIGHT)).status_code == 429
 **Interfaces:**
 - Produces: `Settings.public_web_origin: str | None = None`, which must be one of `AUTH_ALLOWED_ORIGINS` when set; `invitation_origin(request: Request) -> str` in `client_access.py`
 
-- [ ] **Step 1: Write failing tests** using a bearer token and no `Origin`:
+- [x] **Step 1: Write failing tests** using a bearer token and no `Origin`:
 
 ```python
 # PUBLIC_WEB_ORIGIN set to ORIGIN
@@ -223,10 +226,10 @@ assert response.json()["detail"] == "Client invitations are not configured for t
 assert await pending_ids() == [first_invitation_id]
 ```
 
-- [ ] **Step 2:** Run them. Expected: FAIL with `KeyError: 'origin'`.
-- [ ] **Step 3:** Implement. Cookie sessions keep using their verified `Origin`; bearer sessions always use the setting, even if they send an `Origin`. Call `invitation_origin` before the transaction.
-- [ ] **Step 4:** Run this file and `test_client_invitations.py`. Expected: PASS.
-- [ ] **Step 5:** Commit: `fix(backend): issue invitations from native sessions without a web origin`
+- [x] **Step 2:** Run them. Expected: FAIL with `KeyError: 'origin'`.
+- [x] **Step 3:** Implement. Cookie sessions keep using their verified `Origin`; bearer sessions always use the setting, even if they send an `Origin`. Call `invitation_origin` before the transaction.
+- [x] **Step 4:** Run this file and `test_client_invitations.py`. Expected: PASS.
+- [x] **Step 5:** Commit: `fix(backend): issue invitations from native sessions without a web origin`
 
 ### Task 8: Remove the broken web revoke button (R5)
 
@@ -236,11 +239,11 @@ assert await pending_ids() == [first_invitation_id]
 - Modify: `web/src/pages/StudioInvitations.jsx`
 - Test: `web/tests/client_invitations.py`
 
-- [ ] **Step 1:** In the browser test, after a client accepts, assert that `Revoke this accepted access` has count 0. Then press `Revoke enquiry access`, expect `Client access revoked.` on the page, and expect the client's `GET /api/client/enquiries/{id}` to stop returning 200.
-- [ ] **Step 2:** Run `python web/tests/run_browser.py`. Expected: FAIL on the count.
-- [ ] **Step 3:** Remove the "Accepted access" section, `revokeGrant`, `grants` and the `client-access` request from `StudioInvitations`.
-- [ ] **Step 4:** Rerun, then `pnpm lint:web`. Expected: PASS.
-- [ ] **Step 5:** Commit: `fix(web): remove a revoke button that did not revoke`
+- [x] **Step 1:** In the browser test, after a client accepts, assert that `Revoke this accepted access` has count 0. Then press `Revoke enquiry access`, expect `Client access revoked.` on the page, and expect the client's `GET /api/client/enquiries/{id}` to stop returning 200.
+- [x] **Step 2:** Run `python web/tests/run_browser.py`. Expected: FAIL on the count.
+- [x] **Step 3:** Remove the "Accepted access" section, `revokeGrant`, `grants` and the `client-access` request from `StudioInvitations`.
+- [x] **Step 4:** Rerun, then `pnpm lint:web`. Expected: PASS.
+- [x] **Step 5:** Commit: `fix(web): remove a revoke button that did not revoke`
 
 ### Task 9: Add browser protections and a size limit at the proxy (R13, R14)
 
@@ -248,7 +251,7 @@ assert await pending_ids() == [first_invitation_id]
 - Modify: `web/Caddyfile`
 - Test: `web/tests/production_server.py`
 
-- [ ] **Step 1: Write failing checks** on `/` and `/studio`:
+- [x] **Step 1: Write failing checks** on `/` and `/studio`:
 
 ```python
 assert headers["Strict-Transport-Security"] == "max-age=31536000"
@@ -258,15 +261,15 @@ assert "frame-ancestors 'none'" in csp and "script-src 'self'" in csp
 assert request(port, "/api/auth/session", "POST", {}, body=b"0" * (12 * 1024 * 1024))[0] == 413
 ```
 
-- [ ] **Step 2:** Run against the built image. Expected: FAIL, header missing.
-- [ ] **Step 3:** Add the headers and `request_body { max_size 11MB }`; document uploads allow 10 MB by default. Start from this policy:
+- [x] **Step 2:** Run against the built image. Expected: FAIL, header missing.
+- [x] **Step 3:** Add the headers and `request_body { max_size 11MB }`; document uploads allow 10 MB by default. Start from this policy:
 
 ```
 default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://images.unsplash.com; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
 ```
 
-- [ ] **Step 4:** Rerun. Then open the landing page, Luma, studio sign-in, documents and client recovery from the built image. Expected: no CSP violation in the console. Widen a directive only for a violation you saw, and record why.
-- [ ] **Step 5:** Commit: `feat(web): add security headers and a request size limit`
+- [x] **Step 4:** Rerun. Then open the landing page, Luma, studio sign-in, documents and client recovery from the built image. Expected: no CSP violation in the console. Widen a directive only for a violation you saw, and record why.
+- [x] **Step 5:** Commit: `feat(web): add security headers and a request size limit`
 
 ### Task 10: Close the small gaps (R16, R18, R20)
 
@@ -277,22 +280,22 @@ default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 **Interfaces:**
 - Consumes: `fence_staff_write(database, request, identity, session)` from `backend/auth.py`
 
-- [ ] **Step 1: Write failing tests.** For each of the three writes, disable the staff account after `require_staff_write` but before the write, by overriding that dependency: expect a refusal and an unchanged record. For a client with 101 active grants, the booking from the newest grant must be returned. In the app client, a 200 response with the body `<html>` must reject with an `ApiError` of kind `unavailable`.
-- [ ] **Step 2:** Run them. Expected: FAIL.
-- [ ] **Step 3:** Run each write in a transaction that calls the fence first. In `client_bookings`, sort grants by `granted_at` descending before the limit.
-- [ ] **Step 4:** Rerun, then the full backend suite. Expected: PASS.
-- [ ] **Step 5:** Commit: `fix: recheck staff sessions on every write and handle bad responses`
+- [x] **Step 1: Write failing tests.** For each of the three writes, disable the staff account after `require_staff_write` but before the write, by overriding that dependency: expect a refusal and an unchanged record. For a client with 101 active grants, the booking from the newest grant must be returned. In the app client, a 200 response with the body `<html>` must reject with an `ApiError` of kind `unavailable`.
+- [x] **Step 2:** Run them. Expected: FAIL.
+- [x] **Step 3:** Run each write in a transaction that calls the fence first. In `client_bookings`, sort grants by `granted_at` descending before the limit.
+- [x] **Step 4:** Rerun, then the full backend suite. Expected: PASS.
+- [x] **Step 5:** Commit: `fix: recheck staff sessions on every write and handle bad responses`
 
 ### Task 11: Audit JavaScript and pin the build (R9, R10)
 
 **Files:**
 - Modify: `package.json`, `web/package.json`, `pnpm-lock.yaml`, `.github/workflows/ci.yml`, `web/Dockerfile`
 
-- [ ] **Step 1:** Upgrade `react-router-dom` so `react-router` is at least 7.18.5, and `vite` to at least 6.4.6 within version 6. Add root `pnpm.overrides` for the build tools: `tar@<7.5.19` to `^7.5.19`, `cross-spawn@<6.0.7` to `^6.0.7`, and `cross-spawn@>=7.0.0 <7.1.0` to `^7.1.0`.
-- [ ] **Step 2:** Run `pnpm install && pnpm audit --audit-level critical`. Expected: exit 0. List the remaining high advisories and their packages in the PR; milestone C should clear most of them.
-- [ ] **Step 3:** Add `pnpm audit --audit-level critical` to the web job. After milestone C, tighten it to `high`.
-- [ ] **Step 4:** Pin every GitHub Action to a full commit SHA with its version in a comment, and both Docker base images to a digest. Add `.github/dependabot.yml` with weekly updates for `github-actions`, `docker`, `pip` and `npm`.
-- [ ] **Step 5:** Run `pnpm build`, `pnpm lint:web`, every browser suite and the image check. Expected: PASS. Commit: `build: patch web packages, pin CI and audit dependencies`
+- [x] **Step 1:** Upgrade `react-router-dom` so `react-router` is at least 7.18.5, and `vite` to at least 6.4.6 within version 6. Add root `pnpm.overrides` for the build tools: `tar@<7.5.19` to `^7.5.19`, `cross-spawn@<6.0.7` to `^6.0.7`, and `cross-spawn@>=7.0.0 <7.1.0` to `^7.1.0`.
+- [x] **Step 2:** Run `pnpm install && pnpm audit --audit-level critical`. Expected: exit 0. List the remaining high advisories and their packages in the PR; milestone C should clear most of them.
+- [x] **Step 3:** Add `pnpm audit --audit-level critical` to the web job. After milestone C, tighten it to `high`.
+- [x] **Step 4:** Pin every GitHub Action to a full commit SHA with its version in a comment, and both Docker base images to a digest. Add `.github/dependabot.yml` with weekly updates for `github-actions`, `docker`, `pip` and `npm`.
+- [x] **Step 5:** Run `pnpm build`, `pnpm lint:web`, every browser suite and the image check. Expected: PASS. Commit: `build: patch web packages, pin CI and audit dependencies`
 
 ### Task 12: One version and a changelog
 
@@ -303,15 +306,15 @@ default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 **Interfaces:**
 - Produces: `node scripts/check-release-version.mjs [tag]`; exit 0 when versions match, 1 with the mismatched files listed
 
-- [ ] **Step 1: Write failing tests** with `node:test` on temporary copies of the version files:
+- [x] **Step 1: Write failing tests** with `node:test` on temporary copies of the version files:
   - all `1.2.3` with tag `v1.2.3` or `v1.2.3-rc.1` exits 0;
   - `app.json` at `1.2.2` exits 1 and names `apps/mobile/app.json`;
   - tag `v1.2.4` exits 1; tag `1.2.3` exits 1;
   - no `## [1.2.3]` heading in the changelog exits 1 when a tag is given.
-- [ ] **Step 2:** Run `node --test scripts/check-release-version.test.mjs`. Expected: FAIL, module not found.
-- [ ] **Step 3:** Implement. Compare the root, web and mobile `package.json` files and `expo.version` in `app.json`; add a root version of `0.1.0`. `packages/tokens` keeps its own version. Start the changelog with an `Unreleased` section covering steps 1 and 2.
-- [ ] **Step 4:** Run the tests, then the script with no tag. Expected: PASS, exit 0. Add both to CI.
-- [ ] **Step 5:** Commit: `build: check release versions and start a changelog`
+- [x] **Step 2:** Run `node --test scripts/check-release-version.test.mjs`. Expected: FAIL, module not found.
+- [x] **Step 3:** Implement. Compare the root, web and mobile `package.json` files and `expo.version` in `app.json`; add a root version of `0.1.0`. `packages/tokens` keeps its own version. Start the changelog with an `Unreleased` section covering steps 1 and 2.
+- [x] **Step 4:** Run the tests, then the script with no tag. Expected: PASS, exit 0. Add both to CI.
+- [x] **Step 5:** Commit: `build: check release versions and start a changelog`
 
 ### Task 13: Release only from a verified signed tag
 
@@ -326,20 +329,20 @@ The verification command was tried locally: a listed key passed, and an unlisted
 - Produces: `scripts/verify-release-tag.sh <tag> <allowed-signers-file>`; exit 0 only for a trusted, signed tag on `origin/main`
 
 - [ ] **Step 1: Owner-gated.** The owner creates a release signing key outside cloud sessions, preferably on a hardware key, and supplies only the **public** half. Commit it as `release-signer namespaces="git" ssh-ed25519 AAAA…`, using that name rather than an email address. Add the same key to the owner's GitHub account as a signing key.
-- [ ] **Step 2: Write failing script tests** in a temporary repository with two throwaway keys. A tag signed by the listed key on `main` passes. These fail: a tag signed by the other key, an unsigned annotated tag, a lightweight tag, and a correctly signed tag on a commit outside `main`.
-- [ ] **Step 3:** Implement the script with `git merge-base --is-ancestor` and:
+- [x] **Step 2: Write failing script tests** in a temporary repository with two throwaway keys. A tag signed by the listed key on `main` passes. These fail: a tag signed by the other key, an unsigned annotated tag, a lightweight tag, and a correctly signed tag on a commit outside `main`.
+- [x] **Step 3:** Implement the script with `git merge-base --is-ancestor` and:
 
 ```bash
 git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$2" verify-tag "$1"
 ```
 
-- [ ] **Step 4:** Run `bash scripts/tests/verify_release_tag_test.sh`. Expected: `5 passed, 0 failed`.
-- [ ] **Step 5:** Write `release.yml`, triggered by `v*` tags, with read-only permissions by default:
+- [x] **Step 4:** Run `bash scripts/tests/verify_release_tag_test.sh`. Expected: `5 passed, 0 failed`.
+- [x] **Step 5:** Write `release.yml`, triggered by `v*` tags, with read-only permissions by default:
   1. **verify:** full checkout; take `allowed_signers` from `origin/main`, not the tag; run both release scripts.
   2. **ci:** call `ci.yml` on the tagged commit.
   3. **publish:** only after both pass, with `contents: write`, `id-token: write` and `attestations: write`. Build the web files and a source archive, create an SPDX SBOM and `SHA256SUMS`, attest them with `actions/attest-build-provenance`, and create a **draft** GitHub release from the changelog. Mark `-rc.` tags as prereleases.
 - [ ] **Step 6: Owner-gated.** Add rulesets. `main`: require a PR and the four CI checks; block force pushes and deletion. `v*` tags: only the owner can create them; nobody can move or delete them.
-- [ ] **Step 7:** Write `docs/releasing.md`: how to cut, verify and roll back a release, and what to do if the key is lost or exposed. Commit: `ci: publish releases only from verified signed tags`
+- [x] **Step 7:** Write `docs/releasing.md`: how to cut, verify and roll back a release, and what to do if the key is lost or exposed. Commit: `ci: publish releases only from verified signed tags`
 
 ### Task 14: Rehearse, then release
 

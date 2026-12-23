@@ -4,13 +4,29 @@ Use this file to set up or check the Claude Code cloud environment for this repo
 brief a new session that runs in it. Part 1 is for the owner. Part 2 is the brief for the new
 session: paste it as the first message, or tell the session to read this file.
 
-State as of 23 December 2026: `main` at `56e7bad` (PRs #1–#13 merged or closed; CI green).
-Step 2 Tasks 1–2 merged with PR #11. Tasks 3–12 are built on branch `claude/step2-tasks-3-11`
-(PR #14, not merged). The final whole-branch review ran and the five problems it found are fixed;
-an independent re-review confirmed the fixes. The owner's review and merge remain. Read
-`docs/development/workstream-2026-12-05-step2.md` first (work plan, known gaps, session
-requirements), then `docs/development/workplan-2026-12-04.md`; both supersede the state notes
-below where they differ.
+**State as of 23 December 2026**
+
+- `main` is at `589f0b4`: PR #14 (step 2: enquiries, bookings and contacts on real data) merged on
+  23 December, with CI green.
+- Draft **PR #15**, branch `claude/nice-tesla-pk5ta5`, is built and reviewed: it hardens the backend,
+  website and build, and adds the signed release process. It waits for the owner's review and merge.
+- Nothing from this repository is known to be deployed. Railway still has to be switched over from
+  the old repository.
+
+**Next steps, in this order**
+
+1. **The owner merges PR #15.** Don't merge it for them.
+2. **The Railway switch**, following
+   [Switching from studio-suite_v2](docs/deployment.md#switching-from-studio-suite_v2). Changing the
+   database (`--apply`) needs its own approval from the owner. Nobody has checked the live database
+   yet, so don't assume what it contains.
+3. **The release rehearsal**, Task 14 of the
+   [release workplan](docs/superpowers/plans/2026-12-22-release-workplan.md). First the owner creates
+   the signing key and the GitHub rulesets ([releasing](docs/releasing.md#one-time-setup)).
+
+The release workplan orders the work after that. Read it first, then
+`docs/development/app-work-plan.md`. Both supersede the older notes below where they differ.
+Part 1 dates from 16 November.
 
 **Owner decision, 22 December 2026:** work on the older `studio-suite_v2` repository has stopped.
 All work goes forward from this repository only.
@@ -71,7 +87,7 @@ dependency.
    2. creates `backend/.venv` (gitignored) with the backend's dev requirements;
    3. downloads the Chromium build for Playwright 1.58 (needs `cdn.playwright.dev`);
    4. installs Wrangler 4.156.0 and `cf` 1.0.0-beta.26 globally;
-   5. pre-pulls `mongo:7.0.16`, starting `dockerd` only for the pull and stopping it again.
+   5. pre-pulls `mongo:7.0.16` (pinned by digest), starting `dockerd` only for the pull and stopping it again.
 
    Tested on 16 November against `main` at `f5474d1`, from the checkouts folder: a re-run took
    21 s; Wrangler, `cf`, the MongoDB pull and the workspace install all worked, and no daemon was
@@ -106,9 +122,9 @@ Illuminate Studios "Studio Suite", one pnpm workspace:
 ```
 apps/mobile/        Expo SDK 51 / RN 0.74 / React 18. Becomes the single studio and client
                     app on desktop web, iOS and Android. Sign-in, sessions and route guards run
-                    against the real backend (step 1, PR #7). On the step 2 branch, the public
-                    enquiry sheet, Inquiries, Bookings, Shoot Tracker, Contacts and Dashboard
-                    do too. The other screens use seeded in-memory data until their own step.
+                    against the real backend (step 1, PR #7). So do the public enquiry sheet,
+                    Inquiries, Bookings, Shoot Tracker, Contacts and Dashboard (step 2,
+                    PR #14). The other screens use seeded in-memory data until their own step.
 web/                Vite + React 19 + Tailwind + shadcn/ui. Public site and Luma stay here; its
                     studio and client portals retire once the Expo app matches them.
 backend/            FastAPI + Motor/MongoDB. Cookie sessions for browsers, bearer sessions for
@@ -168,6 +184,13 @@ it again. Start it, then the replica set:
 bash backend/tests/start_mongodb.sh   # mongo:7.0.16, replica set "phase3", port 27017
 ```
 
+If Docker Hub refuses the image with a 429, use the same image from Google's mirror:
+
+```bash
+MONGO_IMAGE=mirror.gcr.io/library/mongo:7.0.16@sha256:c630c59342c1493d50345136df2af14a76b9e827dd5316bfabee07a0880a5f3a \
+  bash backend/tests/start_mongodb.sh
+```
+
 Then (the `*_MONGODB_URI` and `APP_TEST_PYTHON` values are needed unless set on the environment):
 
 ```bash
@@ -189,27 +212,26 @@ BROWSER_MONGODB_URI='mongodb://127.0.0.1:27017/?replicaSet=phase3' \
 #   One suite only: node apps/mobile/e2e/run.js auth   (after a build)
 
 # Web browser suites (venv Python), one at a time. run_browser.py needs BROWSER_MONGODB_URI.
-for suite in gallery_theme portal_shell public_matrix run_browser; do
-  python web/tests/$suite.py || break
-done
+# The brackets keep `exit` from closing your shell; the first failure is the exit status.
+(for suite in gallery_theme portal_shell public_matrix run_browser; do
+  python web/tests/$suite.py || exit
+done)
 cd infra/media-worker && npm test     # Worker against in-memory R2 + cache
 ```
 
 Without `TEST_MONGODB_URI`, Phase 3 backend tests fail with "temporarily unavailable". The
 screens suite reports "N clean, M with findings", not "N passed".
 
-Last known results (step 2 branch, 23 December): backend 462 passed / 2 skipped and
-schemas current (28 collections), at `6a6b0dc`, with no backend change since; mobile e2e 1,530 checks
-at `8115517` — harness 18, finance 22, api-client 64,
-session-state 18, query 228, auth 173, screens 125 clean, kids 88, studio 70, studio-data 724
-(`test_reports/2026-11-18-enquiries-bookings-contacts.md`). Worker 25 (16 November on `main`).
+Last known results (PR #15, 23 December): backend 547 passed / 2 skipped, schemas current
+(28 collections); mobile e2e 1,535 checks: harness 18, finance 22, api-client 69, session-state 18,
+query 228, auth 173, screens 125 clean, kids 88, studio 70, studio-data 724; public
+matrix 1,437 rows (`test_reports/2026-12-23-public-surface-matrix.md`); the other web suites pass.
+Worker 25 (16 November on `main`).
 
 ### Open items, in priority order
 
-1. **Finish step 2: enquiries, bookings and contacts.** Tasks 1–12 are built, and the
-   final whole-branch review's five problems are fixed and re-reviewed, on branch
-   `claude/step2-tasks-3-11`. The owner's review and merge remain. See
-   `docs/development/workstream-2026-12-05-step2.md`.
+1. **Finish the release groundwork:** PR #15, the Railway switch, then the release rehearsal, as
+   listed at the top of this file.
 2. **Deploy the gallery media Worker** (`infra/media-worker`; steps in its README). Done: the
    `illuminatemygallery.com.au` zone is active on the owner's Cloudflare account; the Worker is
    configured for `media.illuminatemygallery.com.au`; the originals bucket's CORS origin is

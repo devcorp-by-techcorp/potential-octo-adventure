@@ -93,10 +93,10 @@ first limit it exceeds, so one blocked visitor cannot use up the email-wide
 limit and lock the owner out. An "IP" here means an IPv4 address, or the /64
 network of an IPv6 address, because one IPv6 connection normally controls a
 whole /64. An IPv4-mapped IPv6 address counts as its IPv4 address. Invitation
-acceptance, recovery and enquiry limits group addresses the same way. Someone
-using many addresses or networks can still reach 50 and block that email until
-the window ends. Attempts are counted before the password check, so parallel
-guesses are all counted. A correct password for an eligible account gives its
+acceptance, recovery and enquiry limits group addresses the same way. Ten
+different IPs, with five wrong passwords from each, are enough to reach 50 and
+block that email until the window ends. Attempts are counted before the password
+check, so parallel guesses are all counted. A correct password for an eligible account gives its
 own attempt back to all three counters (the refund applies to the current
 window, so if the window turns during the check it can take 1 off a counter in
 the new window); it does not reset earlier failures. Unknown and known emails

@@ -52,7 +52,7 @@ context. Its prototype services/assets must not become production entry points.
 
 | Setting | backend | web |
 | --- | --- | --- |
-| Repository | `devcorp-by-techcorp/studio-suite_v2` | same |
+| Repository | `devcorp-by-techcorp/potential-octo-adventure` | same |
 | Root Directory | `/backend` | `/` |
 | Preview config authority | Dashboard/API settings in `preview.json` | same |
 | Builder | Railpack, Python 3.11 | Dockerfile `web/Dockerfile` |
@@ -85,6 +85,10 @@ overwrite working values by importing the empty environment templates.
 | web | `API_UPSTREAM` | `http://${{backend.RAILWAY_PRIVATE_DOMAIN}}:${{backend.PORT}}` |
 | web | `VITE_BACKEND_URL` | Unset/empty for same-origin routing |
 
+Two more variables, `TRUSTED_PROXY_RANGES` (web) and `FORWARDED_ALLOW_IPS` (backend), give each
+visitor their own rate limit. Leave them unset until you have measured them: see
+[Proxy trust](#proxy-trust).
+
 Adjust the `backend` reference if the Railway service has another name. The API
 uses `python deploy_server.py` to bind one explicit dual-stack socket for IPv4
 health checks and IPv6/IPv4 private networking. The bare Uvicorn `--host ::`
@@ -102,8 +106,8 @@ Private document storage has an opt-in R2 adapter: leave
 `DOCUMENT_STORAGE_BACKEND=disabled` until its private bucket and credentials are
 configured. Local storage is rejected in production mode. Client recovery is
 an unregistered candidate and is outside this launch.
-Client invitation writes require a transaction-capable MongoDB replica set
-(or Atlas cluster); standalone MongoDB is unsupported. Configure Atlas network access for the backend's actual egress
+All staff writes and client invitations require a transaction-capable MongoDB
+replica set (or Atlas cluster); standalone MongoDB is unsupported. Configure Atlas network access for the backend's actual egress
 addresses, application read/write/index permissions, and production backups.
 
 ## Updating backend dependencies
@@ -118,9 +122,108 @@ uv pip compile --universal --python-version 3.11 --generate-hashes -c requiremen
 ```
 
 `--universal` keeps platform-specific packages, such as `colorama` on Windows, in the lock with
-environment markers. uv keeps the versions already locked; add `--upgrade` to the first command,
-or `--upgrade-package NAME`, to move them. Railway and CI install with plain
-`pip install -r`, which checks the hashes. CI also runs `pip-audit` on `requirements.txt`.
+environment markers. uv keeps the versions already locked. To move them, add `--upgrade` or
+`--upgrade-package NAME`: to the first command for production packages, and to the second for
+packages used only in development, such as `pytest`. Run the second command after every change to
+`requirements.txt`, because `-c requirements.txt` is what keeps the shared packages at the same
+versions. Dependabot's updates leave that option out, so run it on their branches too.
+
+Railway and CI install with plain `pip install -r`, which checks the hashes. The CI job
+`dependency audits` runs `pip-audit` on `requirements.txt`, and `pnpm audit` on the JavaScript
+packages.
+
+## Switching from studio-suite_v2
+
+This moves the two Railway services, `backend` and `web`, to this repository's code. It is written
+for the owner, working with an agent: the agent runs the commands, and you approve the steps marked
+**Owner**. Do the steps in order. Nobody has inspected the live database for this page, so each
+check below finds out; none of them assumes the answer.
+
+Do this first on a deployment that isn't used by customers, and only after the commit to deploy is
+on `main` with CI passing.
+
+### Prepare the database
+
+This repository expects two indexes on `bookings` that studio-suite_v2 didn't have:
+`scheduled_date_1__id_1` and `state_1_scheduled_date_1__id_1`. An index helps the database find
+records quickly. Before each backend deployment, Railway runs a check that stops the deployment if
+an expected index or collection is missing. The steps here deal with that beforehand.
+
+1. **Back up the database.** Use the backup feature of whoever hosts it, or `mongodump` if it has
+   none. Write down when the backup was made and how to restore it. Don't go on without one.
+2. **Check, without changing anything.** In `backend/` of **this** repository, at the commit to be
+   deployed, the agent runs:
+
+   ```bash
+   python initialize_database.py --check
+   ```
+
+   It needs the backend's own `MONGODB_URI` and `MONGODB_DB_NAME`, kept private. Don't run it in a
+   shell on the old deployment: that has the old code, which doesn't look for the new indexes.
+
+   The result names the `database`: confirm it is the right one. Then:
+
+   | Result | What to do |
+   | --- | --- |
+   | `"ready": true` | Nothing is missing. Skip to step 6. |
+   | Only `missing_indexes` or `missing_collections` are listed | Go to step 3. |
+   | Anything under `conflicts` | Stop. An index exists in a different form and needs a decision first. |
+   | `"ok": false` | Stop. The check couldn't run, usually because of the address, sign-in or network access. |
+
+3. **Owner: approve the database change.** The agent shows you the list from step 2. This needs its
+   own yes: approval to change Railway settings doesn't cover changing the database.
+4. **Make the change.** With that approval, the agent runs:
+
+   ```bash
+   python initialize_database.py --apply
+   ```
+
+   It creates what is missing. It never deletes or rewrites records or indexes. If it fails, stop
+   and find the cause: part of the change may have been made.
+5. **Check again** with `--check`. Go on only when it says `"ready": true`.
+
+### Change the services
+
+6. **Owner: approve the Railway changes.** Then set the source and start command. In the Railway
+   dashboard, changes wait for you to press **Deploy**: don't press it until step 7 is done. Write
+   down the old values first, so that you can go back. The agent must make sure that a change made
+   any other way doesn't deploy early.
+
+   | Setting | backend | web |
+   | --- | --- | --- |
+   | Repository | `devcorp-by-techcorp/potential-octo-adventure` | same |
+   | Branch | `main` | same |
+   | Root directory | `/backend` | `/` |
+   | Start command | `python deploy_server.py` | Empty: the Docker image starts itself |
+
+7. **Confirm these settings**, then deploy both services:
+
+   | Service | Setting | Value | If it is wrong |
+   | --- | --- | --- | --- |
+   | database | Type | A replica set or an Atlas cluster | Staff changes and invitations fail |
+   | backend | `MONGODB_URI`, `MONGODB_DB_NAME` | The database you checked above | The check before deployment fails |
+   | backend | `ENVIRONMENT` | `production` | **It still starts**, but sign-in cookies aren't protected |
+   | backend | `AUTH_ALLOWED_ORIGINS` | The exact `https://` address of the website | The backend won't start, or refuses sign-ins |
+   | backend | `CORS_ORIGINS` | The same address | No effect while the site and API share one address |
+   | backend | `PUBLIC_WEB_ORIGIN` | The same address | Empty: the app can't issue invitations. Not in `AUTH_ALLOWED_ORIGINS`: the backend won't start |
+   | backend | `PORT` | `8000` | The website can't reach the API |
+   | web | `API_UPSTREAM` | `http://${{backend.RAILWAY_PRIVATE_DOMAIN}}:${{backend.PORT}}` | The website can't reach the API |
+   | web | `VITE_BACKEND_URL` | Empty | The browser blocks calls to another API address |
+   | both | `TRUSTED_PROXY_RANGES` (web), `FORWARDED_ALLOW_IPS` (backend) | Not set yet | A malformed value stops the service from starting |
+
+   The pre-deploy command and health checks stay as listed in
+   [preview.json](../deploy/railway/preview.json).
+8. **Check the result** with steps 3 to 7 of [Launch](#launch), leaving out the staff account in
+   step 4 if you already have one. If it fails, put the old repository and settings back and
+   redeploy. The added indexes can stay: they don't affect the old code.
+
+### Measure the two proxy settings
+
+9. Only a running deployment can show the right values for `TRUSTED_PROXY_RANGES` and
+   `FORWARDED_ALLOW_IPS`. Until both are set, the site is safe but all visitors share one limit, so
+   one person's wrong passwords can block everyone's sign-in to that account for up to 15 minutes.
+   Follow [Proxy trust](#proxy-trust), including the test with two visitors, before real customers
+   use the site. **Owner:** setting these needs your approval too.
 
 ## Launch
 
@@ -202,7 +305,9 @@ domain, from at least two networks and again after a redeploy, and find it in th
 curl "https://YOUR-WEB-DOMAIN/api/health?measure=1"
 ```
 
-1. With both variables unset, the logged address is the web service's.
+1. With both variables unset, the logged address is the web service's. The web service can reach the
+   backend over IPv4 and IPv6: collect both kinds of address and list a range for each one you see.
+   A missed range leaves those visitors sharing a limit.
 2. Set `FORWARDED_ALLOW_IPS` to the web service's range only and leave `TRUSTED_PROXY_RANGES` unset.
    The logged address is now Railway's edge.
 
@@ -237,7 +342,9 @@ results here. Do not log auth bodies, cookies or CSRF headers; Caddy access logg
 
 For deliberately separate public API/web hosts, follow the same-site custom
 domain rules in the authentication guide and rebuild with the public
-`VITE_BACKEND_URL` Docker build argument. The default needs no public API domain.
+`VITE_BACKEND_URL` Docker build argument. Also add the API's address to `connect-src` in
+`web/Caddyfile`, or browsers will block every API call: see
+[Browser protections](#browser-protections-and-request-size). The default needs no public API domain.
 
 ## Authorization header
 

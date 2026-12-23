@@ -1,7 +1,10 @@
 # Workstream: step 2, Tasks 3–11 (opened 5 December 2026)
 
-This is the working document for the branch **`claude/step2-tasks-3-11`** and PR #14. The
-build continues **step 2: enquiries, bookings and contacts on real data**, from Task 3.
+> **Merged on 23 December 2026 as `589f0b4` (PR #14). This document is historical.** For the current
+> state and next steps, read [`HANDOFF.md`](../../HANDOFF.md) and [the app work plan](app-work-plan.md).
+
+This was the working document for the branch **`claude/step2-tasks-3-11`** and PR #14. The
+build continued **step 2: enquiries, bookings and contacts on real data**, from Task 3.
 
 Read these in order before any work:
 1. this file;
@@ -10,10 +13,10 @@ Read these in order before any work:
 4. `docs/development/workplan-2026-12-04.md` (the status review and later workstreams);
 5. `HANDOFF.md` (environment and working rules).
 
-**Status, 23 December 2026:** Tasks 3–12 are built on this branch. The results are in
+**Status, 23 December 2026:** Tasks 3–12 are built and merged. The results are in
 `test_reports/2026-11-18-enquiries-bookings-contacts.md`. The final whole-branch review
 ran and found five important problems; they are fixed on this branch, and an
-independent re-review confirmed the fixes. **Still open:** the owner's review and merge. Nothing on this branch is merged.
+independent re-review confirmed the fixes. The owner merged PR #14 on 23 December.
 
 ## Why a new branch
 
@@ -22,9 +25,9 @@ review in it. Its branch is closed for this work. Every reference to "PR #11" or
 `ccr-0e928c56-rva31i` in the build plan, the app plan or the 4 December workplan now means this
 branch and its PR.
 
-## Where `main` stands
+## Where `main` stood before the merge
 
-As of 22 December, `main` has not moved since this branch opened.
+As of 22 December. "This branch" is PR #14, which is now on `main`.
 
 | Item | State |
 | --- | --- |
@@ -37,7 +40,7 @@ As of 22 December, `main` has not moved since this branch opened.
 
 ## The work plan for this branch
 
-**Tasks 3–12 are done, and so are the final whole-branch review, its fixes and their re-review; the owner's review and merge are next.** The table is the plan as it was set on 5 December.
+**Tasks 3–12, the final whole-branch review, its fixes, their re-review and the merge are done.** The table is the plan as it was set on 5 December.
 
 Each task follows the build plan exactly: a fresh builder for each task; tests written first and
 seen failing; an independent review against the spec and the `_ds/apps/mobile` design before the
@@ -60,7 +63,7 @@ After Task 12:
 - post the consolidated trimmed list on the PR;
 - run the final whole-branch review on the most capable model available, and one fix wave,
   then a scoped re-review (all done);
-- the owner reviews and merges PR #14.
+- the owner reviews and merges PR #14 (merged 23 December).
 
 **Done means:** the step-1 leftovers in Task 12 are closed, and all six step-2 surfaces (public enquiry sheet, Inquiries, Bookings, Shoot
 Tracker, Contacts, Dashboard) run on real backend data on desktop web and at phone width; every
@@ -115,10 +118,10 @@ All four were built on 23 December. The results are in the test report, under "T
 
 ### Every app screen, by data source today
 
-Updated 22 December, for this branch. On `main`, only sign-in, sessions and route guards use the
-backend. On this branch the six step-2 screens do too.
+Updated 22 December for this branch, and true of `main` since the merge on 23 December: sign-in,
+sessions, route guards and the six step-2 screens use the backend.
 
-| Screen | Today, on this branch | Real data arrives in |
+| Screen | Today | Real data arrives in |
 | --- | --- | --- |
 | Public enquiry sheet (`EnquirySheet`, from `marketing.tsx`) | **Backend** | Done (Task 4) |
 | Studio: Inquiries | **Backend** | Done (Tasks 5–6) |
@@ -159,9 +162,9 @@ short:
 - No public availability endpoint; no booking resources in use.
 - No partners/suppliers collection; no finance, inbox, e-signature, Illuminate Kids or staff
   management services.
-- The web portal's `DELETE /api/studio/client-access/{id}` call is broken: the backend has no such
-  route, so that button does not remove access. Draft PR #15 removes the button. Recorded in
-  `app-work-plan.md`.
+- The web portal's `DELETE /api/studio/client-access/{id}` call was broken: the backend has no such
+  route, so that button did not remove access. PR #15 removes the button. "Client enquiry access",
+  on the same page, does revoke access.
 - Native has no reconnect handling (no NetInfo). Recorded in `app-work-plan.md`.
 - The Expo web build is not deployed anywhere; only proven locally and in CI.
 
@@ -190,7 +193,7 @@ short:
   ```
 
   If Docker Hub returns 429:
-  `docker pull mirror.gcr.io/library/mongo:7.0.16 && docker tag mirror.gcr.io/library/mongo:7.0.16 mongo:7.0.16`.
+  `MONGO_IMAGE=mirror.gcr.io/library/mongo:7.0.16@sha256:c630c59342c1493d50345136df2af14a76b9e827dd5316bfabee07a0880a5f3a bash backend/tests/start_mongodb.sh`.
 - Test settings (set on the environment, or export them):
   `TEST_MONGODB_URI` and `BROWSER_MONGODB_URI` = `mongodb://127.0.0.1:27017/?replicaSet=phase3`;
   `APP_TEST_PYTHON=backend/.venv/bin/python`.

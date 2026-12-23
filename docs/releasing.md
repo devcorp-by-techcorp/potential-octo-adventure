@@ -7,7 +7,7 @@ draft a release, but only if the tag:
 - is signed by a key listed in [`.github/allowed_signers`](../.github/allowed_signers) on `main`;
 - points to a commit on `main`;
 - matches the version files and has a section in [`CHANGELOG.md`](../CHANGELOG.md);
-- passes every CI check.
+- passes every CI check (a final tag skips the [dependency audits](#1-prepare-the-version)).
 
 You publish the draft yourself. Nothing here deploys anything.
 
@@ -133,6 +133,10 @@ one's **Enforcement status** to **Active**.
   - `production web image and routing`
   - `R0 standard-library infrastructure tests`
 
+  Leave out the fifth check, `dependency audits`, on purpose. It fails when a serious fault is
+  published in a package the project uses, which can happen on any day. If it were required, it
+  would block every pull request, including unrelated fixes. Check it yourself before tagging.
+
 **Ruleset 2: `release tags: create`** (New tag ruleset)
 
 - Bypass list: **Repository admin**, set to **Always allow**.
@@ -170,7 +174,13 @@ In a pull request:
   `## [1.0.0] - 2027-01-31`.
 
 Never put `-rc.1` in these files: the candidate and the final release share them. Merge the pull
-request and wait for CI on `main` to pass.
+request and wait for CI on `main` to pass, **including `dependency audits`**. GitHub doesn't enforce
+that one, so look for it. If it fails, update the package first.
+
+The audits also run on a candidate tag. They are skipped on a final tag, such as `v1.0.0`: otherwise
+a fault published after the candidate passed would use up the version number. So check again just
+before you tag the final release: open the latest CI run on `main` and re-run the
+`dependency audits` job, to get that day's result.
 
 ### 2. Tag a release candidate
 
@@ -322,6 +332,27 @@ Do not try to clean up by deleting tags or rewriting history.
 - Every action in the workflows is pinned to a full commit ID, with its version in a comment.
   Dependabot proposes updates each week. Before merging one, check that the commit is the one the
   version's tag points to in the action's own repository.
+- Dependabot doesn't update the Syft image in `release.yml`, the MongoDB image in
+  `backend/tests/start_mongodb.sh` and `scripts/cloud-env-setup.sh`, or `pip-audit` in `ci.yml`.
+  Update those by hand.
+- Some build inputs are **not pinned by hash**, listed below.
 - The signature shows who approved the code. The checksums and attestation show which files the
   workflow published for it, with the limit on the web files explained under
   [Verify a release](#verify-a-release). None of them shows that the code is free of faults.
+
+### Build inputs not pinned by hash
+
+The npm and Python packages, the actions, and the Node, Caddy, MongoDB and Syft images are all pinned
+by hash. These are not, so a later run can use different contents:
+
+| Input | Fixed by | Used for |
+| --- | --- | --- |
+| GitHub's runner images, with the tools on them (Git, Docker, `gh`, `jq`, `tar`, Python) | `ubuntu-24.04` or `ubuntu-latest` only | Every job, including the release files |
+| Node.js from `setup-node` | Major version, `22` | Checks, and building the release's web files |
+| Python from `setup-python` | `3.11` | Checks |
+| pnpm | Exact version, `10.34.3` | Checks, the release's web files and the web image |
+| `pip-audit` | Exact version, but not the packages it brings with it | The dependency audits |
+| Chromium and the Ubuntu packages it needs | Chromium by the Playwright version; the packages not at all | Browser tests |
+| Railway's builder (Railpack) and the Python it installs | `3.11`, in `backend/.python-version` | The backend that Railway runs |
+
+So building the same tag twice may not give identical web files.
