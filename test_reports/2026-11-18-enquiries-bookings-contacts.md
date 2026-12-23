@@ -10,7 +10,9 @@ step 1.
 Branch: `claude/step2-tasks-3-11` (PR #14). Tasks 1 and 2 merged earlier in PR #11. Nothing on this
 branch has been merged or deployed.
 
-**Still open in step 2:** the final whole-branch review.
+**The final whole-branch review has run.** It found five important problems, all fixed on this
+branch (see "The final review" below). Still open in step 2: an independent re-review of those
+fixes, then the owner's review and merge.
 
 ## Native verification: NOT RUN
 
@@ -39,7 +41,8 @@ Steps 1 and 2 also check that the phone's JavaScript engine supports the Melbour
 
 ## Verification commands and results
 
-All run at commit `049f83c`, the last code change of Task 12; only documents changed after it. The
+All run at commit `6a6b0dc`, the last code change of the final review's fixes; only documents
+changed after it. The
 database was MongoDB 7.0.16, a single-node replica set named `phase3`.
 
 | Check | Result |
@@ -49,7 +52,7 @@ database was MongoDB 7.0.16, a single-node replica set named `phase3`.
 | `export_database_schemas.py --check` | 28 collection schemas and index/source manifest are current |
 | `pnpm lint:web` | Passed, no findings |
 | `pnpm typecheck:mobile` | Passed, no errors |
-| The full mobile e2e command (`npm run e2e` in `apps/mobile`, which is what `pnpm e2e:mobile` runs) | Exit 0. 1,396 checks, none failing (table below) |
+| The full mobile e2e command (`npm run e2e` in `apps/mobile`, which is what `pnpm e2e:mobile` runs) | Exit 0. 1,511 checks, none failing (table below) |
 | `node scripts/check-design.mjs` | Token mirrors match; 25 runtime variables resolve |
 
 Notes on how they were run:
@@ -63,15 +66,15 @@ Notes on how they were run:
 | --- | --- |
 | `harness.js` (new) | 18 passed, 0 failed |
 | `finance.js` | 22 passed, 0 failed |
-| `api-client.js` | 46 passed, 0 failed |
+| `api-client.js` | 61 passed, 0 failed |
 | `session-state.js` | 18 passed, 0 failed |
-| `query.js` (new) | 209 passed, 0 failed |
-| `auth.js` | 139 passed, 0 failed |
+| `query.js` (new) | 228 passed, 0 failed |
+| `auth.js` | 157 passed, 0 failed |
 | `screens.js` | 125 clean, 0 with findings |
 | `kids.js` | 88 passed, 0 failed |
 | `studio.js` | 70 passed, 0 failed |
-| `studio-data.js` (new) | 661 passed, 0 failed |
-| Total | 1,396 checks (1,271 passed plus 125 clean screens), 0 failing |
+| `studio-data.js` (new) | 724 passed, 0 failed |
+| Total | 1,511 checks (1,386 passed plus 125 clean screens), 0 failing |
 
 **Not run here:** the web portal's browser suites (`web/tests/`), the production web image and the
 infrastructure tests. This branch changes no file in `web/`, `infra/` or the CI workflows,
@@ -117,8 +120,12 @@ each browser check ran at phone and desktop size. `query.js` checks run once, wi
      "isolation: after a portal switch the client never sees the enquiry, in any frame";
      "isolation: after a sign-out, a new staff sign-in shows no cached enquiry while the list is
      held", and the same after a portal switch
-   - Limit: the browser checks sign the same staff account back in. Two different staff accounts
-     are covered only by the `query.js` checks.
+   - `auth.js`, for text typed in Luma: "Luma: staff to client by sign-out, the box is empty and no
+     frame shows the last person's words or reply", the same by a portal switch, and "Luma: one staff
+     account to another, …"
+   - Limit: the test data has one staff account. The Luma check stands in for a second one by
+     changing the id in the sign-in reply. For cached studio data, two different staff accounts are
+     covered only by the `query.js` checks.
 4. **The network drops in the middle of a save** (`studio-data.js`):
    - "while a dropped save is pending, "Changes saved." never shows"
    - "a dropped save shows the retryable unavailable message as an alert"
@@ -126,6 +133,8 @@ each browser check ran at phone and desktop size. `query.js` checks run once, wi
    - "a dropped save never claims "Changes saved.""
    - "retrying once the studio answers saves the draft"
    - "a dropped booking save keeps the draft and never claims "saved""
+   - A save made with no network at all: "offline, a triage save shows the retryable message" and
+     "after reconnecting no triage write is sent", with the same pair for a stage move
 5. **A viewer in Los Angeles.**
    - `studio.js`, phone size only: "a Los Angeles viewer sends 14 June 2027 and preferred_date is
      stored as "2027-06-14"" (the date moves with the year the test runs)
@@ -172,11 +181,44 @@ changes" restores the saved note and status".
 
 Task 12 trimmed nothing and replaced no check: no existing check was removed or reworded.
 
+## The final review: five problems, all fixed
+
+The final whole-branch review found these after Task 12. Each fix has checks that failed before it
+and pass now.
+
+1. **The wrong client's booking could be cancelled.** On a wide screen with nothing chosen, the
+   detail pane followed the first row of the list. Cancelling a booking on the "Shoot" filter put
+   the next client's booking under the same button, and a second click cancelled that one too. A
+   colleague's edit could also swap the pane. Inquiries had the same fault. The pane now keeps the
+   record it showed until the user chooses another or changes the filter or search. Contacts did not
+   have the fault: a client opens there only on a click.
+2. **A save made offline hung, then was sent later by itself.** It now fails at once with the
+   retryable message, the draft stays, and nothing is sent without a click. Lists still refresh on
+   reconnect.
+3. **A request that was never answered trapped a visitor in the enquiry sheet.** Every request now
+   ends after 20 seconds with the retryable message. Such a write may still have reached the
+   backend, so each one was checked to be safe to send again. For the public enquiry, a retry gives
+   one enquiry, not two.
+4. **Text typed in Luma but not sent passed to the next person in the same tab.** The drawer now
+   closes and empties when the signed-in person changes.
+5. **Luma and Site Content said "No new inquiries waiting" while the count was unknown.** The
+   sentence is now left out until the count is known. A real 0 still says it.
+
+Smaller fixes in the same round: a bulk triage whose answer is lost refreshes the lists, and initials
+keep accented, Greek and Cyrillic letters ("Élodie Martin" is "ÉM").
+
 ## Replaced checks
 
 These existed on `main` and changed because the screens moved to real data. The list comes from
 comparing the check names on `main` (`56e7bad`) with this branch, and agrees with the task comments
-on PR #14. `kids.js`, `screens.js`, `finance.js` and `session-state.js` are unchanged.
+on PR #14. `finance.js` and `session-state.js` are unchanged. The checks in `kids.js` and
+`screens.js` are unchanged too; Task 12 changed only how those two suites wait.
+
+**`api-client.js`: replaced in the final review**
+
+| Check on `main` | Now |
+| --- | --- |
+| the signal is passed to fetch | fetch gets a signal, not yet aborted; aborting the caller's signal aborts the one fetch was given (the client now adds its own deadline, so it no longer passes the caller's signal itself) |
 
 **`studio.js`: rewritten against the backend**
 
@@ -222,7 +264,9 @@ run against the new screens.
 - Try again restores the session
 
 Some checks written during step 2 were also reworded before it finished. Those are in the PR #14
-task comments.
+task comments, except one replaced in the final review, in `studio-data.js`: "while reporting is
+unanswered, the Luma greeting uses the 0 wording" is now "while reporting is unanswered, the Luma
+greeting leaves the new inquiries out", with a matching check for Site Content.
 
 ## Backend changes in this step
 
@@ -250,8 +294,11 @@ PR #14. Task 12 added none. The consolidated list is to be posted on the PR.
   figures can be slightly older or newer.
 - **Native reconnect:** the phone app does not notice the network coming back (no NetInfo). It
   refreshes when it returns to the foreground.
-- **No request timeout:** the app waits for as long as a request hangs. On a phone, the booking
-  sheet's Close button stays blocked until that request ends.
+- **Requests end after 20 seconds.** The app then says the studio is temporarily unavailable. A
+  save given up this way may still have been stored; sending it again is safe. On a phone, the
+  booking sheet's Close button stays blocked until the request ends. A list that never answers is
+  tried three times, so its message can take a little over a minute.
+- **A session that expires during a save** loses that unsaved draft, as a tab switch or reload does.
 - **Sample names that remain:** the client's Home and profile pages still show a sample couple, and
   the staff "More" sheet shows the sample studio manager. Those pages belong to later steps.
 - **Web portal revoke button:** see the open items in `docs/development/app-work-plan.md`.

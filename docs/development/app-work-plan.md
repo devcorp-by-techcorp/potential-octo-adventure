@@ -38,7 +38,7 @@ keep running until the Expo app matches them, and are then retired.
 | Step | Scope | Status |
 | --- | --- | --- |
 | 1. Foundation | API client, hybrid sign-in, sessions that survive restarts, route guards, browser tests against a real backend | **Merged** in [PR #7](https://github.com/devcorp-by-techcorp/potential-octo-adventure/pull/7); the sign-out follow-up merged in PR #8. Native is not yet run on a device. |
-| 2. Enquiries, bookings and contacts | Public enquiry form, inquiry triage, bookings, shoot tracker, contacts and dashboard, all on endpoints that already exist | **Built, not merged.** Tasks 1–2 merged in PR #11. Tasks 3–12 are on branch `claude/step2-tasks-3-11` (PR #14): all six screens use the real backend, and the checks are in `test_reports/2026-11-18-enquiries-bookings-contacts.md`. Still to do: the final whole-branch review. Native is not yet run on a device. |
+| 2. Enquiries, bookings and contacts | Public enquiry form, inquiry triage, bookings, shoot tracker, contacts and dashboard, all on endpoints that already exist | **Built, not merged.** Tasks 1–2 merged in PR #11. Tasks 3–12 are on branch `claude/step2-tasks-3-11` (PR #14): all six screens use the real backend, and the checks are in `test_reports/2026-11-18-enquiries-bookings-contacts.md`. The final whole-branch review ran; the five problems it found are fixed. Still to do: a re-review of those fixes, then the owner's review and merge. Native is not yet run on a device. |
 | 3. Content, documents and client portal home | The backend partly supports these | Planned |
 | 4. New backend services | Inbox and e-signature, finance (invoices, expenses, GST/BAS, audit trail), Illuminate Kids, staff management | Planned |
 | 5. Galleries and prints | Depends on the media Worker being deployed | Planned |
@@ -68,7 +68,11 @@ Done since 16 November:
 - step 2 Tasks 3–12, on branch `claude/step2-tasks-3-11` (PR #14, not merged). The results are in
   `test_reports/2026-11-18-enquiries-bookings-contacts.md`.
 
-Next, on the same branch: the **final whole-branch review**, then the owner's review and merge. The work plan, known gaps and session requirements are
+- the final whole-branch review of step 2. It found five important problems, which are fixed on the
+  same branch and described in the same report.
+
+Next, on the same branch: an **independent re-review of those fixes**, then the owner's review and
+merge. The work plan, known gaps and session requirements are
 in `docs/development/workstream-2026-12-05-step2.md`; the wider review is in
 `docs/development/workplan-2026-12-04.md`. Each task gets an independent review before the next
 starts.
@@ -87,8 +91,8 @@ starts.
   task, is in the comments on PR #14 (Tasks 3–10). Tasks 1 and 2 trimmed nothing (comments on
   PR #11).
 - **Small known limits:**
-  - switching tabs or reloading drops unsaved triage notes and booking edits (moving between
-    enquiries keeps them);
+  - switching tabs, reloading, or a session that expires during a save drops unsaved triage notes
+    and booking edits (moving between enquiries keeps them);
   - a dashboard left open and idle past midnight in Melbourne shows yesterday's view until it
     refreshes;
   - "Observed at" on the Dashboard is the time of the reporting request only.

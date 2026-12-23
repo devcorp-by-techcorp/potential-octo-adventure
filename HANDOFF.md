@@ -6,7 +6,8 @@ session: paste it as the first message, or tell the session to read this file.
 
 State as of 23 December 2026: `main` at `56e7bad` (PRs #1–#13 merged or closed; CI green).
 Step 2 Tasks 1–2 merged with PR #11. Tasks 3–12 are built on branch `claude/step2-tasks-3-11`
-(PR #14, not merged); the final whole-branch review remains. Read
+(PR #14, not merged). The final whole-branch review ran and the five problems it found are fixed; a
+re-review of those fixes and the owner's review and merge remain. Read
 `docs/development/workstream-2026-12-05-step2.md` first (work plan, known gaps, session
 requirements), then `docs/development/workplan-2026-12-04.md`; both supersede the state notes
 below where they differ.
@@ -194,15 +195,16 @@ cd infra/media-worker && npm test     # Worker against in-memory R2 + cache
 Without `TEST_MONGODB_URI`, Phase 3 backend tests fail with "temporarily unavailable". The
 screens suite reports "N clean, M with findings", not "N passed".
 
-Last known results (step 2 branch, commit `049f83c`, 23 December): backend 462 passed / 2 skipped;
-schemas current (28 collections); mobile e2e 1,396 checks — harness 18, finance 22, api-client 46,
-session-state 18, query 209, auth 139, screens 125 clean, kids 88, studio 70, studio-data 661
+Last known results (step 2 branch, commit `6a6b0dc`, 23 December): backend 462 passed / 2 skipped;
+schemas current (28 collections); mobile e2e 1,511 checks — harness 18, finance 22, api-client 61,
+session-state 18, query 228, auth 157, screens 125 clean, kids 88, studio 70, studio-data 724
 (`test_reports/2026-11-18-enquiries-bookings-contacts.md`). Worker 25 (16 November on `main`).
 
 ### Open items, in priority order
 
-1. **Finish step 2: enquiries, bookings and contacts.** Tasks 1–12 are built. The final
-   whole-branch review remains, on branch `claude/step2-tasks-3-11`. See
+1. **Finish step 2: enquiries, bookings and contacts.** Tasks 1–12 are built, and the
+   final whole-branch review's five problems are fixed, on branch `claude/step2-tasks-3-11`. An
+   independent re-review of the fixes and the owner's merge remain. See
    `docs/development/workstream-2026-12-05-step2.md`.
 2. **Deploy the gallery media Worker** (`infra/media-worker`; steps in its README). Done: the
    `illuminatemygallery.com.au` zone is active on the owner's Cloudflare account; the Worker is
