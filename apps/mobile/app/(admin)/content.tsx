@@ -38,7 +38,7 @@ export default function SiteContent() {
   const [saved, setSaved] = React.useState<string | null>(null);
   const { identity, setIdentityField } = useStudio();
   const [identityFlash, setIdentityFlash] = React.useState<string | null>(null);
-  // The live new-enquiry count from reporting (0 wording until it has loaded); nothing else here changes.
+  // The live new-enquiry count from reporting (left out while it is unknown); nothing else here changes.
   const newInquiries = useKnownNewEnquiryCount();
   const twoCol = width >= 760;
   const frameCols = width < 560 ? 3 : 6;

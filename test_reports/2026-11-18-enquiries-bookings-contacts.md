@@ -11,8 +11,8 @@ Branch: `claude/step2-tasks-3-11` (PR #14). Tasks 1 and 2 merged earlier in PR #
 branch has been merged or deployed.
 
 **The final whole-branch review has run.** It found five important problems, all fixed on this
-branch (see "The final review" below). Still open in step 2: an independent re-review of those
-fixes, then the owner's review and merge.
+branch (see "The final review" below). An independent re-review confirmed the fixes. Still
+open in step 2: the owner's review and merge.
 
 ## Native verification: NOT RUN
 
@@ -42,8 +42,7 @@ Steps 1 and 2 also check that the phone's JavaScript engine supports the Melbour
 ## Verification commands and results
 
 All run at commit `6a6b0dc`, the last code change of the final review's fixes; only documents
-changed after it. The
-database was MongoDB 7.0.16, a single-node replica set named `phase3`.
+and one code comment changed after it. The database was MongoDB 7.0.16, a single-node replica set named `phase3`.
 
 | Check | Result |
 | --- | --- |
@@ -299,6 +298,11 @@ PR #14. Task 12 added none. The consolidated list is to be posted on the PR.
   booking sheet's Close button stays blocked until the request ends. A list that never answers is
   tried three times, so its message can take a little over a minute.
 - **A session that expires during a save** loses that unsaved draft, as a tab switch or reload does.
+- **Resizing or rotating across 760 px** (for example, a small tablet turned upright) reopens the
+  screen: unsaved triage notes and booking edits are lost and the open record closes. Resizing on
+  either side of 760 px keeps them.
+- **A cancelled booking can reappear in the wide Bookings pane** after switching to a filter with no
+  bookings and back. Its buttons still act on the client shown.
 - **Sample names that remain:** the client's Home and profile pages still show a sample couple, and
   the staff "More" sheet shows the sample studio manager. Those pages belong to later steps.
 - **Web portal revoke button:** see the open items in `docs/development/app-work-plan.md`.

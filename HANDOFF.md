@@ -6,8 +6,8 @@ session: paste it as the first message, or tell the session to read this file.
 
 State as of 23 December 2026: `main` at `56e7bad` (PRs #1–#13 merged or closed; CI green).
 Step 2 Tasks 1–2 merged with PR #11. Tasks 3–12 are built on branch `claude/step2-tasks-3-11`
-(PR #14, not merged). The final whole-branch review ran and the five problems it found are fixed; a
-re-review of those fixes and the owner's review and merge remain. Read
+(PR #14, not merged). The final whole-branch review ran and the five problems it found are fixed;
+an independent re-review confirmed the fixes. The owner's review and merge remain. Read
 `docs/development/workstream-2026-12-05-step2.md` first (work plan, known gaps, session
 requirements), then `docs/development/workplan-2026-12-04.md`; both supersede the state notes
 below where they differ.
@@ -203,8 +203,8 @@ session-state 18, query 228, auth 157, screens 125 clean, kids 88, studio 70, st
 ### Open items, in priority order
 
 1. **Finish step 2: enquiries, bookings and contacts.** Tasks 1–12 are built, and the
-   final whole-branch review's five problems are fixed, on branch `claude/step2-tasks-3-11`. An
-   independent re-review of the fixes and the owner's merge remain. See
+   final whole-branch review's five problems are fixed and re-reviewed, on branch
+   `claude/step2-tasks-3-11`. The owner's review and merge remain. See
    `docs/development/workstream-2026-12-05-step2.md`.
 2. **Deploy the gallery media Worker** (`infra/media-worker`; steps in its README). Done: the
    `illuminatemygallery.com.au` zone is active on the owner's Cloudflare account; the Worker is

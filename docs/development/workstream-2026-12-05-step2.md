@@ -12,8 +12,8 @@ Read these in order before any work:
 
 **Status, 23 December 2026:** Tasks 3–12 are built on this branch. The results are in
 `test_reports/2026-11-18-enquiries-bookings-contacts.md`. The final whole-branch review
-ran and found five important problems; they are fixed on this branch. **Still open:** an independent
-re-review of those fixes, then the owner's review and merge. Nothing on this branch is merged.
+ran and found five important problems; they are fixed on this branch, and an
+independent re-review confirmed the fixes. **Still open:** the owner's review and merge. Nothing on this branch is merged.
 
 ## Why a new branch
 
@@ -37,7 +37,7 @@ As of 22 December, `main` has not moved since this branch opened.
 
 ## The work plan for this branch
 
-**Tasks 3–12 are done, and so are the final whole-branch review and its fixes; the re-review of those fixes is next.** The table is the plan as it was set on 5 December.
+**Tasks 3–12 are done, and so are the final whole-branch review, its fixes and their re-review; the owner's review and merge are next.** The table is the plan as it was set on 5 December.
 
 Each task follows the build plan exactly: a fresh builder for each task; tests written first and
 seen failing; an independent review against the spec and the `_ds/apps/mobile` design before the
@@ -58,8 +58,8 @@ next task starts.
 
 After Task 12:
 - post the consolidated trimmed list on the PR;
-- run the final whole-branch review on the most capable model available, and one fix wave (both
-  done), then a scoped re-review;
+- run the final whole-branch review on the most capable model available, and one fix wave,
+  then a scoped re-review (all done);
 - the owner reviews and merges PR #14.
 
 **Done means:** the step-1 leftovers in Task 12 are closed, and all six step-2 surfaces (public enquiry sheet, Inquiries, Bookings, Shoot
