@@ -307,6 +307,9 @@ PR #14. Task 12 added none. The consolidated list is to be posted on the PR.
   either side of 760 px keeps them.
 - **A cancelled booking can reappear in the wide Bookings pane** after switching to a filter with no
   bookings and back. Its buttons still act on the client shown.
+- **Phone sign-in, rare:** if a request from an earlier session is refused at the moment a new
+  sign-in is being saved, the saved sign-in can be lost. The user stays signed in, but has to sign in
+  again after restarting the app. Found by reading the code, not reproduced.
 - **Sample names that remain:** the client's Home and profile pages still show a sample couple, and
   the staff "More" sheet shows the sample studio manager. Those pages belong to later steps.
 - **Web portal revoke button:** see the open items in `docs/development/app-work-plan.md`.
