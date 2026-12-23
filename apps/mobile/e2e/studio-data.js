@@ -1483,6 +1483,164 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
       }
     });
 
+    // ── Final review ──
+    // What returning to the tab after the 30 s freshness does: the stale lists are read again.
+    const refocusStale = (p) => p.evaluate(() => { const now = Date.now; Date.now = () => now() + 31000; window.dispatchEvent(new Event('visibilitychange')); });
+    const poll = async (p, test, ms = 10000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await test()) return true; await p.waitForTimeout(100); } return test(); };
+
+    if (sn === 'desktop') await section('Bookings pane stays on the shown booking', async () => {
+      // With nothing clicked the wide pane shows the first row. It must stay there until the user
+      // chooses another or changes the filter: a list that reorders or loses the row must not swap it.
+      const nameOf = (label) => label.split(', ')[1];
+      const paneCase = async (how, n, run) => {
+        const { c, p, e, go } = await fresh();
+        try {
+          await reset(backend);
+          const names = ['First Client', 'Second Client', 'Third Client', ...Array.from({ length: Math.max(0, n - 3) }, (_, i) => `More Client ${i + 1}`)];
+          const enquiries = names.slice(0, n).map((name, i) => ({ name, preferred_date: `2027-03-${String((i % 28) + 1).padStart(2, '0')}` }));
+          const seeded = await seed(backend, { enquiries, bookings: enquiries.map((x, i) => ({ enquiry: i, state: i === 2 ? 'planning' : 'shoot', scheduled_date: x.preferred_date })) });
+          const idOf = (name) => seeded.bookings[names.indexOf(name)].id;
+          await signInStaff(p, base);
+          await go('/bookings');
+          await waitBookingRows(p, (r) => r.length === Math.min(n, 25));
+          await locationBox(p).waitFor({ timeout: 10000 });
+          await run({ p, idOf, names });
+        } catch (err) {
+          res.push(`FAIL  [${sn}] bookings pane, ${how} ABORTED: ${String(err).split('\n').slice(0, 3).join(' | ').slice(0, 400)}`);
+        } finally {
+          ok(T(`bookings pane, ${how}: no runtime errors`), e.length === 0, e.slice(0, 3).join(' || '));
+          await c.close();
+        }
+      };
+
+      await paneCase('a stage move out of the filter', 3, async ({ p, idOf }) => {
+        await p.getByRole('tab', { name: 'Shoot', exact: true }).click();
+        const listed = (await waitBookingRows(p, (r) => r.length === 2)).map(nameOf);
+        const [shown, other] = listed;
+        await poll(p, async () => (await detailText(p)).includes(shown));
+        const sent = bookingPatches(p);
+        await action(p, 'Cancel booking').click();
+        await waitBookingRows(p, (r) => r.length === 1);
+        await p.waitForTimeout(1200); // fixed on purpose: proves the pane is NOT swapped
+        const t = await detailText(p);
+        ok(T('cancelling the shown booking on the "Shoot" filter keeps it in the pane'), t.includes(shown) && !t.includes(other), t.slice(0, 200));
+        ok(T('and shows "Booking moved to Cancelled."'), t.includes('Booking moved to Cancelled.'), t.slice(0, 600));
+        // The same button clicked again, if it is there, would cancel someone else's booking.
+        if (await action(p, 'Cancel booking').count()) { await action(p, 'Cancel booking').click(); await p.waitForTimeout(800); }
+        sent.stop();
+        const [a, z] = await Promise.all([shown, other].map((name) => staff('GET', `/api/studio/bookings/${idOf(name)}`)));
+        ok(T('a second click on "Cancel booking" cannot cancel the next client\'s booking'), a.state === 'cancelled' && z.state === 'shoot' && sent.sent.length === 1, `${shown}=${a.state} ${other}=${z.state} patches=${sent.sent.length}`);
+        await p.getByRole('tab', { name: 'Planning', exact: true }).click();
+        ok(T('changing the filter shows its first booking'), await poll(p, async () => (await detailText(p)).includes('Third Client')), (await detailText(p)).slice(0, 200));
+      });
+
+      await paneCase('a colleague\'s edit', 3, async ({ p, idOf }) => {
+        const [shown, , last] = (await bookingRowNames(p)).map(nameOf);
+        const held = await staff('GET', `/api/studio/bookings/${idOf(last)}`);
+        await staff('PATCH', `/api/studio/bookings/${idOf(last)}`, { expected_revision: held.revision, staff_note: 'Edited by a colleague' });
+        await refocusStale(p);
+        const now = (await waitBookingRows(p, (r) => nameOf(r[0]) === last)).map(nameOf);
+        await p.waitForTimeout(800); // fixed on purpose: proves the pane is NOT swapped
+        const t = await detailText(p);
+        ok(T('a colleague\'s edit reorders the list and the pane keeps the booking it showed'), now[0] === last && t.includes(shown) && !t.includes(last), `list=${now} pane=${t.slice(0, 120)}`);
+        // An unsaved edit still survives a filter change, as it did.
+        await locationBox(p).fill('Unsaved place');
+        await p.getByRole('tab', { name: 'Delivered', exact: true }).click();
+        await waitText(p, /No bookings match this filter\./);
+        ok(T('an unsaved edit survives a filter change'), (await detailText(p)).includes(shown) && (await locationBox(p).inputValue()) === 'Unsaved place');
+        // Narrower than the two panes, a booking nobody chose must not open as a sheet. (Crossing this
+        // width swaps the app's whole frame, which starts the screen afresh, as it always has.)
+        await action(p, 'Discard changes').click();
+        await p.setViewportSize({ width: 390, height: 844 });
+        await waitBookingRows(p, (r) => r.length > 0);
+        await p.waitForTimeout(500); // fixed on purpose: proves no sheet opens
+        ok(T('narrowing the window opens no sheet for a booking nobody chose'), (await detailPane(p).count()) === 0 && (await bookingRows(p).count()) === 3);
+      });
+
+      await paneCase('paging', 27, async ({ p }) => {
+        const shown = nameOf((await bookingRowNames(p))[0]);
+        await action(p, 'Next page').click();
+        await waitBookingRows(p, (r) => r.length === 2);
+        await p.waitForTimeout(500); // fixed on purpose: proves the pane is NOT swapped
+        ok(T('the next page keeps the shown booking in the pane'), (await detailText(p)).includes(shown), (await detailText(p)).slice(0, 120));
+      });
+
+      await paneCase('an ?id= link', 3, async ({ p, idOf }) => {
+        const last = nameOf((await bookingRowNames(p))[2]);
+        await openBookingById(p, idOf(last));
+        ok(T('an ?id= link shows its booking, not the first row'), (await detailText(p)).includes(last), (await detailText(p)).slice(0, 120));
+        const first = nameOf((await waitBookingRows(p, (r) => r.length === 3))[0]);
+        await bookingRows(p).first().click();
+        ok(T('and another booking then opens on a click'), await poll(p, async () => (await detailText(p)).includes(first)));
+      });
+    });
+
+    if (sn === 'desktop') await section('Inquiries pane stays on the shown enquiry', async () => {
+      const [ANN, BEA, CY] = ['pane.ann@example.test', 'pane.bea@example.test', 'pane.cy@example.test'];
+      const row = (p, name) => p.getByRole('button', { name: new RegExp(`^${name}, `) });
+      const shows = async (p, email) => (await bodyText(p)).includes(email); // only the pane shows an email
+      const paneCase = async (how, run, more = []) => {
+        const { c, p, e, go } = await fresh();
+        try {
+          await reset(backend);
+          const seeded = await seed(backend, { enquiries: [...more, { name: 'Pane Ann', email: ANN, preferred_date: '2027-05-01' }, { name: 'Pane Bea', email: BEA, preferred_date: '2027-05-02' }] });
+          await signInStaff(p, base);
+          await go('/inquiries');
+          await noteBox(p).waitFor({ timeout: 10000 });
+          await poll(p, () => shows(p, BEA));
+          await run({ p, bea: seeded.enquiries[more.length + 1].id });
+        } catch (err) {
+          res.push(`FAIL  [${sn}] inquiries pane, ${how} ABORTED: ${String(err).split('\n').slice(0, 3).join(' | ').slice(0, 400)}`);
+        } finally {
+          ok(T(`inquiries pane, ${how}: no runtime errors`), e.length === 0, e.slice(0, 3).join(' || '));
+          await c.close();
+        }
+      };
+
+      await paneCase('a new enquiry arrives', async ({ p, bea }) => {
+        const cy = (await seed(backend, { enquiries: [{ name: 'Pane Cy', email: CY, preferred_date: '2027-05-03' }] })).enquiries[0].id;
+        await refocusStale(p);
+        await row(p, 'Pane Cy').waitFor({ timeout: 10000 });
+        await p.waitForTimeout(800); // fixed on purpose: proves the pane is NOT swapped
+        ok(T('a newly arrived enquiry leads the list and the pane keeps the enquiry it showed'), (await shows(p, BEA)) && !(await shows(p, CY)), (await bodyText(p)).slice(0, 300));
+        await createBtn(p).click();
+        await openBtn(p).waitFor({ timeout: 10000 }).catch(() => {});
+        const [mine, theirs] = [await bookingsFor(bea), await bookingsFor(cy)];
+        ok(T('"Create planning booking" makes the booking for the enquiry that was shown'), mine.length === 1 && theirs.length === 0, `shown=${mine.length} new=${theirs.length}`);
+        // One column below 900, in the same frame down to 760, so the screen keeps its state.
+        await p.setViewportSize({ width: 800, height: 900 });
+        await p.waitForTimeout(500); // fixed on purpose: proves the enquiry does not take over the list
+        ok(T('narrowing the window shows the list, not an enquiry nobody chose'), (await row(p, 'Pane Ann').count()) === 1 && !(await shows(p, BEA)));
+        await p.setViewportSize({ width: w, height: h });
+        ok(T('widening it again shows the same enquiry'), await poll(p, () => shows(p, BEA)));
+      });
+
+      await paneCase('it leaves the filter', async ({ p }) => {
+        await p.getByRole('tab', { name: 'New', exact: true }).click();
+        await poll(p, () => shows(p, BEA));
+        await p.getByRole('button', { name: 'Select', exact: true }).click();
+        await p.getByRole('checkbox', { name: 'Select Pane Bea' }).click();
+        await p.getByRole('radio', { name: 'In review', exact: true }).click();
+        await p.getByRole('button', { name: 'Apply', exact: true }).click();
+        await p.getByTestId('bulk-results').waitFor({ timeout: 10000 });
+        await poll(p, async () => (await row(p, 'Pane Bea').count()) === 0);
+        await p.waitForTimeout(800); // fixed on purpose: proves the pane is NOT swapped
+        ok(T('an enquiry triaged out of the filter stays in the pane'), (await row(p, 'Pane Bea').count()) === 0 && (await shows(p, BEA)) && !(await shows(p, ANN)));
+        await p.getByRole('textbox', { name: 'Search enquiries' }).fill('Ann');
+        ok(T('a search shows its first enquiry'), await poll(p, () => shows(p, ANN)));
+        await p.getByRole('button', { name: 'Clear search' }).click();
+        await p.getByRole('tab', { name: 'In review', exact: true }).click();
+        ok(T('changing the filter shows its first enquiry'), await poll(p, () => shows(p, BEA)));
+      });
+
+      await paneCase('paging', async ({ p }) => {
+        await p.getByRole('button', { name: 'Next page' }).click();
+        await waitRows(p, 7);
+        await p.waitForTimeout(500); // fixed on purpose: proves the pane is NOT swapped
+        ok(T('the next page keeps the shown enquiry in the pane'), await shows(p, BEA));
+      }, INBOX);
+    });
+
     // ── Shoot Tracker (Task 8) ──
     // The phase ladder is driven by booking state: planning → Inquiry Received; confirmed and
     // preparation → Date Confirmed; shoot → Shoot Day; gallery_preparation → Curating Your Gallery;

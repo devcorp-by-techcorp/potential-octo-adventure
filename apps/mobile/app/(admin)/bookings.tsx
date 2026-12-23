@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams } from "expo-router";
 import { useTokens } from "~/theme/useTokens";
 import { useResponsive } from "~/hooks/useResponsive";
+import { useShownRow } from "~/hooks/useShownRow";
 import { Eyebrow, Display, Body, Card, Badge, Button } from "~/components/ui";
 import { Icon } from "~/components/Icon";
 import { BookingDetail, Alert, Loading, stageLabel, stageTone } from "~/components/BookingDetail";
@@ -56,11 +57,13 @@ export default function Bookings() {
   const setFilter = (s: BookingState | undefined) => setView({ state: s, cursor: undefined });
   const goFirst = () => setView((v) => ({ ...v, cursor: undefined }));
 
-  const activeId = chosen ?? (isWide ? rows[0]?.id ?? null : null);
+  // With nothing chosen, the wide pane shows the first row and keeps it until the filter changes.
+  const shown = useShownRow(state ?? "all", rows[0]?.id ?? null, isWide);
+  const activeId = chosen ?? shown;
 
   // Unsaved detail edits are never dropped silently: closing the sheet or opening another booking
-  // waits until they are saved or discarded. While edits are open the shown booking is pinned, so a
-  // filter or page change cannot swap it out from under them.
+  // waits until they are saved or discarded. While edits are open the shown booking counts as chosen,
+  // so a filter change cannot swap it out from under them.
   const [dirty, setDirty] = React.useState(false);
   const [leaveRefused, setLeaveRefused] = React.useState(false);
   React.useEffect(() => { if (!dirty) setLeaveRefused(false); else if (!chosen && activeId) setChosen(activeId); }, [dirty]);

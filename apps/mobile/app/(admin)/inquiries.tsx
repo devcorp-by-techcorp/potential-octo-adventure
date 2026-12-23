@@ -20,6 +20,7 @@ import { View, Text, ScrollView, Pressable, TextInput, ActivityIndicator } from 
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useTokens } from "~/theme/useTokens";
 import { useResponsive } from "~/hooks/useResponsive";
+import { useShownRow } from "~/hooks/useShownRow";
 import { Eyebrow, Display, Body, Card, Badge, Button } from "~/components/ui";
 import { Icon } from "~/components/Icon";
 import { KidsOverview } from "~/components/KidsOverview";
@@ -132,11 +133,13 @@ export default function Inquiries() {
     });
   };
 
-  const openId = chosen ?? (twoPanel ? rows[0]?.id ?? null : null);
+  // With nothing chosen, the wide pane shows the first row and keeps it until the filter or search changes.
+  const shown = useShownRow(`${status ?? "all"} ${query}`, rows[0]?.id ?? null, twoPanel);
+  const openId = chosen ?? shown;
 
   // Unsaved triage changes are never dropped silently: opening another enquiry or going back waits
-  // until they are saved or discarded. While they are open the shown enquiry is pinned, so a search,
-  // filter or refetched list cannot swap it out from under them.
+  // until they are saved or discarded. While they are open the shown enquiry counts as chosen, so a
+  // search or filter cannot swap it out from under them.
   const [dirty, setDirty] = React.useState(false);
   const [leaveRefused, setLeaveRefused] = React.useState(false);
   React.useEffect(() => { if (!dirty) setLeaveRefused(false); else if (!chosen && openId) setChosen(openId); }, [dirty]);
