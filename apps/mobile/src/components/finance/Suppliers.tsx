@@ -72,12 +72,12 @@ const Fact: React.FC<{ label: string; value: string }> = ({ label, value }) => {
   );
 };
 
-export const Suppliers: React.FC<{ onRecordExpense?: (name: string) => void; onAddPartner?: () => void; initialQuery?: string }> = ({ onRecordExpense, onAddPartner, initialQuery }) => {
+export const Suppliers: React.FC<{ onRecordExpense?: (name: string) => void; initialQuery?: string }> = ({ onRecordExpense, initialQuery }) => {
   const { theme, radius, space } = useTokens();
   const { width } = useResponsive();
   const { suppliers, upsertSupplier, toggleSupplierActive } = useStudio();
   const [query, setQuery] = React.useState(initialQuery ?? "");
-  // Arriving from the directory with a partner named: show that record.
+  // Arriving with a supplier named (the `q` route parameter): show that record.
   React.useEffect(() => { if (initialQuery) setQuery(initialQuery); }, [initialQuery]);
   const [draft, setDraft] = React.useState<Draft | null>(null);
   const [flash, setFlash] = React.useState<string | null>(null);
@@ -150,8 +150,8 @@ export const Suppliers: React.FC<{ onRecordExpense?: (name: string) => void; onA
           style={{ flexGrow: 1, flexBasis: 220, minHeight: 46, paddingHorizontal: 14, borderWidth: 1, borderColor: theme.border.default,
             borderRadius: radius.xs, backgroundColor: theme.surface.raised, color: theme.ink.primary, fontSize: 15 }}
         />
-        {/* New partners are added in the directory — one intake point for everyone the studio deals with. */}
-        <Button label="Add partner" onPress={() => (onAddPartner ? onAddPartner() : (setError(null), setDraft(emptyDraft())))} />
+        {/* Suppliers are added here, on the seeded register, until they move to the backend (step 4). */}
+        <Button label="Add partner" onPress={() => { setError(null); setDraft(emptyDraft()); }} />
       </View>
 
       {flash ? <Note>{flash}</Note> : null}

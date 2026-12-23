@@ -322,6 +322,80 @@ async def test_client_bearer_invalidated_by_reset_and_disable(client, client_acc
     assert (await client.get(CLIENT_SESSION, headers=bearer(token))).status_code == 401
 
 
+CHALLENGE = "www-authenticate"
+EXPIRED_STAFF = {"detail": auth.EXPIRED}
+EXPIRED_CLIENT = {"detail": "Your client session has expired. Please sign in again."}
+
+
+@pytest.mark.parametrize("scope", ["staff", "client"])
+async def test_bearer_401_carries_one_plain_challenge(client, client_account, scope):
+    """Every refused bearer gets the same bytes, so the header never says which check failed."""
+    if scope == "staff":
+        path, body, other = "/api/studio/home", EXPIRED_STAFF, client_issue
+        issue_token, sessions = issue, get_database().staff_sessions
+    else:
+        path, body, other = CLIENT_ENQUIRIES, EXPIRED_CLIENT, issue
+        issue_token, sessions = client_issue, get_database().client_sessions
+    expired, revoked = await issue_token(client), await issue_token(client)
+    past = auth.now() - timedelta(seconds=1)
+    await sessions.update_one({"_id": auth.digest(expired)}, {"$set": {"expires_at": past}})
+    await sessions.update_one({"_id": auth.digest(revoked)}, {"$set": {"revoked_at": past}})
+    refused = {
+        "expired": f"Bearer {expired}",
+        "revoked": f"Bearer {revoked}",
+        "unknown": "Bearer never-issued",
+        "other role": f"Bearer {await other(client)}",
+        "no token": "Bearer",
+        "empty token": "Bearer ",
+        "too long": "Bearer " + "x" * 129,
+        "lower case": "bearer never-issued",
+    }
+    for case, header in refused.items():
+        response = await client.get(path, headers={"Authorization": header})
+        assert response.status_code == 401, case
+        assert response.json() == body, case
+        assert response.headers.get_list(CHALLENGE) == ["Bearer"], case
+    # A bearer beside this role's cookie is refused the same way.
+    client.cookies["studio_session"] = client.cookies[client_auth.cookie_name()] = "never-issued"
+    both = await client.get(path, headers=bearer("never-issued"))
+    assert both.status_code == 401 and both.json() == body
+    assert both.headers.get_list(CHALLENGE) == ["Bearer"]
+
+
+async def test_bearer_success_and_other_refusals_carry_no_challenge(client, client_account):
+    token = await issue(client)
+    assert CHALLENGE not in (await client.get("/api/studio/home", headers=bearer(token))).headers
+    missing = await client.get(f"/api/studio/enquiries/{uuid4()}", headers=bearer(token))
+    assert missing.status_code == 404 and CHALLENGE not in missing.headers
+
+
+@pytest.mark.parametrize("path", ["/api/studio/home", CLIENT_ENQUIRIES])
+async def test_cookie_and_anonymous_401_carry_no_challenge(client, client_account, path):
+    anonymous = await client.get(path)
+    basic = await client.get(path, headers={"Authorization": "Basic abc"})
+    client.cookies["studio_session"] = client.cookies[client_auth.cookie_name()] = "never-issued"
+    cookie = await client.get(path)
+    for response in (anonymous, basic, cookie):
+        assert response.status_code == 401
+        assert CHALLENGE not in response.headers
+
+
+@pytest.mark.parametrize(
+    "path", ["/api/auth/login", TOKEN_PATH, "/api/auth/client/login", CLIENT_TOKEN_PATH]
+)
+async def test_failed_sign_in_carries_no_challenge(client, client_account, path):
+    # Even with a stale bearer header: the password failed, not the header.
+    for extra in ({}, bearer("never-issued")):
+        response = await client.post(
+            path,
+            headers={"Origin": ORIGIN, **extra},
+            json={"email": "nobody@example.test", "password": "incorrect"},
+        )
+        assert response.status_code == 401
+        assert response.json() == {"detail": auth.AUTH_ERROR}
+        assert CHALLENGE not in response.headers
+
+
 async def test_session_counts_and_revoke_others_span_transports(client, client_account):
     cases = [
         ("/api/auth/login", TOKEN_PATH, "/api/auth", EMAIL, PASSWORD),

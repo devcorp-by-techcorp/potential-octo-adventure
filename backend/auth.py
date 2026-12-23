@@ -221,8 +221,11 @@ def presented_credential(
     characters. Roles pass their own cookie name and refusal. The both-credentials
     refusal fires on any ``Authorization`` header, not only Bearer, when the role's
     cookie is present; this is fail-closed by design.
+
+    Notes on the request that a bearer was judged, for ``challenge_bearer``.
     """
     header = request.headers.get("authorization")
+    request.state.bearer_judged = (header or "").partition(" ")[0].lower() == "bearer"
     cookie_value = request.cookies.get(cookie, "")
     if header is not None and cookie_value:
         raise denied
@@ -236,6 +239,17 @@ def presented_credential(
     if not 1 <= len(token) <= MAX_CREDENTIAL_LENGTH:
         raise denied
     return token, transport
+
+
+def challenge_bearer(request: Request, response: Response) -> None:
+    """Add ``WWW-Authenticate: Bearer`` to a 401 answering a request judged on its bearer.
+
+    The only place that decides this. Cookie sessions and sign-in failures never get it: a
+    browser is not challenged, and sign-in routes do not call ``presented_credential``. The
+    value carries no error code, so it never says which check failed.
+    """
+    if response.status_code == 401 and getattr(request.state, "bearer_judged", False):
+        response.headers["WWW-Authenticate"] = "Bearer"
 
 
 def session_transport(session: dict) -> Transport:

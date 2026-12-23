@@ -54,7 +54,12 @@ It prompts for a staff password and a client password (12 or more characters, re
 `getpass`; never passed as arguments). It refuses to run when `ENVIRONMENT=production`, and uses
 only real paths: staff are provisioned as `staff.py` does, and the client is created by a public
 enquiry, a staff invitation and invitation acceptance. Defaults are `staff@example.test` and
-`client@example.test`; override with `--staff-email` and `--client-email`. Re-running is safe.
+`client@example.test`; override with `--staff-email` and `--client-email`.
+
+Re-running finishes whatever an earlier run left undone and prints what it created and what was
+already there. It never changes an existing password, so type the ones you used before if
+something is still missing. A complete seed is left exactly as it is. The seed refuses a client
+address whose account it didn't create and that has no enquiry.
 
 ## 4. The app
 
@@ -84,6 +89,28 @@ platform secure store.
 2. Kill the app and relaunch: it is still signed in.
 3. Sign out: it returns to marketing.
 4. Sign in as the client: it lands on the client portal.
+
+Then the step-2 checks (enquiries, bookings and contacts):
+
+5. **An enquiry from the phone.** Signed out, on the marketing page, tap "Begin an enquiry". The
+   calendar starts from today's date in Melbourne, even if the phone is set to another time zone.
+   Pick a date, fill in the details, tick the consent box and send. The receipt shows an `IS-…`
+   reference.
+6. **Triage.** Sign in as staff and open that enquiry in Inquiries. "Received" shows the correct
+   time in Melbourne. Change the status, add a note and tap "Save changes": "Changes saved."
+   appears, and both are still there after leaving the screen and coming back.
+7. **A booking state move.** On the same enquiry, tap "Create planning booking", then "Open
+   booking". Tap "Confirm booking": the studio's refusal message shows and the booking stays in
+   Planning (this is expected until the confirmation checks exist). Cancel the booking, then reopen
+   it to planning. The Shoot Tracker shows the same stage.
+8. **The cache is cleared after sign-out.** Sign out, then sign in as the client. No enquiry,
+   booking or contact from the studio appears, even for a moment. Sign in as staff again: the lists
+   load afresh.
+9. **Known limit, not a fault.** Turn on aeroplane mode, then turn it off. The app does not refresh
+   by itself; it refreshes when you leave it and come back.
+
+Record the results in `test_reports/2026-11-18-enquiries-bookings-contacts.md`. The step-1 report
+also has a check for a damaged saved sign-in (`test_reports/2026-11-15-app-foundation.md`).
 
 ## Tests
 

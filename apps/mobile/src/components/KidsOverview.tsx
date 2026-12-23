@@ -4,13 +4,15 @@
  * these carry operational Kids data across — but never a child's details and
  * never Kids finance. The reverse does not apply: the Kids workspace shows no
  * Illuminate Studios data.
+ *
+ * The figures are seeded until the Kids backend exists, and every surface says so (step 2, Task 10).
  */
 import React from "react";
 import { View, Text, Pressable } from "react-native";
 import { useRouter } from "expo-router";
 import { useTokens } from "~/theme/useTokens";
 import { useResponsive } from "~/hooks/useResponsive";
-import { Eyebrow, Display, Card } from "~/components/ui";
+import { Eyebrow, Display, Body, Card } from "~/components/ui";
 import { useKids } from "~/state/kids";
 import { dayOf, monShort } from "~/data/seed";
 import { KIDS_PHASES, inqState, orgStats, dateLong } from "~/data/kids";
@@ -92,11 +94,14 @@ export function KidsOverview({ kind }: { kind: Kind }) {
 
   return (
     <View style={{ gap: 12 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-        <Eyebrow>{TITLES[kind]}</Eyebrow>
-        <Pressable onPress={() => go({ seg: SEG[kind] })} accessibilityRole="link" accessibilityLabel="Open the Illuminate Kids workspace" style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 4 }}>
-          <Text style={label9(theme.brand.gold)}>Open Kids →</Text>
-        </Pressable>
+      <View>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+          <Eyebrow>{TITLES[kind]}</Eyebrow>
+          <Pressable onPress={() => go({ seg: SEG[kind] })} accessibilityRole="link" accessibilityLabel="Open the Illuminate Kids workspace" style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 4 }}>
+            <Text style={label9(theme.brand.gold)}>Open Kids →</Text>
+          </Pressable>
+        </View>
+        <Body muted size={12}>Sample data until Illuminate Kids is connected.</Body>
       </View>
       {body}
     </View>
