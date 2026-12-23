@@ -34,6 +34,9 @@ format. Nothing has been released yet.
   and then fails.
 - Removed a "Revoke this accepted access" button that did not work. Revoke access from the
   "Client enquiry access" panel on the same page.
+- Website controls that were too small to tap reliably now have a tap area of at least 44 × 44
+  pixels: the studio name in the header, the enquiry form's consent checkbox, two buttons in the
+  Luma chat, and the text links on the sign-in and invitation pages.
 
 ### Security
 
