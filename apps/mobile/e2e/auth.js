@@ -1,6 +1,7 @@
 // Auth: the web build against a real backend (started by run.js). Needs APP_BASE_URL and APP_BACKEND_URL.
 // Task 10 adds the 401 while a studio screen is open, and cache isolation between sign-ins. The final
-// review adds Luma: nothing of one person's conversation reaches the next.
+// review adds Luma: nothing of one person's conversation reaches the next; and a late 401 meant for
+// an earlier session, which must not end the current one.
 const { chromium } = require('playwright');
 const { reset, seed } = require('./fixtures');
 const { watch, quiet } = require('./waits');
@@ -32,9 +33,9 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
       await pg.getByLabel('Email').fill(email); await pg.getByLabel('Password').fill(password);
       await Promise.all([pg.waitForResponse((r) => LOGIN_URL.test(r.url())), pg.getByText(/^Enter .* portal$/i).click()]); await quiet(pg);
     };
-    const signOut = async (pg) => {
+    const signOut = async (pg, except) => {
       if (!(await pg.getByText('Sign out').first().isVisible().catch(() => false))) await pg.getByRole('button', { name: /^More/ }).click().catch(() => {});
-      await pg.getByText('Sign out').first().click(); await settle(pg, '/marketing');
+      await pg.getByText('Sign out').first().click(); await settle(pg, '/marketing', except);
     };
     const expireSessions = async () => { const r = await fetch(backend + '/__test/expire-sessions', { method: 'POST' }); if (!r.ok) throw new Error('expire-sessions ' + r.status); };
     try {
@@ -320,12 +321,12 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
       // In-app navigation, with no page load: a reload would empty the cache by itself.
       const go = (pg, p) => pg.evaluate((x) => { history.pushState(null, '', x); window.dispatchEvent(new PopStateEvent('popstate')); }, p);
       const openMore = async (pg) => { const more = pg.getByRole('button', { name: /^More/ }); if (await more.isVisible().catch(() => false)) await more.click(); };
-      const signInHere = async (pg, role, email, home) => {
+      const signInHere = async (pg, role, email, home, except) => {
         await pg.getByLabel('Email').waitFor();
         await pg.getByText(role === 'staff' ? /^studio$/i : /^client$/i).first().click();
         await pg.getByLabel('Email').fill(email); await pg.getByLabel('Password').fill(PASSWORD);
         await pg.getByText(new RegExp(`^Enter ${role === 'staff' ? 'studio' : 'client'} portal$`, 'i')).click();
-        return settle(pg, home);
+        return settle(pg, home, except);
       };
       const listed = (pg, name) => pg.getByRole('button', { name: new RegExp(`^${name}, `) }).first().waitFor({ timeout: 10000 }).then(() => true, () => false);
 
@@ -347,6 +348,56 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
         const t = await text(pg);
         ok(T('a session that expires on /inquiries lands on /sign-in, without a reload'), landed === '/sign-in' && (await pg.evaluate(() => window.__noReload === true)), landed);
         ok(T('and says "Your session has expired. Please sign in again."'), t.includes('Your session has expired. Please sign in again.') && !t.includes('Open During Expiry'), t.slice(0, 200));
+        await ctx.close(); }
+
+      // A read sent under one session is refused (401) only after someone else has signed in. The new
+      // session must not end, nor lose its unsaved work.
+      for (const next of ['client', 'staff']) { const { ctx, pg } = await fresh();
+        const who = next === 'client' ? 'the client' : 'another staff member';
+        const HELD = /\/api\/studio\/enquiries\?.*status=archived/, NOTE = 'Not saved yet';
+        await reset(backend);
+        await seed(backend, { enquiries: [{ name: 'Open Across Sessions', preferred_date: '2027-06-14' }] });
+        await signIn(pg, 'staff', STAFF); await settle(pg, '/dashboard');
+        await go(pg, '/inquiries'); await listed(pg, 'Open Across Sessions'); await quiet(pg);
+        await pg.evaluate(() => { window.__noReload = true; });
+        let release; const gate = new Promise((r) => { release = r; });
+        let old = null, sentAt = 0;
+        await pg.route(HELD, async (route) => {
+          if (old) return route.continue();
+          old = route.request(); sentAt = Date.now(); await gate;
+          await route.fulfill({ status: 401, contentType: 'application/json', body: '{"detail":"The last session ended"}' }).catch(() => {});
+        });
+        await pg.getByRole('tab', { name: 'Archived', exact: true }).click();
+        for (let i = 0; i < 50 && !old; i++) await pg.waitForTimeout(100);
+        await signOut(pg, HELD); await go(pg, '/sign-in');
+        // The backend has one staff fixture, so the second one's identity is renamed on its way back.
+        if (next === 'staff') await pg.route(LOGIN_URL, async (route) => { const r = await route.fetch(); const body = await r.json(); await route.fulfill({ response: r, json: { ...body, identity: { ...body.identity, id: 'other-staff', name: 'Other Staff' } } }); });
+        const home = next === 'client' ? '/home' : '/dashboard';
+        const landed = await signInHere(pg, next, next === 'client' ? CLIENT : STAFF, home, HELD);
+        let here = home;
+        const note = pg.getByLabel('Private studio note');
+        if (next === 'staff') {
+          here = '/inquiries'; await go(pg, here); await listed(pg, 'Open Across Sessions');
+          await pg.getByRole('button', { name: /^Open Across Sessions, / }).first().click();
+          await note.waitFor(); await note.fill(NOTE);
+        }
+        // Not yet ended by the client's own 20 s limit, or the 401 would prove nothing.
+        const waiting = !!old && old.failure() === null && landed === home;
+        const answered = pg.waitForEvent('requestfinished', { predicate: (r) => r === old, timeout: 5000 }).then(() => true, () => false);
+        release();
+        const got = await answered, heldMs = Date.now() - sentAt;
+        ok(T(`late 401: the read held from the last session reaches the app as a 401 after ${who} signed in, before the 20 s limit`), waiting && got && (await old.response())?.status() === 401 && heldMs < 19000, `waiting=${waiting} got=${got} ms=${heldMs} ${landed}`);
+        await pg.waitForTimeout(700); // fixed on purpose: proves the new session is not ended
+        const stayed = (await path(pg)) === here;
+        ok(T(`late 401: ${who} stays signed in`), stayed && !(await text(pg)).includes('The last session ended'), `${await path(pg)} ${(await text(pg)).slice(0, 120)}`);
+        if (next === 'staff') {
+          ok(T('late 401: and keeps the unsaved note'), (await note.count()) === 1 && (await note.inputValue()) === NOTE);
+          // The new session's own 401 still ends it.
+          await expireSessions();
+          await pg.evaluate(() => { const now = Date.now; Date.now = () => now() + 31000; window.dispatchEvent(new Event('visibilitychange')); });
+          ok(T("late 401: the new session's own 401 still signs it out"), stayed && (await settle(pg, '/sign-in')) === '/sign-in' && /session has expired|sign in/i.test(await text(pg)), await path(pg));
+        }
+        ok(T(`late 401: ${who}, the page was never reloaded`), await pg.evaluate(() => window.__noReload === true));
         await ctx.close(); }
 
       // Luma belongs to one person: when the signed-in identity changes, what the last person typed

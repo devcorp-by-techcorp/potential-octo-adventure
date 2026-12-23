@@ -64,6 +64,20 @@ const hdr = (c, k) => { const h = c.init.headers || {}; const key = Object.keys(
     ok('after resetUnauthorized a new 401 calls it again', t.unauthCount() === 2, String(t.unauthCount()));
   }
   {
+    // Held from before the reset (a sign-in, sign-out or restore), answered after it.
+    let answer; const held = new Promise((r) => { answer = r; });
+    const t = make('cookie', (url) => (url.endsWith('/held') ? held : json(401, { detail: 'expired' })));
+    const old = t.api.request('GET', '/held').then(() => 'resolved', (e) => e);
+    t.api.resetUnauthorized();
+    answer(json(401, { detail: 'the last session ended' }));
+    const err = await old;
+    ok('a 401 for a request sent before resetUnauthorized still rejects as unauthorized', err instanceof ApiError && err.kind === 'unauthorized' && err.message === 'the last session ended', String(err));
+    ok('but does not call onUnauthorized: it is not about the current session', t.unauthCount() === 0, String(t.unauthCount()));
+    const before = t.unauthCount();
+    await Promise.all([1, 2].map(() => t.api.request('GET', '/x').catch(() => {})));
+    ok("and leaves the guard unarmed: the current session's own 401s call it exactly once", t.unauthCount() - before === 1, String(t.unauthCount() - before));
+  }
+  {
     const t = make('cookie', () => json(204, undefined));
     ok('204 resolves undefined', (await t.api.request('POST', '/x', {})) === undefined);
   }

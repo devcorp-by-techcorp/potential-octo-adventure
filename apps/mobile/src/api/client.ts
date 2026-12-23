@@ -45,6 +45,11 @@ export interface RequestOptions {
 
 export interface ApiClient {
   request<T>(method: "GET" | "POST" | "PATCH", path: string, body?: unknown, options?: RequestOptions): Promise<T>;
+  /**
+   * Marks a new session: called once a sign-in, sign-out or restore has settled who is signed in, just
+   * before the app learns of it. It clears the one-shot guard on onUnauthorized, and a 401 for a
+   * request sent before the call no longer calls onUnauthorized.
+   */
   resetUnauthorized(): void;
 }
 
@@ -54,6 +59,10 @@ export interface ApiClientDeps {
   fetch: typeof fetch;
   getToken(): string | null;
   getCsrf(): string | null;
+  /**
+   * The current session was refused (401). Called at most once until resetUnauthorized, and never for
+   * a request sent before it: that 401 is about an earlier session, and only rejects the request.
+   */
   onUnauthorized(message: string): void;
   /** How long one request may take, its body included; REQUEST_TIMEOUT_MS unless given. */
   timeoutMs?: number;
@@ -68,6 +77,8 @@ export const REQUEST_TIMEOUT_MS = 20_000;
 
 export function createApiClient(deps: ApiClientDeps): ApiClient {
   let unauthorizedFired = false;
+  /** How many times resetUnauthorized has been called; a request belongs to the count it started under. */
+  let sessionCount = 0;
 
   /**
    * The exchange, ended early by the deadline or by the caller's own signal. The race ends it even
@@ -96,6 +107,7 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
   }
 
   async function exchange<T>(method: "GET" | "POST" | "PATCH", path: string, body: unknown, options: RequestOptions | undefined, signal: AbortSignal): Promise<T> {
+    const sentUnder = sessionCount;
     const headers: Record<string, string> = { Accept: "application/json" };
     const init: RequestInit = { method, headers, signal };
     if (body !== undefined) {
@@ -131,7 +143,7 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
       if (signal.aborted) throw new ApiError(0, "unavailable", "Could not reach the server");
       const kind = kindFor(response.status);
       const message = detail || `Request failed (${response.status})`;
-      if (kind === "unauthorized" && !options?.skipUnauthorized && !unauthorizedFired) {
+      if (kind === "unauthorized" && !options?.skipUnauthorized && sentUnder === sessionCount && !unauthorizedFired) {
         unauthorizedFired = true;
         deps.onUnauthorized(message);
       }
@@ -152,6 +164,7 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
     request,
     resetUnauthorized() {
       unauthorizedFired = false;
+      sessionCount += 1;
     },
   };
 }
