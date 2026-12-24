@@ -12,7 +12,8 @@ format. Nothing has been released yet.
   Its enquiries reach the studio inbox marked `Illuminate Kids`.
 - Illuminate Kids has its own Luma assistant on the website, separate from the studio's.
 - Luma no longer discusses prices. Its instructions contain none, and a reply that mentions money
-  is rejected before the visitor sees it.
+  is rejected before the visitor sees it. The Kids assistant also never says whether a school or
+  club earns anything from photo day.
 - The studio's contact address is `enquiries@illuminatestudios.com.au` on the website, in Luma's
   answers and in the app.
 - Studio web portal: a shared enquiry inbox with private notes, planning bookings created from

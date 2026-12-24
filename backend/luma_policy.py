@@ -4,7 +4,7 @@ import re
 import unicodedata
 
 IMAGE_LANGUAGE = re.compile(
-    r"\b(retouch\w*|edit(?:s|ed|ing)?|enhanc\w*|adjust\w*|correct\w*|"
+    r"\b(retouch\w*|photo-?shop\w*|edit(?:s|ed|ing)?|enhanc\w*|adjust\w*|correct\w*|"
     r"alter\w*|polish\w*|airbrush\w*|reshap\w*|filter\w*|soften\w*|"
     r"manipulat\w*|touch[ -]?ups?|post[ -]?production|skin smoothing|smooth skin|"
     r"body shaping|remov\w* (?:imperfections|blemishes)|"
@@ -17,6 +17,13 @@ PRICE_LANGUAGE = re.compile(
     r"\b(?:aud|dollars?|pric(?:e|es|ed|ey|ing)|cost(?:s|ing)?|fees?|"
     r"quot(?:e|es|ed|ing|ations?)|discounts?|deposits?|retainers?|budgets?|"
     r"expensive|cheap\w*|afford\w*)\b",
+    re.I,
+)
+# Illuminate Kids also never discusses what an organisation earns, or work done on photos after
+# the shoot. Kept apart because the studio's Luma rightly talks about editorial commissions.
+KIDS_LANGUAGE = re.compile(
+    r"%|\b(?:commissions?|fundrais\w*|rebates?|profits?|revenue|percent(?:age)?s?|"
+    r"(?:photo|image|picture)s? process\w*|process\w* (?:\w+ )?(?:photo|image|picture)s?)\b",
     re.I,
 )
 CONFIRMATION = re.compile(
@@ -44,9 +51,11 @@ UNPERFORMED_ACTION = re.compile(
 )
 
 
-def validate_reply(text: str, state: str) -> bool:
+def validate_reply(text: str, state: str, surface: str = "studio") -> bool:
     text = unicodedata.normalize("NFKC", text).replace("’", "'").replace("—", "-")
     if not text.strip() or IMAGE_LANGUAGE.search(text) or PRICE_LANGUAGE.search(text):
+        return False
+    if surface == "kids" and KIDS_LANGUAGE.search(text):
         return False
     if state != "confirmed" and CONFIRMATION.search(text):
         return False
@@ -57,7 +66,13 @@ def validate_reply(text: str, state: str) -> bool:
     return True
 
 
-def safe_reply(state: str) -> str:
+def safe_reply(state: str, surface: str = "studio") -> str:
+    if surface == "kids":
+        return (
+            "That is one for the Illuminate Kids team to answer personally. Please use the "
+            "enquiry form or email enquiries@illuminatekids.com.au. I can explain how photo day, "
+            "consent and registration work."
+        )
     if state == "awaiting_studio_confirmation":
         return (
             "Your tentative enquiry is with the studio, pending confirmation. "

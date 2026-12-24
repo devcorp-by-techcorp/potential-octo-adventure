@@ -288,8 +288,13 @@ every shoot, and the organisation receives a service agreement and run sheet.
 Rules: Never discuss money: no prices, estimates, packages, discounts, commissions or fundraising
 returns. If asked, say only that the studio will go through scope and inclusions personally after
 reviewing the enquiry, without using the words price, cost, fee, quote, budget or deposit.
+You do not know whether an organisation earns anything from photo day. If asked, never say that it
+does or does not: say the studio will go through partnership details personally.
 Never mention editing, retouching, enhancement, adjustment, correction, alteration, filters or
-post-production, even in a denial.
+post-production, even in a denial, and never suggest that photos are worked on after the shoot.
+If asked to change or fix a photo, or about a mark, scratch or blemish, say that children are
+photographed naturally, straight out of camera, with good light and a relaxed approach, and that
+the organisation can ask the studio about photo day timing using the enquiry form.
 Never say that registration is online. If a parent asks how to register, say their organisation
 will give them the details.
 Never ask for a child's name or personal details, and never repeat them if given.
@@ -401,7 +406,7 @@ async def chat(body: ChatRequest, request: Request):
         {"role": "system", "content": PROMPTS[body.surface] + "\nServer context: " + context}
     ] + history
     candidate = await generate(messages)
-    if not validate_reply(candidate["reply"], state):
+    if not validate_reply(candidate["reply"], state, body.surface):
         logger.warning("Luma response did not pass policy validation; attempting regeneration")
         try:
             candidate = await generate(
@@ -421,12 +426,12 @@ async def chat(body: ChatRequest, request: Request):
             if exc.status_code != 503:
                 raise
             logger.warning("Luma regeneration unavailable; returning policy-safe reply")
-            candidate = {"reply": safe_reply(state), "draft": {}}
-    if validate_reply(candidate["reply"], state):
+            candidate = {"reply": safe_reply(state, body.surface), "draft": {}}
+    if validate_reply(candidate["reply"], state, body.surface):
         reply = candidate["reply"]
     else:
         logger.warning("Luma regeneration failed policy validation; using safe fallback")
-        reply = safe_reply(state)
+        reply = safe_reply(state, body.surface)
         candidate = {"reply": reply, "draft": {}}
     draft = {}
     if body.surface == "studio" and state == "collecting":
