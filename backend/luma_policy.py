@@ -8,7 +8,9 @@ IMAGE_LANGUAGE = re.compile(
     r"alter\w*|polish\w*|airbrush\w*|reshap\w*|filter\w*|soften\w*|"
     r"manipulat\w*|touch[ -]?ups?|post[ -]?production|skin smoothing|smooth skin|"
     r"body shaping|remov\w* (?:imperfections|blemishes)|"
-    r"mak\w* (?:you|someone) look different|modified after capture)\b",
+    r"mak\w* (?:you|someone) look different|"
+    r"(?:chang|improv)\w* (?:(?:to|in|your|the|their|any|how) )*(?:appearance|you look)|"
+    r"modified after capture)\b",
     re.I,
 )
 # Luma never discusses money, on any surface. The studio does that itself.

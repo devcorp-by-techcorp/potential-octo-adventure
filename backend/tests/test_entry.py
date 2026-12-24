@@ -254,6 +254,34 @@ async def test_luma_retries_transient_provider_error_once(client, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("recovers", [True, False])
+@pytest.mark.parametrize("content", [None, "", "not json", "[]"])
+async def test_luma_recovers_from_an_unusable_provider_reply(
+    client, monkeypatch, content, recovers
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    get_settings.cache_clear()
+    original = httpx.AsyncClient
+    responses = []
+
+    def respond(request):
+        responses.append(request)
+        good = json.dumps({"reply": "Consent comes first."})
+        text = good if recovers and len(responses) == 2 else content
+        return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
+
+    monkeypatch.setattr(
+        entry.httpx, "AsyncClient",
+        lambda **kwargs: original(transport=httpx.MockTransport(respond), **kwargs),
+    )
+    result = await client.post("/api/luma/chat", json={"message": "Hello", "surface": "kids"})
+    assert result.status_code == 200
+    assert len(responses) == 2
+    expected = "Consent comes first." if recovers else safe_reply("collecting", "kids")
+    assert result.json()["reply"] == expected
+
+
+@pytest.mark.asyncio
 async def test_luma_auth_error_does_not_retry_or_expose_provider_details(client, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     get_settings.cache_clear()
@@ -493,6 +521,10 @@ def test_kids_luma_policy_keeps_ordinary_answers():
     # The studio's own collections include editorial commissions.
     assert validate_reply("Signature suits editorial commissions.", "collecting")
     assert not validate_reply("We never photoshop anyone.", "collecting")
+    assert not validate_reply(
+        "They do not discuss any changes to appearance after the session.", "collecting"
+    )
+    assert validate_reply("We capture your natural appearance.", "collecting")
 
 
 async def test_kids_luma_falls_back_to_its_own_reply(client, monkeypatch):
