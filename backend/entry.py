@@ -345,7 +345,12 @@ async def generate(messages):
                     await asyncio.sleep(0.5)
                     continue
                 logger.warning("Luma provider timed out after retry")
-            except (httpx.RequestError, ValueError, KeyError, IndexError, TypeError) as exc:
+            except (ValueError, KeyError, IndexError, TypeError) as exc:
+                # The provider answered, but declined or sent no usable reply. An empty reply
+                # never passes validation, so the caller tries again, then uses the safe reply.
+                logger.warning("Luma provider sent an unusable reply: %s", type(exc).__name__)
+                return {"reply": "", "draft": {}}
+            except httpx.RequestError as exc:
                 logger.warning("Luma provider request failed: %s", type(exc).__name__)
             break
 
