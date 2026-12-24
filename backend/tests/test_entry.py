@@ -472,6 +472,43 @@ def test_no_assistant_is_told_a_price():
         assert not re.search(r"\$|\bAUD\b|\d,\d{3}", prompt)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The organisation does not receive any commission from photo sales.",
+        "Your club can use photo day for fundraising.",
+        "Schools receive 10% back.",
+        "The studio manages all photo processes after the shoot.",
+    ],
+)
+def test_kids_luma_rejects_earnings_and_photo_processing(text):
+    assert not validate_reply(text, "collecting", "kids")
+
+
+def test_kids_luma_policy_keeps_ordinary_answers():
+    assert validate_reply(safe_reply("collecting", "kids"), "collecting", "kids")
+    assert validate_reply(
+        "After photo day families get a private gallery.", "collecting", "kids"
+    )
+    # The studio's own collections include editorial commissions.
+    assert validate_reply("Signature suits editorial commissions.", "collecting")
+    assert not validate_reply("We never photoshop anyone.", "collecting")
+
+
+async def test_kids_luma_falls_back_to_its_own_reply(client, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    get_settings.cache_clear()
+
+    async def generate(messages):
+        return {"reply": "Your school does not receive a commission.", "draft": {}}
+
+    monkeypatch.setattr(entry, "generate", generate)
+    response = await client.post(
+        "/api/luma/chat", json={"message": "Do we earn a commission?", "surface": "kids"}
+    )
+    assert response.json()["reply"] == safe_reply("collecting", "kids")
+
+
 @pytest.mark.asyncio
 async def test_kids_luma_is_a_separate_assistant(client, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
