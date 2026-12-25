@@ -14,6 +14,8 @@ format. Nothing has been released yet.
 - Luma no longer discusses prices. Its instructions contain none, and a reply that mentions money
   is rejected before the visitor sees it. The Kids assistant also never says whether a school or
   club earns anything from photo day.
+- Asked to photoshop or change a photo, the studio's Luma describes how people are photographed and
+  never says what is not done to a photo.
 - Luma tries again when the AI provider sends an unusable reply, then gives a standard answer,
   instead of telling the visitor it is unavailable.
 - The studio's contact address is `enquiries@illuminatestudios.com.au` on the website, in Luma's
