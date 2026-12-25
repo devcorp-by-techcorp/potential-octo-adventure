@@ -8,7 +8,7 @@ IMAGE_LANGUAGE = re.compile(
     r"alter\w*|polish\w*|airbrush\w*|reshap\w*|filter\w*|soften\w*|"
     r"manipulat\w*|touch[ -]?ups?|post[ -]?production|skin smoothing|smooth skin|"
     r"body shaping|remov\w* (?:imperfections|blemishes)|"
-    r"mak\w* (?:you|someone) look different|"
+    r"mak\w* (?:\w+ ){1,3}look different|"
     r"(?:chang|improv)\w* (?:(?:to|in|your|the|their|any|how) )*"
     r"(?:appearance|you look|skin|face|body|features)|"
     r"modified after capture)\b",

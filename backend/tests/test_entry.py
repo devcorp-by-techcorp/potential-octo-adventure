@@ -527,6 +527,7 @@ def test_kids_luma_policy_keeps_ordinary_answers():
     assert not validate_reply(
         "Flattering images without any changes to your skin.", "collecting"
     )
+    assert not validate_reply("We avoid making a client look different.", "collecting")
     assert validate_reply("We capture your natural appearance.", "collecting")
     assert validate_reply("You can change your preferred date.", "collecting")
 
