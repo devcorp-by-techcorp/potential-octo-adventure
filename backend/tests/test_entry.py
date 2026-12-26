@@ -524,7 +524,12 @@ def test_kids_luma_policy_keeps_ordinary_answers():
     assert not validate_reply(
         "They do not discuss any changes to appearance after the session.", "collecting"
     )
+    assert not validate_reply(
+        "Flattering images without any changes to your skin.", "collecting"
+    )
+    assert not validate_reply("We avoid making a client look different.", "collecting")
     assert validate_reply("We capture your natural appearance.", "collecting")
+    assert validate_reply("You can change your preferred date.", "collecting")
 
 
 async def test_kids_luma_falls_back_to_its_own_reply(client, monkeypatch):
