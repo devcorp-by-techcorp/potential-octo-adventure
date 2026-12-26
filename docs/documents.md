@@ -22,7 +22,7 @@ Local files use exclusive creation, restricted permissions and no-follow reads. 
 
 For R2, set `DOCUMENT_STORAGE_BACKEND=r2` and the existing server-only `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `R2_BUCKET_ORIGINALS`. The account ID must be a 32-character hexadecimal ID. Use a private bucket with public bucket/website access disabled and appropriately scoped credentials. The adapter connects to `https://{account_id}.r2.cloudflarestorage.com`, region `auto`, and uses S3 conditional object creation. It does not set public ACLs or return presigned or public URLs. Bucket access configuration requires operator verification before live use.
 
-`python-multipart==0.0.32` and `boto3==1.43.108` are pinned runtime dependencies. Existing framework dependencies are unchanged. R2 provider tests use botocore Stubber and establish adapter parameters/retry behavior; they do not establish successful Cloudflare integration. Live R2 verification requires unavailable isolated credentials and a verified private bucket.
+`python-multipart` and `boto3` are runtime dependencies, pinned in `backend/requirements.in`. Existing framework dependencies are unchanged. R2 provider tests use botocore Stubber and establish adapter parameters/retry behavior; they do not establish successful Cloudflare integration. Live R2 verification requires unavailable isolated credentials and a verified private bucket.
 
 ## Contracts and persistence
 
