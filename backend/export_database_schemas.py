@@ -451,7 +451,9 @@ SCHEMAS = {
             "created_at": D,
             "updated_at": D,
             "history": array(EVENT),
-        }
+            "registration_checks": INTEGER,
+        },
+        ("registration_checks",),
     ),
     "kids_registrations": record(
         {

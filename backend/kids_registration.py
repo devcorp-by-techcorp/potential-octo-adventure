@@ -217,9 +217,15 @@ def public_registration(item):
 
 
 async def open_organisation(database, code, session=None):
-    item = await database.kids_organisations.find_one(
-        {"code": normalize_code(code), "registration_open": True}, session=session
-    )
+    query = {"code": normalize_code(code), "registration_open": True}
+    if session:
+        # Counting the registration here makes it conflict with staff closing the organisation
+        # or removing a class at the same moment, so one of the two starts again.
+        item = await database.kids_organisations.find_one_and_update(
+            query, {"$inc": {"registration_checks": 1}}, session=session
+        )
+    else:
+        item = await database.kids_organisations.find_one(query)
     if not item:
         raise HTTPException(404, NOT_OPEN)
     return item
