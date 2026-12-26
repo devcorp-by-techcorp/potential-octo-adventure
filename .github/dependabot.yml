@@ -32,7 +32,7 @@ updates:
       python:
         update-types: [minor, patch]
     # The app's tests use the npm package and these tests the Python one, with one shared browser
-    # download, so update the two together by hand.
+    # download, so update the two together by hand. This also stops security updates for it.
     ignore:
       - dependency-name: "playwright"
 
@@ -46,9 +46,9 @@ updates:
       javascript:
         update-types: [minor, patch]
     # An Expo SDK fixes the versions of these packages, so they move together in an SDK upgrade.
-    # Patch updates still arrive, and security updates are not affected. The rules cannot tell the
-    # app from the website, so minor and major updates of the website's own React are held back too:
-    # make those by hand.
+    # Patch updates still arrive, and security updates are not affected, except for playwright, which
+    # is ignored entirely. The rules cannot tell the app from the website, so minor and major updates
+    # of the website's own React are held back too: make those by hand.
     ignore:
       # Must match the Python version: see the backend entry above.
       - dependency-name: "playwright"

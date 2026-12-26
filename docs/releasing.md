@@ -179,8 +179,10 @@ that one, so look for it. If it fails, update the package first.
 
 The audits also run on a candidate tag. They are skipped on a final tag, such as `v1.0.0`: otherwise
 a fault published after the candidate passed would use up the version number. So check again just
-before you tag the final release: open the latest CI run on `main` and re-run the
-`dependency audits` job, to get that day's result.
+before you tag the final release, on **the candidate's commit**: `main` may have moved on, and its
+latest run can then pass or fail for different packages. Run `git rev-parse "v1.0.0-rc.1^{commit}"`
+to find the commit, open the CI run for that commit on `main`, and re-run its `dependency audits`
+job to get that day's result.
 
 ### 2. Tag a release candidate
 
