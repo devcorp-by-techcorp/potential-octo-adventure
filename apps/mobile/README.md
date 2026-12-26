@@ -112,8 +112,9 @@ Rules the code enforces:
   parent ticking it.
 - **Permanent unique number** (`IK-NNNNNN`) per child, shown on the parent account, the
   organisation roster and the studio workspace.
-- **Tentative enquiries.** A public enquiry is a tentative request; the studio moves it
-  only through allowed transitions, each appended to an audit trail. No pricing, holds
+- **Tentative enquiries.** The enquiry form sends a real enquiry (`src/api/kidsEnquiry.ts`), which
+  staff see in the main Inquiries list. The Kids workspace still shows sample enquiries; there
+  the studio moves a request only through allowed transitions, each appended to an audit trail. No pricing, holds
   or reply-time promises on public Kids surfaces.
 - **Separation.** The main studio pages show Kids operations (company-wide view) but no
   child details and no Kids finance; the Kids workspace shows no studio data, and Kids

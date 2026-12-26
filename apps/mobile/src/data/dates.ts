@@ -90,3 +90,12 @@ export function daysBetween(fromIso: string, toIso: string): number {
   };
   return serial(toIso) - serial(fromIso);
 }
+
+/** A typed day/month/year date (`"14/6/2027"`, also with `-`, `.` or spaces) → `"2027-06-14"`, or null if there is no such day. */
+export function parseTypedDate(text: string): string | null {
+  const m = /^(\d{1,2})[/.\-\s]+(\d{1,2})[/.\-\s]+(\d{4})$/.exec(text.trim());
+  if (!m) return null;
+  const [d, mo, y] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const days = mo === 2 ? (isLeap(y) ? 29 : 28) : [4, 6, 9, 11].includes(mo) ? 30 : 31;
+  return mo >= 1 && mo <= 12 && d >= 1 && d <= days ? `${y}-${pad2(mo)}-${pad2(d)}` : null;
+}

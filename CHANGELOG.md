@@ -22,6 +22,8 @@ format. Nothing has been released yet.
   answers and in the app.
 - Luma in the app is the real assistant for visitors, clients and Illuminate Kids, in place of set
   replies. It can open the enquiry form with what the person has already said.
+- The app's Illuminate Kids enquiry form now sends the enquiry to the studio. Before, it thanked the
+  sender but kept the details on their device.
 - Luma greets signed-in clients by first name and visitors by the time of day. The app no longer
   greets every client as a fictional couple.
 - Studio web portal: a shared enquiry inbox with private notes, planning bookings created from

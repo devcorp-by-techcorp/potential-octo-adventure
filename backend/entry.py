@@ -30,7 +30,8 @@ from notifications import notify_studio
 router = APIRouter(prefix="/api")
 logger = logging.getLogger("studio-suite.luma")
 
-# "Illuminate Kids" comes only from the website's Kids page. Luma never suggests it (clean_draft).
+# "Illuminate Kids" comes only from the Kids enquiry forms (website and app).
+# Luma never suggests it (clean_draft).
 EventType = Literal[
     "Wedding", "Editorial", "Family", "Portrait", "Brand / Commercial", "Other", "Illuminate Kids"
 ]

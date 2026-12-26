@@ -89,7 +89,7 @@ the studio supplies images cleared for it.
 Its form sends an ordinary enquiry to `POST /api/bookings` with the session type
 `Illuminate Kids`. The organisation is saved as the venue. Its type, the approximate number of
 children, other dates and notes are saved in the message, so staff see them in the same inbox and
-email alert. The form asks people not to include children's names. The home page form and Luma
+email alert. The app's Kids form sends the same enquiry. Both ask people not to include children's names. The home page form and Luma
 never offer this session type.
 
 Parent registration, consent records and the organisation area are not on the website: the page
