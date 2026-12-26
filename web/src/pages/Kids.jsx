@@ -87,7 +87,8 @@ export default function Kids() {
           <article className="kids-card gold">
             <p className="kids-pill">For parents and guardians</p>
             <h2>Register your child</h2>
-            <p>Your organisation will let you know when registrations open and give you the details to register your child and choose what you consent to.</p>
+            <p>Your organisation will let you know when registrations open and give you a linking code. Enter it to register your child and choose what you consent to.</p>
+            <a className="kids-button" href="/app/kids/register">Register your child</a>
           </article>
         </section>
         <section className="kids-container kids-section" aria-labelledby="kids-who">

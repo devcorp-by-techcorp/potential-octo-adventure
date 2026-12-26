@@ -52,11 +52,12 @@ with (
     expect(page.get_by_role("heading", level=1)).to_contain_text("School and club photos")
     expect(page).to_have_title("Illuminate Kids — School and club photography")
 
-    # Parents are told who will contact them. No button suggests that they can register here.
+    # Parents are told who gives them a code. The form is in the app, which Vite does not serve.
     parents = page.locator(".kids-card.gold")
     expect(parents).to_contain_text("Your organisation will let you know when registrations open")
-    expect(parents.get_by_role("button")).to_have_count(0)
-    expect(parents.get_by_role("link")).to_have_count(0)
+    expect(parents.get_by_role("link", name="Register your child", exact=True)).to_have_attribute(
+        "href", "/app/kids/register"
+    )
 
     # The Kids assistant answers for itself, hands over to the form, and gives focus back.
     chat = page.get_by_role("button", name="Chat with Luma", exact=True)

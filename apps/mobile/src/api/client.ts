@@ -46,7 +46,7 @@ export interface RequestOptions {
 }
 
 export interface ApiClient {
-  request<T>(method: "GET" | "POST" | "PATCH", path: string, body?: unknown, options?: RequestOptions): Promise<T>;
+  request<T>(method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown, options?: RequestOptions): Promise<T>;
   /** The address and sign-in headers of a file, for the platform's own downloader (saveFile). */
   file(path: string): { url: string; headers: Record<string, string> };
   /**
@@ -89,7 +89,7 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
    * where a runtime does not stop a body read on abort. AbortSignal.any and AbortSignal.timeout are
    * not used: React Native 0.74 may lack them.
    */
-  async function request<T>(method: "GET" | "POST" | "PATCH", path: string, body?: unknown, options?: RequestOptions): Promise<T> {
+  async function request<T>(method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown, options?: RequestOptions): Promise<T> {
     const caller = options?.signal;
     if (caller?.aborted) throw new ApiError(0, "unavailable", "Could not reach the server");
     const controller = new AbortController();
@@ -110,7 +110,7 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
     }
   }
 
-  async function exchange<T>(method: "GET" | "POST" | "PATCH", path: string, body: unknown, options: RequestOptions | undefined, signal: AbortSignal): Promise<T> {
+  async function exchange<T>(method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", path: string, body: unknown, options: RequestOptions | undefined, signal: AbortSignal): Promise<T> {
     const sentUnder = sessionCount;
     const headers: Record<string, string> = { Accept: "application/json" };
     const init: RequestInit = { method, headers, signal };

@@ -41,6 +41,8 @@ from db import (  # noqa: E402
 from documents import router as documents_router  # noqa: E402
 from enquiry_operations import router as operations_router  # noqa: E402
 from entry import router as entry_router  # noqa: E402
+from kids_registration import public_router as kids_public_router  # noqa: E402
+from kids_registration import staff_router as kids_staff_router  # noqa: E402
 from public_content import router as content_router  # noqa: E402
 from studio_contacts import router as contacts_router  # noqa: E402
 from studio_enquiries import router as enquiries_router  # noqa: E402
@@ -101,12 +103,19 @@ def create_app() -> FastAPI:
             return JSONResponse({"detail": "Please check your sign-in details."}, status_code=422)
         if request.url.path.startswith(("/api/studio/", "/api/client/")):
             return JSONResponse({"detail": "Please check the enquiry input."}, status_code=422)
+        if request.url.path.startswith("/api/kids/"):
+            # Never echo a family's details.
+            return JSONResponse(
+                {"detail": "Please check the registration details."}, status_code=422
+            )
         return await request_validation_exception_handler(request, exc)
 
     @app.middleware("http")
     async def private_responses(request, call_next):
         response = await call_next(request)
-        if request.url.path.startswith(("/api/auth/", "/api/studio/", "/api/client/")):
+        if request.url.path.startswith(
+            ("/api/auth/", "/api/studio/", "/api/client/", "/api/kids/")
+        ):
             response.headers["Cache-Control"] = "no-store"
         challenge_bearer(request, response)
         return response
@@ -146,6 +155,8 @@ def create_app() -> FastAPI:
     app.include_router(operations_router)
     app.include_router(contacts_router)
     app.include_router(documents_router)
+    app.include_router(kids_public_router)
+    app.include_router(kids_staff_router)
     _configure_cors(app)
     return app
 

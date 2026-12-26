@@ -1,0 +1,71 @@
+/**
+ * Illuminate Kids registration (backend/kids_registration.py). Parents need only the linking code
+ * their organisation gave them; staff add organisations, open registrations and read the results.
+ */
+import { ApiError } from "~/api/client";
+import type { ApiClient } from "~/api/client";
+import { RATE_LIMITED_MESSAGE } from "~/api/publicEnquiry";
+import type { Consent, ConsentKey, GroupKind } from "~/data/kids";
+
+export interface OrgGroup { id: string; name: string; kind: GroupKind; lead: string; lead_role: string; }
+export type GroupDetails = Omit<OrgGroup, "id">;
+
+/** What a linking code shows a parent. */
+export interface OpenOrganisation { name: string; type: string; code: string; groups: OrgGroup[]; }
+
+export interface RegisteredChild {
+  uid: string; group_id: string; first: string; last: string; year: string; consent: Record<ConsentKey, boolean>;
+}
+export interface RegistrationReceipt { id: string; siblings_linked: boolean; children: RegisteredChild[]; }
+
+export interface RegistrationBody {
+  request_id: string;
+  code: string;
+  guardian: { name: string; email: string; phone: string };
+  second_guardian: { name: string; email: string } | null;
+  children: { group_id: string; first: string; last: string; year: string; consent: Consent }[];
+  link_siblings: boolean;
+  previous_id: string | null;
+  attested: true;
+}
+
+export const findOrganisation = (api: ApiClient, code: string) =>
+  api.request<OpenOrganisation>("POST", "/api/kids/registrations/code", { code });
+export const submitRegistration = (api: ApiClient, body: RegistrationBody) =>
+  api.request<RegistrationReceipt>("POST", "/api/kids/registrations", body);
+
+// ── Staff ─────────────────────────────────────────────────────────────────
+const STAFF = "/api/studio/kids/organisations";
+
+export interface OrganisationDetails { name: string; type: string; contact_name: string; contact_role: string; }
+export interface Organisation extends OrganisationDetails {
+  id: string; code: string; registration_open: boolean; groups: OrgGroup[]; revision: number; registered: number;
+}
+export interface StaffRegistration extends RegistrationReceipt {
+  guardian: { name: string; email: string; phone: string };
+  second_guardian: { name: string; email: string } | null;
+  created_at: string;
+}
+export interface RegistrationPage { items: StaffRegistration[]; next_cursor: string | null; }
+
+export const listOrganisations = (api: ApiClient) => api.request<{ items: Organisation[] }>("GET", STAFF);
+export const createOrganisation = (api: ApiClient, id: string, details: OrganisationDetails) =>
+  api.request<Organisation>("POST", STAFF, { id, ...details });
+export const setRegistrationOpen = (api: ApiClient, org: Organisation, open: boolean) =>
+  api.request<Organisation>("PATCH", `${STAFF}/${org.id}`, { expected_revision: org.revision, registration_open: open });
+/** Adds the group, or replaces the one with this id. */
+export const saveGroup = (api: ApiClient, orgId: string, groupId: string, group: GroupDetails) =>
+  api.request<Organisation>("PUT", `${STAFF}/${orgId}/groups/${groupId}`, group);
+export const removeGroup = (api: ApiClient, orgId: string, groupId: string) =>
+  api.request<Organisation>("DELETE", `${STAFF}/${orgId}/groups/${groupId}`);
+export const listRegistrations = (api: ApiClient, orgId: string, after?: string) =>
+  api.request<RegistrationPage>("GET", `${STAFF}/${orgId}/registrations${after ? `?after=${encodeURIComponent(after)}` : ""}`);
+
+/** The backend's own words where it explains itself; never a raw status. */
+export function kidsErrorMessage(error: unknown, unavailable: string): string {
+  if (!(error instanceof ApiError)) return unavailable;
+  if (error.kind === "rate_limited") return RATE_LIMITED_MESSAGE;
+  if (error.kind === "unauthorized") return "Your session has ended. Sign in again.";
+  if (["not_found", "conflict", "invalid"].includes(error.kind) && !/^Request failed/.test(error.message)) return error.message;
+  return unavailable;
+}

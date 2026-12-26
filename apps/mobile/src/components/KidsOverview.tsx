@@ -69,7 +69,7 @@ export function KidsOverview({ kind }: { kind: Kind }) {
     body = (
       <Card style={{ overflow: "hidden" }}>
         {upcoming.map((b, i) => (
-          <Row key={b.id} first={i === 0} title={orgName(b.orgId)} meta={`${db.shoots[b.orgId]?.label ?? ""} · ${dateLong(b.iso)} · ${b.status}`} onPress={() => go({ seg: "orgs", org: b.orgId })} />
+          <Row key={b.id} first={i === 0} title={orgName(b.orgId)} meta={`${db.shoots[b.orgId]?.label ?? ""} · ${dateLong(b.iso)} · ${b.status}`} onPress={() => go({ seg: "bookings" })} />
         ))}
       </Card>
     );

@@ -1,20 +1,15 @@
 /**
- * Illuminate Kids state — one store read and written by the public Kids site,
- * the organisation portal, parent registration and the studio's Kids workspace.
- *
- * Mounted at the root so a public enquiry lands in the studio's Kids Inquiries,
- * a parent's registration shows in the organisation's roster, and a phase the
- * studio sets is what the organisation's tracker reads.
- *
- * Like the rest of the app's state this lives in memory for the session; real
- * persistence belongs to the backend.
+ * Illuminate Kids sample data for the surfaces that are not connected yet: the
+ * organisation portal and the studio's Kids bookings, tracker, inquiries and
+ * finance. It lives in memory for the session. Organisations and parents'
+ * registrations are real (src/api/kidsRegistration.ts) and never pass through here.
  */
 import React, { createContext, useCallback, useContext, useMemo, useState } from "react";
 import {
   seedKidsDb, seedKidsInquiries, seedKidsBookings, seedKidsInvoices, seedKidsExpenses,
-  inqState, INQ_FLOW, commitRegistration, todayIso,
+  inqState, INQ_FLOW, todayIso,
   type KidsDb, type KidsInquiry, type KidsBooking, type KidsInvoice, type KidsExpense,
-  type KidsGroup, type GroupKind, type GroupStaff, type InquiryState, type RegistrationInput,
+  type KidsGroup, type GroupKind, type GroupStaff, type InquiryState,
 } from "~/data/kids";
 
 interface KidsValue {
@@ -33,8 +28,6 @@ interface KidsValue {
   markRead: (orgId: string, msgId: string) => void;
   reply: (orgId: string, msgId: string, text: string) => void;
   signDoc: (orgId: string, docId: string) => void;
-  // parent
-  register: (input: RegistrationInput) => string;
   // studio
   setPhase: (orgId: string, phase: number) => void;
   transition: (inquiryId: string, to: InquiryState, actor: string) => void;
@@ -78,12 +71,6 @@ export const KidsProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setDb((d) => ({ ...d, inbox: { ...d.inbox, [orgId]: (d.inbox[orgId] ?? []).map((m) => (m.id === msgId ? { ...m, thread: [...m.thread, { text }] } : m)) } })),
     signDoc: (orgId, docId) =>
       setDb((d) => ({ ...d, docs: { ...d.docs, [orgId]: (d.docs[orgId] ?? []).map((x) => (x.id === docId && x.status === "To sign" ? { ...x, status: "Signed" } : x)) } })),
-
-    register: (input) => {
-      const out = commitRegistration(db, input);
-      setDb(out.db);
-      return out.guardianId;
-    },
 
     setPhase: (orgId, phase) =>
       setDb((d) => (d.shoots[orgId] ? { ...d, shoots: { ...d.shoots, [orgId]: { ...d.shoots[orgId], phase } } } : d)),

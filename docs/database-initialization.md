@@ -1,7 +1,7 @@
 # MongoDB initialization
 
 The complete schema for the implemented backend is in
-`backend/database_schema.py`. It provisions **28 collections**, **42 secondary
+`backend/database_schema.py`. It provisions **30 collections**, **47 secondary
 indexes**, and MongoDB's automatic unique `_id` index on every collection.
 It does not provision collections for unimplemented design-system prototypes.
 
