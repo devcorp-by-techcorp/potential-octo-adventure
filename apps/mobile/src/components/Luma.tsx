@@ -4,19 +4,25 @@
  * useLuma().open().
  */
 import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
-import { View, Text, Pressable, Modal, ScrollView, TextInput, KeyboardAvoidingView, Platform } from "react-native";
+import { View, Text, Pressable, Modal, ScrollView, TextInput, KeyboardAvoidingView, Linking, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTokens } from "~/theme/useTokens";
 import { useResponsive } from "~/hooks/useResponsive";
+import { Button } from "./ui";
 import { Icon } from "./Icon";
-import { lumaReply, LUMA_OPENERS, LUMA_QUICKS } from "~/data/seed";
+import { EnquirySheet } from "./EnquirySheet";
+import { useLumaChat } from "~/hooks/useLumaChat";
+import { LUMA_MESSAGE_LIMIT } from "~/api/luma";
+import { dayGreeting, firstNames } from "~/data/greeting";
+import { STAFF_LUMA_QUICKS, staffLumaReply } from "~/data/seed";
 import { useSession } from "~/state/session";
 import { useStudio, adminGreeting } from "~/state/studio";
 import { useKnownNewEnquiryCount } from "~/api/studio/reporting";
 import { useIdentityRoot } from "~/query/QueryProvider";
 
-/** The opener's text follows the live new-enquiry count, so it is worked out when shown. */
-interface Msg { who: "you" | "luma"; text: string; opener?: true }
+const STUDIO_EMAIL = "enquiries@illuminatestudios.com.au";
+const PUBLIC_OPENER = "I’m Luma, the studio’s AI booking assistant. I can help you explore collections and prepare an enquiry. What are you planning?";
+const CLIENT_OPENER = "I’m Luma, the studio’s AI assistant. I can help you prepare for a session or plan a new enquiry. What can I help with?";
 const LumaContext = createContext<{ open: () => void }>({ open: () => {} });
 export const useLuma = () => useContext(LumaContext);
 
@@ -43,27 +49,26 @@ const LumaDrawer: React.FC<{ visible: boolean; onClose: () => void }> = ({ visib
   const { theme, radius } = useTokens();
   const { isWide } = useResponsive();
   const insets = useSafeAreaInsets();
-  const { status } = useSession();
+  const { status, identity: account } = useSession();
   const persona = status === "staff" ? "admin" : status === "client" ? "client" : "public";
   // Studio staff are greeted by the name held in Site Content, so a change
   // there is the name Luma uses on the next open.
   const { identity } = useStudio();
   // The live count from reporting; while it is not known the greeting leaves it out.
   const newEnquiries = useKnownNewEnquiryCount();
-  const openerFor = (p: typeof persona) =>
-    p === "admin" ? adminGreeting(identity, newEnquiries) : LUMA_OPENERS[p];
-  const [input, setInput] = useState("");
-  // Opener is persona-resolved (public visitor / client / studio).
-  const [msgs, setMsgs] = useState<Msg[]>([{ who: "luma", text: "", opener: true }]);
+  const staff = persona === "admin";
+  // Clients are greeted by the first name, or names, on their account; visitors by the time of day.
+  const hello = useMemo(() => dayGreeting(), [visible]);
+  const names = persona === "client" ? firstNames(account?.name) : "";
+  const opener = staff ? adminGreeting(identity, newEnquiries)
+    : `${names ? `Welcome back, ${names}` : hello}. ${persona === "client" ? CLIENT_OPENER : PUBLIC_OPENER}`;
+  const { messages, input, setInput, busy, error, draft, send } = useLumaChat("studio", staff ? staffLumaReply : undefined);
+  // The form keeps what was typed in it when closed. It starts again from Luma's draft only once the
+  // conversation has moved on since it was last opened.
+  const [form, setForm] = useState({ open: false, draft });
+  const formKey = useRef(0);
   const scroll = useRef<ScrollView>(null);
-
-  const send = (t?: string) => {
-    const text = (t ?? input).trim();
-    if (!text) return;
-    setMsgs((m) => [...m, { who: "you", text }, { who: "luma", text: lumaReply(text, persona) }]);
-    setInput("");
-    requestAnimationFrame(() => scroll.current?.scrollToEnd({ animated: true }));
-  };
+  const shown = [{ who: "luma" as const, text: opener }, ...messages];
 
   return (
     <Modal visible={visible} transparent animationType={isWide ? "fade" : "slide"} onRequestClose={onClose}>
@@ -84,8 +89,9 @@ const LumaDrawer: React.FC<{ visible: boolean; onClose: () => void }> = ({ visib
               </Pressable>
             </View>
 
-            <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 10 }}>
-              {msgs.map((m, i) => {
+            <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 10 }}
+              onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: true })}>
+              {shown.map((m, i) => {
                 const me = m.who === "you";
                 return (
                   <View key={i} style={{ alignSelf: me ? "flex-end" : "flex-start", maxWidth: "82%" }}>
@@ -96,37 +102,58 @@ const LumaDrawer: React.FC<{ visible: boolean; onClose: () => void }> = ({ visib
                       borderWidth: me ? 0 : 1, borderColor: theme.border.subtle,
                       paddingVertical: 11, paddingHorizontal: 14,
                       borderRadius: 12, borderBottomRightRadius: me ? 3 : 12, borderBottomLeftRadius: me ? 12 : 3,
-                    }}>{m.opener ? openerFor(persona) : m.text}</Text>
+                    }}>{m.text}</Text>
                   </View>
                 );
               })}
+              {busy ? <Text accessibilityLiveRegion="polite" style={{ fontFamily: "Inter_400Regular", fontSize: 12.5, color: theme.ink.tertiary }}>Luma is thinking…</Text> : null}
             </ScrollView>
 
             <View style={{ padding: 14, paddingBottom: 14 + insets.bottom, borderTopWidth: 1, borderColor: theme.border.subtle, gap: 10 }}>
-              {LUMA_QUICKS[persona].length > 0 && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                {LUMA_QUICKS[persona].map((q) => (
+              {error ? (
+                <View accessibilityRole="alert">
+                  <Text style={{ fontFamily: "Inter_500Medium", fontSize: 12.5, lineHeight: 18, color: theme.ink.primary }}>{error}</Text>
+                  <Pressable onPress={() => { void Linking.openURL(`mailto:${STUDIO_EMAIL}`).catch(() => {}); }} accessibilityRole="link" style={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-start" }}>
+                    <Text style={{ fontFamily: "Inter_500Medium", fontSize: 12.5, color: theme.brand.gold }}>Email the studio</Text>
+                  </Pressable>
+                </View>
+              ) : null}
+              {/* Opens the form with what the visitor has said so far. Not a ready-made question. */}
+              {!staff ? <Button label="Review and send an enquiry" variant="ghost" onPress={() => { formKey.current += form.draft === draft ? 0 : 1; setForm({ open: true, draft }); }} disabled={busy} /> : null}
+              {staff ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {STAFF_LUMA_QUICKS.map((q) => (
                   <Pressable key={q} onPress={() => send(q)} style={{ minHeight: 44, justifyContent: "center", paddingVertical: 10, paddingHorizontal: 13, borderRadius: 9999, borderWidth: 1, borderColor: theme.border.gold, backgroundColor: theme.brand.goldMuted }}>
                     <Text style={{ fontFamily: "Inter_400Regular", fontSize: 11, color: theme.brand.gold }}>{q}</Text>
                   </Pressable>
                 ))}
-              </View>}
+              </View> : null}
               <View style={{ flexDirection: "row", gap: 8, alignItems: "flex-end" }}>
                 <TextInput
                   value={input}
                   onChangeText={setInput}
                   onSubmitEditing={() => send()}
                   placeholder="Message Luma…"
+                  accessibilityLabel="Your message to Luma"
+                  maxLength={LUMA_MESSAGE_LIMIT}
+                  editable={!busy}
                   placeholderTextColor={theme.ink.tertiary}
                   style={{ flex: 1, minHeight: 46, paddingHorizontal: 14, borderWidth: 1, borderColor: theme.border.default, borderRadius: radius.xs, backgroundColor: theme.surface.raised, color: theme.ink.primary, fontSize: 15 }}
                 />
-                <Pressable onPress={() => send()} style={{ width: 46, height: 46, borderRadius: radius.xs, backgroundColor: theme.brand.gold, alignItems: "center", justifyContent: "center" }}>
+                <Pressable onPress={() => send()} disabled={busy || !input.trim()} accessibilityRole="button" accessibilityLabel="Send message" style={{ width: 46, height: 46, borderRadius: radius.xs, backgroundColor: theme.brand.gold, alignItems: "center", justifyContent: "center" }}>
                   <Icon name="arrow" size={18} color={theme.ink.inverse} />
                 </Pressable>
               </View>
+              {!staff ? (
+                <Text style={{ fontFamily: "Inter_400Regular", fontSize: 11, lineHeight: 16, color: theme.ink.tertiary }}>
+                  AI can make mistakes. The studio confirms all dates and bookings. Messages are processed by OpenAI and stored to support your enquiry.
+                </Text>
+              ) : null}
             </View>
           </Pressable>
         </KeyboardAvoidingView>
       </Pressable>
+      {/* Inside this modal: iOS cannot open one while another is closing. */}
+      {!staff ? <EnquirySheet key={formKey.current} visible={form.open} draft={form.draft} onClose={() => setForm((f) => ({ ...f, open: false }))} /> : null}
     </Modal>
   );
 };

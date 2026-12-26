@@ -146,48 +146,21 @@ export const dateLabel = (iso: string) => new Date(iso).toLocaleDateString("en-A
 export const dateShort = (iso: string) => new Date(iso).toLocaleDateString("en-AU", { day: "numeric", month: "short" });
 export const docMeta = (d: ClientDoc) => `${d.pages}pp · ${d.size} · signed ${dateLabel(d.signedAt)}`;
 
-// Luma canned reply (policy-safe: never "edited/retouched", never over-promises).
-// Persona openers — Luma greets by auth state (public visitor vs client vs studio).
-export const LUMA_OPENERS = {
-  public:
-    "Welcome to Illuminate Studios. I can talk you through collections and hold a tentative date — Victoria confirms every booking herself. What are you planning?",
-  client:
-    "Welcome back, Eleanor. Your private gallery is ready — 248 frames from the Whitfield collection. How can I help today?",
-  admin:
-    "Good morning, Victoria. Three new inquiries overnight and two deposits outstanding. What would you like to look at?",
-};
+// The staff assistant's shortcuts and set replies. Visitors and clients talk to the real assistant
+// (~/api/luma), and never get ready-made questions
+// (docs/luma-response-audit-fix/02_LUMA_RESPONSE_POLICY.md, 6b).
+export const STAFF_LUMA_QUICKS = ["Today's shoots", "Outstanding deposits", "New inquiries"];
 
-export type Persona = "public" | "client" | "admin";
-
-// Customer-facing Luma (public + client) is chat-only — no prompt buttons.
-// Only the studio-staff persona keeps shortcut prompts.
-export const LUMA_QUICKS: Record<Persona, string[]> = {
-  public: [],
-  client: [],
-  admin: ["Today's shoots", "Outstanding deposits", "New inquiries"],
-};
-
-export function lumaReply(text: string, persona: Persona = "client"): string {
+export function staffLumaReply(text: string): string {
   const low = text.toLowerCase();
   if (/book|avail|date|hold|free/.test(low)) return "I can hold a tentative date for you — nothing is confirmed until Victoria reviews it. What date are you considering?";
   // Never a price, on any surface: the studio discusses that itself.
   if (/price|cost|how much|fee|quote|retainer|deposit/.test(low)) return "The studio will go through that with you personally after reviewing your enquiry. What are you planning?";
   if (/package|signature|atelier|essential|include/.test(low)) return "Signature includes a lead and second photographer, 600+ selected images, a 12-month private gallery, and a 90-minute engagement session. Shall I note your interest?";
   if (/work|process|how/.test(low)) return "Four steps: you enquire, the studio confirms your date with you, a short intake questionnaire briefs your photographer, then your private gallery of selected frames arrives.";
-  // Gallery specifics are client-only — never disclosed to a public visitor.
-  if (/gallery|photo|frame|select|album/.test(low)) {
-    return persona === "public"
-      ? "Galleries are private to each client — once you're booked, yours appears in the portal with your selected frames. Would you like me to note your interest?"
-      : "Your selected gallery is ready — 248 frames from the Whitfield collection. Open the Gallery tab to add favourites to your album selections.";
-  }
-  if (/hi|hello|hey|thanks|thank/.test(low)) {
-    return persona === "public"
-      ? "Lovely to hear from you. Tell me the date and the kind of shoot, and I'll see what's open."
-      : "Always a pleasure, Eleanor. Anything you need for the big day, I'm right here.";
-  }
-  return persona === "public"
-    ? "I can talk you through collections, availability and how a booking runs. What would you like to know?"
-    : "I'm here to help with your gallery, documents, and booking. What would you like to do?";
+  if (/gallery|photo|frame|select|album/.test(low)) return "Open the Gallery tab to add favourites to your album selections.";
+  if (/hi|hello|hey|thanks|thank/.test(low)) return "Always a pleasure. Anything you need, I'm right here.";
+  return "I'm here to help with your gallery, documents, and booking. What would you like to do?";
 }
 
 

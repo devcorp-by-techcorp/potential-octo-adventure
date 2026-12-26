@@ -157,6 +157,15 @@ The chat must never offer pre-written questions, prompts or replies as buttons. 
 
 Buttons that do a job are allowed: send, close, and opening the enquiry form.
 
+## 6c. Greeting
+
+Added 2026-12-26 at the studio owner's direction, for every Luma that visitors, clients and families see.
+
+- A signed-in client is greeted by the first name on their account, or by each first name when the account belongs to more than one person: "Welcome back, Ana and Ben."
+- A signed-out or guest visitor is greeted by the time of day on their own device: "Good morning" before noon, "Good afternoon" before 6 pm, then "Good evening".
+
+A greeting must never use a sample name, or mention a gallery, booking or number that is not real.
+
 ## 7. Booking-State Language Requirement
 
 Luma must not describe a booking as confirmed unless the backend booking state is explicitly confirmed.

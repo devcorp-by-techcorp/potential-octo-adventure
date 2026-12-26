@@ -36,12 +36,20 @@ const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' :
       t = await text();
       ok(T('enquiry confirmation is tentative, no hold'), /tentative request for QA Test Kinder/.test(t) && /nothing is booked or held/.test(t));
       await pg.getByRole('button', { name: 'Close' }).last().click(); await quiet(pg);
-      // luma chat (offline fallback), no prompt buttons
+      // Luma: the Kids assistant on the server (answered here by the test), and no ready-made questions
+      const asked = []; let answer = { status: 200, json: { session_id: '11111111-1111-4111-8111-111111111111', reply: 'The studio will go through scope and inclusions with you.', draft: {}, booking_state: 'collecting' } };
+      await pg.route('**/api/luma/chat', (r) => { asked.push(r.request().postDataJSON()); return r.fulfill(answer); });
       await pg.getByRole('button', { name: 'Chat with Luma' }).click(); await quiet(pg);
-      await pg.getByLabel('Message Luma').fill('How much does it cost?'); await pg.getByRole('button', { name: 'Send', exact: true }).click(); await pg.getByText(/Scope and inclusions depend/).first().waitFor().catch(() => {}); await quiet(pg);
-      t = await text();
-      ok(T('luma replies without quoting a price'), /Scope and inclusions depend/.test(t) && !/\$\s?\d/.test(t));
+      const kidsChat = pg.getByRole('dialog'), kidsBox = kidsChat.getByLabel('Message Luma');
+      ok(T('luma shows no ready-made questions'), JSON.stringify((await kidsChat.getByRole('button').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label') || x.textContent))).sort()) === '["Close","Send"]', JSON.stringify(await kidsChat.getByRole('button').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label') || x.textContent))));
+      await kidsBox.fill('How does it work?'); await kidsChat.getByRole('button', { name: 'Send', exact: true }).click(); await kidsChat.getByText(/go through scope and inclusions/).waitFor().catch(() => {});
+      ok(T('luma asks the Kids assistant and shows its reply'), JSON.stringify(asked) === JSON.stringify([{ surface: 'kids', message: 'How does it work?', session_id: null }]) && /go through scope and inclusions/.test(await text()), JSON.stringify(asked));
+      ok(T('luma asks people not to include children\'s names'), /don’t include children’s names/.test(await text()));
       await shot('luma');
+      answer = { status: 503, json: { detail: 'Luma is unavailable right now. You can still use the enquiry form or email the studio.' } };
+      await kidsBox.fill('And consent?'); await kidsBox.press('Enter'); await kidsChat.getByText(/unavailable right now/).waitFor().catch(() => {});
+      ok(T('luma failure keeps the words and invents no answer'), (await kidsBox.inputValue()) === 'And consent?' && asked[1]?.session_id === '11111111-1111-4111-8111-111111111111' && /enquiries@illuminatekids\.com\.au/.test(await kidsChat.innerText()), JSON.stringify(asked[1]));
+      await pg.unroute('**/api/luma/chat');
       await pg.getByRole('button', { name: 'Close' }).last().click(); await quiet(pg);
       // 3 parent registration
       await nav('/kids/register');

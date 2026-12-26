@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, ArrowUpRight, Sparkles, X } from "lucide-react";
 import { api } from "@/lib/api";
+import { dayGreeting } from "@/lib/greeting";
 import { kidsEmail, studioEmail } from "@/data/studio";
 
 // Two separate assistants share this panel. The server holds each one's instructions.
 const assistants = {
   studio: {
-    welcome: "Hello, I’m Luma, the studio’s AI booking assistant. I can help you explore collections and prepare an enquiry. What are you planning?",
+    welcome: "I’m Luma, the studio’s AI booking assistant. I can help you explore collections and prepare an enquiry. What are you planning?",
     role: "Your studio guide · AI",
     placeholder: "Ask about your session…",
     enquire: "Review and send an enquiry",
@@ -14,7 +15,7 @@ const assistants = {
     note: "",
   },
   kids: {
-    welcome: "Hi, I’m Luma, the Illuminate Kids AI assistant. Ask me anything about photo days, registration or consent.",
+    welcome: "I’m Luma, the Illuminate Kids AI assistant. Ask me anything about photo days, registration or consent.",
     role: "Illuminate Kids assistant · AI",
     placeholder: "Type a message",
     enquire: "Send an enquiry",
@@ -32,7 +33,7 @@ export default function LumaChat({
   surface = "studio",
 }) {
   const assistant = assistants[surface];
-  const welcomeMessage = { role: "assistant", content: assistant.welcome };
+  const welcomeMessage = { role: "assistant", content: `${dayGreeting()}. ${assistant.welcome}` };
   const [messages, setMessages] = useState([welcomeMessage]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);

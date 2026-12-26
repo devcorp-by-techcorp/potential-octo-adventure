@@ -97,9 +97,8 @@ tells parents that their organisation will give them the details. They need serv
 sign-in and a privacy review first. The app's screens for them still use sample data.
 
 Kids has its own Luma, separate from the studio's. The chat request names it with
-`surface: "kids"`, and `KIDS_SYSTEM_PROMPT` in `backend/entry.py` holds its instructions, taken
-from the app's `KIDS_LUMA_SYSTEM`. It answers questions and never fills in the form. Neither
-assistant can continue the other's conversation. The app's Kids chat is not connected to it yet.
+`surface: "kids"`, and `KIDS_SYSTEM_PROMPT` in `backend/entry.py` holds its instructions. It answers questions and never fills in the form. Neither
+assistant can continue the other's conversation. The app's Kids chat uses it too.
 
 ## Luma
 

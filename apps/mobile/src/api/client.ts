@@ -41,6 +41,8 @@ export interface RequestOptions {
   skipUnauthorized?: boolean;
   /** Aborting rejects the request as "unavailable", ahead of the client's own deadline. */
   signal?: AbortSignal;
+  /** How long this request may take, where the client's own limit is too short. */
+  timeoutMs?: number;
 }
 
 export interface ApiClient {
@@ -96,7 +98,7 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
         controller.abort();
       };
     });
-    const timer = setTimeout(stop, deps.timeoutMs ?? REQUEST_TIMEOUT_MS);
+    const timer = setTimeout(stop, options?.timeoutMs ?? deps.timeoutMs ?? REQUEST_TIMEOUT_MS);
     caller?.addEventListener("abort", stop);
     try {
       return await Promise.race([exchange<T>(method, path, body, options, controller.signal), stopped]);

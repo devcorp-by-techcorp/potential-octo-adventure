@@ -20,6 +20,10 @@ format. Nothing has been released yet.
   instead of telling the visitor it is unavailable.
 - The studio's contact address is `enquiries@illuminatestudios.com.au` on the website, in Luma's
   answers and in the app.
+- Luma in the app is the real assistant for visitors, clients and Illuminate Kids, in place of set
+  replies. It can open the enquiry form with what the person has already said.
+- Luma greets signed-in clients by first name and visitors by the time of day. The app no longer
+  greets every client as a fictional couple.
 - Studio web portal: a shared enquiry inbox with private notes, planning bookings created from
   enquiries, and a contacts directory. A booking cannot yet be marked confirmed.
 - Client invitations, giving a client access to their own enquiry.

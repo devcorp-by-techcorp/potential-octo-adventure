@@ -11,10 +11,14 @@ import { View, Text, ScrollView, Pressable, TextInput, Platform } from "react-na
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useResponsive } from "~/hooks/useResponsive";
+import { useLumaChat } from "~/hooks/useLumaChat";
+import { LUMA_MESSAGE_LIMIT } from "~/api/luma";
+import { useIdentityRoot } from "~/query/QueryProvider";
+import { dayGreeting } from "~/data/greeting";
 import { useKids } from "~/state/kids";
 import {
   K, TIERS, ORG_TYPES, ENQUIRY_TYPES, REGISTRATION_STEPS, EMAIL_RE,
-  KIDS_LUMA_OPENER, askKidsLuma, type LumaTurn,
+  KIDS_EMAIL, KIDS_LUMA_OPENER,
 } from "~/data/kids";
 import {
   KF, KidsHeader, KidsTag, KEyebrow, KLabel, KTitle, KBody, KButton, KShadowCard, KField, KAlert, KChip,
@@ -31,6 +35,7 @@ export default function KidsLanding() {
   const { width } = useResponsive();
   const [enquiryOpen, setEnquiryOpen] = React.useState(false);
   const [lumaOpen, setLumaOpen] = React.useState(false);
+  const who = useIdentityRoot() ?? "public";
 
   const pad = Math.round(Math.max(16, Math.min(36, width * 0.04)));
   const two = width >= 760;
@@ -176,7 +181,7 @@ export default function KidsLanding() {
                 <Text style={{ fontFamily: KF.wordmark, fontSize: 12, letterSpacing: 2.2, color: K.ink }}>ILLUMINATE STUDIOS</Text>
                 <KidsTag small />
               </View>
-              <Text style={{ fontFamily: KF.mono, fontSize: 11, color: K.faint }}>enquiries@illuminatekids.com.au</Text>
+              <Text style={{ fontFamily: KF.mono, fontSize: 11, color: K.faint }}>{KIDS_EMAIL}</Text>
             </View>
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
               <KButton label="Organisation enquiry" height={44} onPress={() => setEnquiryOpen(true)} />
@@ -188,7 +193,8 @@ export default function KidsLanding() {
       </ScrollView>
 
       <EnquirySheet visible={enquiryOpen} onClose={() => setEnquiryOpen(false)} wide={width >= 520} />
-      <LumaSheet visible={lumaOpen} onClose={() => setLumaOpen(false)} />
+      {/* The conversation belongs to whoever is signed in, or to a visitor. */}
+      <LumaSheet key={who} visible={lumaOpen} onClose={() => setLumaOpen(false)} />
     </View>
   );
 }
@@ -244,45 +250,31 @@ function EnquirySheet({ visible, onClose, wide }: { visible: boolean; onClose: (
 
 function LumaSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const insets = useSafeAreaInsets();
-  const [msgs, setMsgs] = React.useState<LumaTurn[]>([{ from: "luma", text: KIDS_LUMA_OPENER }]);
-  const [draft, setDraft] = React.useState("");
-  const [waiting, setWaiting] = React.useState(false);
+  const hello = React.useMemo(() => dayGreeting(), [visible]);
+  const { messages, input, setInput, busy, error, send } = useLumaChat("kids");
   const scroller = React.useRef<ScrollView>(null);
-  const alive = React.useRef(true);
-  React.useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-
-  const send = async () => {
-    const text = draft.trim();
-    if (!text || waiting) return;
-    const history: LumaTurn[] = [...msgs, { from: "me", text }];
-    setMsgs(history);
-    setDraft("");
-    setWaiting(true);
-    const out = await askKidsLuma(history, text);
-    if (!alive.current) return;
-    setMsgs((m) => [...m, { from: "luma", text: out }]);
-    setWaiting(false);
-  };
 
   const header = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 14, paddingHorizontal: 16, backgroundColor: K.dark, borderBottomWidth: 3, borderBottomColor: K.green }}>
       <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: K.gold, alignItems: "center", justifyContent: "center" }}><KSpark size={16} /></View>
       <View style={{ flex: 1 }}>
         <Text style={{ fontFamily: KF.bold, fontSize: 15, color: K.cream }}>Luma</Text>
-        <Text style={{ fontFamily: KF.body, fontSize: 12, color: K.champagne }}>Illuminate Kids assistant</Text>
+        <Text style={{ fontFamily: KF.body, fontSize: 12, color: K.champagne }}>Illuminate Kids assistant · AI</Text>
       </View>
       <KRoundClose dark onPress={onClose} />
     </View>
   );
 
-  const shown: (LumaTurn & { pending?: boolean })[] = waiting ? [...msgs, { from: "luma", text: "· · ·", pending: true }] : msgs;
+  const shown: { who: "you" | "luma"; text: string; pending?: boolean }[] = [
+    { who: "luma", text: `${hello}. ${KIDS_LUMA_OPENER}` }, ...messages, ...(busy ? [{ who: "luma" as const, text: "· · ·", pending: true }] : []),
+  ];
 
   return (
     <KSheet visible={visible} onClose={onClose} maxWidth={560} header={header} fill scroll={false}>
       <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 10 }}
         onContentSizeChange={() => scroller.current?.scrollToEnd({ animated: true })}>
         {shown.map((m, i) => {
-          const me = m.from === "me";
+          const me = m.who === "you";
           return (
             <View key={i} style={{ alignSelf: me ? "flex-end" : "flex-start", maxWidth: "84%", paddingVertical: 11, paddingHorizontal: 14, borderRadius: 18, backgroundColor: me ? K.ink : K.card, borderWidth: 1.5, borderColor: me ? K.ink : K.line }}>
               <Text accessibilityLabel={m.pending ? "Luma is typing" : undefined} style={{ fontFamily: KF.body, fontSize: 14.5, lineHeight: 21.75, color: me ? K.ground : K.ink }}>{m.text}</Text>
@@ -290,12 +282,16 @@ function LumaSheet({ visible, onClose }: { visible: boolean; onClose: () => void
           );
         })}
       </ScrollView>
-      <View style={{ flexDirection: "row", gap: 8, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 12 + insets.bottom, borderTopWidth: 1.5, borderTopColor: "rgba(22,19,14,0.1)", backgroundColor: K.card }}>
-        <TextInput value={draft} onChangeText={setDraft} placeholder="Type a message" placeholderTextColor="#a39a88" accessibilityLabel="Message Luma"
-          onSubmitEditing={send} returnKeyType="send" blurOnSubmit={false}
+      {error ? <View style={{ paddingHorizontal: 14, paddingBottom: 10 }}><KAlert>{`${error} You can also email ${KIDS_EMAIL}.`}</KAlert></View> : null}
+      <View style={{ flexDirection: "row", gap: 8, paddingHorizontal: 14, paddingVertical: 12, borderTopWidth: 1.5, borderTopColor: "rgba(22,19,14,0.1)", backgroundColor: K.card }}>
+        <TextInput value={input} onChangeText={setInput} maxLength={LUMA_MESSAGE_LIMIT} editable={!busy} placeholder="Type a message" placeholderTextColor="#a39a88" accessibilityLabel="Message Luma"
+          onSubmitEditing={() => send()} returnKeyType="send" blurOnSubmit={false}
           style={[{ flex: 1, minWidth: 0, minHeight: 48, paddingVertical: 12, paddingHorizontal: 16, borderWidth: 1.5, borderColor: K.lineStrong, borderRadius: 999, backgroundColor: K.white, fontFamily: KF.body, fontSize: 15, color: K.ink }, Platform.OS === "web" ? ({ outlineStyle: "none" } as object) : null]} />
-        <KButton label="Send" onPress={send} />
+        <KButton label="Send" onPress={() => send()} />
       </View>
+      <Text style={{ paddingHorizontal: 16, paddingBottom: 12 + insets.bottom, backgroundColor: K.card, fontFamily: KF.body, fontSize: 11.5, lineHeight: 16, color: K.ink }}>
+        Please don’t include children’s names. AI can make mistakes. The studio confirms all dates and bookings. Messages are processed by OpenAI and stored to support your enquiry.
+      </Text>
     </KSheet>
   );
 }

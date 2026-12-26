@@ -1,6 +1,7 @@
 """The public Illuminate Kids page: a real enquiry, from the home page to the studio inbox."""
 
 import os
+import re
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -63,6 +64,9 @@ with (
     panel = page.get_by_role("region", name="Chat with Luma")
     # Close, enquire and send. Luma never offers ready-made questions as buttons.
     expect(panel.get_by_role("button")).to_have_count(3)
+    expect(panel.get_by_role("log")).to_have_text(
+        re.compile(r"^Good (morning|afternoon|evening)\. I’m Luma, the Illuminate Kids AI assistant")
+    )
     page.get_by_label("Your message to Luma").fill("How does consent work?")
     page.get_by_role("button", name="Send message", exact=True).click()
     expect(panel).to_contain_text("Every consent option starts switched off.")
