@@ -3,7 +3,7 @@
 // count (Task 5); the inquiry detail: triage save, conflict reconcile, a dropped save and the
 // planning booking (Task 6) and unsaved drafts (R6); the Bookings list and detail: paging, filter, edits, stage moves and a
 // Los Angeles viewer (Task 7); the Shoot Tracker: phases from booking state and its moves (Task 8);
-// the Dashboard, the Kids sample-data label and the touch-target sweep (Task 10); then the final review's: the pane
+// the Dashboard, the Kids panels and the touch-target sweep (Task 10); then the final review's: the pane
 // keeping its record, offline writes, an unanswered public enquiry and a lost bulk triage. Every section starts from `reset` and
 // seeds what it reads through `seed`; the Inquiries sections also sign in from a fresh browser context.
 const { chromium } = require('playwright');
@@ -2352,7 +2352,7 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
       }
     });
 
-    await section('Kids sample-data label', async () => {
+    await section('Kids panels', async () => {
       const { c, p, e, go } = await fresh();
       try {
         await reset(backend);
@@ -2360,11 +2360,10 @@ const reportedNew = async () => (await staff('GET', '/api/studio/reporting')).ne
         for (const [path, heading] of [['/dashboard', 'Illuminate Kids'], ['/bookings', 'Illuminate Kids bookings'], ['/inquiries', 'Illuminate Kids inquiries'], ['/tracker', 'Illuminate Kids shoots']]) {
           await go(path);
           await p.getByText(heading, { exact: true }).last().waitFor({ timeout: 10000 }).catch(() => {});
-          const label = p.getByText('Sample data until Illuminate Kids is connected.', { exact: true });
-          ok(T(`${path}: the Kids panel keeps its heading and shows the sample-data label once`), (await p.getByText(heading, { exact: true }).count()) >= 1 && (await label.count()) === 1 && (await label.isVisible()), `labels=${await label.count()}`);
+          ok(T(`${path}: the Kids panel keeps its heading and shows nothing made up`), (await p.getByText(heading, { exact: true }).count()) >= 1 && !/Sample data|Northcote|Merri Creek|Little Wattle|Brigid/.test(await p.evaluate(() => document.body.innerText)));
         }
       } finally {
-        ok(T('kids label: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
+        ok(T('kids panels: no runtime errors'), e.length === 0, e.slice(0, 3).join(' || '));
         await c.close();
       }
     });

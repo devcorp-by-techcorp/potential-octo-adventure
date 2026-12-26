@@ -166,10 +166,31 @@ async def test_private_validation_and_injected_fields(client, authorized, body, 
 
 @pytest.mark.parametrize(
     "query",
-    ["limit=0", "limit=101", "limit=x", "status=confirmed", "cursor=bad", "cursor=" + "x" * 513],
+    [
+        "limit=0",
+        "limit=101",
+        "limit=x",
+        "status=confirmed",
+        "event_type=Wedding",
+        "cursor=bad",
+        "cursor=" + "x" * 513,
+    ],
 )
 async def test_list_invalid_bounds(client, authorized, query):
     assert (await client.get("/api/studio/enquiries?" + query)).status_code == 422
+
+
+async def test_list_of_kids_enquiries_pages_without_the_others(client, authorized):
+    items = [record(index) for index in range(1, 6)]
+    for index in (1, 3, 4):
+        items[index]["event_type"] = "Illuminate Kids"
+    await get_database().booking_requests.insert_many(items)
+    path = "/api/studio/enquiries?limit=2&event_type=Illuminate%20Kids"
+    first = (await client.get(path)).json()
+    second = (await client.get(path + "&cursor=" + first["next_cursor"])).json()
+    seen = [item["id"] for item in first["items"] + second["items"]]
+    assert sorted(seen) == sorted(items[index]["_id"] for index in (1, 3, 4))
+    assert second["next_cursor"] is None
 
 
 async def test_missing_invalid_ids_and_cursor_schema(client, authorized):

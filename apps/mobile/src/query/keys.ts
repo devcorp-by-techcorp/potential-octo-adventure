@@ -15,6 +15,8 @@ export type BookingState =
 export const keys = {
   enquiryList: ({ status, cursor }: { status?: TriageStatus; cursor?: string }) =>
     ["enquiries", "list", { status, cursor }] as const,
+  /** Under "enquiries", "list", so every triage write refreshes it. */
+  kidsEnquiries: () => ["enquiries", "list", "kids"] as const,
   enquirySearch: ({ query, status, offset }: { query: string; status?: TriageStatus; offset: number }) =>
     ["enquiries", "search", { query, status, offset }] as const,
   enquiryDetail: (id: string) => ["enquiries", "detail", id] as const,

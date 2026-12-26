@@ -150,6 +150,10 @@ async def test_siblings_link_in_one_form_and_across_two(client, headers):
         )
     ]
     assert families == [alone["request_id"]] * 2
+    # Staff see the whole family on each registration, even one listed on another page.
+    page = (await client.get(f"{STAFF}/{school['id']}/registrations?limit=1")).json()
+    assert [item["id"] for item in page["items"]] == [later["request_id"]]
+    assert [item["first"] for item in page["items"][0]["family"]] == ["Alex", "Lou"]
 
 
 async def test_siblings_never_link_across_organisations(client, headers):
@@ -278,3 +282,59 @@ async def test_many_parents_can_register_at_one_school_at_once(client, headers, 
     ]
     answers = await asyncio.gather(*sent)
     assert [answer.status_code for answer in answers] == [200] * 25
+
+
+async def save_photo_day(client, headers, school, photo_day):
+    return await client.put(
+        f"{STAFF}/{school['id']}/photo-day",
+        headers=headers,
+        json={"expected_revision": school["revision"], "photo_day": photo_day},
+    )
+
+
+async def test_a_photo_day_is_saved_changed_and_removed(client, headers):
+    school = await make_school(client, headers)
+    assert school["photo_day"] is None
+    day = {"label": "Whole-school photo day", "date": "2027-03-04", "status": "Pencilled"}
+    saved = await save_photo_day(client, headers, school, day)
+    assert saved.json()["photo_day"] == day | {"stage": "booked", "expected_children": None}
+    # A second person's older copy never overwrites the first.
+    assert (await save_photo_day(client, headers, school, None)).status_code == 409
+    later = day | {"status": "Confirmed", "stage": "editing", "expected_children": 120}
+    saved = await save_photo_day(client, headers, saved.json(), later)
+    assert saved.json()["photo_day"] == later
+    listed = (await client.get(STAFF)).json()["items"]
+    assert [item["photo_day"] for item in listed] == [later]
+    removed = await save_photo_day(client, headers, saved.json(), None)
+    assert removed.json()["photo_day"] is None
+    stored = await get_database().kids_organisations.find_one({"_id": school["id"]})
+    actions = [event["action"] for event in stored["history"]]
+    assert actions[-3:] == ["photo_day_saved", "photo_day_saved", "photo_day_removed"]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [{"date": "2027-02-30"}, {"label": " "}, {"stage": "done"}, {"expected_children": 0}],
+)
+async def test_an_invalid_photo_day_is_refused(client, headers, values):
+    school = await make_school(client, headers)
+    day = {"label": "Photo day", "date": "2027-03-04", "status": "Confirmed"} | values
+    assert (await save_photo_day(client, headers, school, day)).status_code == 422
+
+
+async def test_an_organisation_saved_before_photo_days_still_loads(client, headers):
+    school = await make_school(client, headers)
+    await get_database().kids_organisations.update_one(
+        {"_id": school["id"]}, {"$unset": {"photo_day": ""}}
+    )
+    assert (await client.get(STAFF)).json()["items"][0]["photo_day"] is None
+
+
+async def test_registered_children_are_counted_in_each_group(client, headers):
+    school = await make_school(client, headers, "Prep A", "Prep B", "Prep C")
+    body = registration(school, child(school), child(school, "Sam", 1), child(school, "Jo", 1))
+    assert (await client.post(PUBLIC, headers={"Origin": ORIGIN}, json=body)).status_code == 200
+    listed = (await client.get(STAFF)).json()["items"][0]
+    first, second, _ = (group["id"] for group in listed["groups"])
+    assert listed["registered"] == 3
+    assert listed["registered_by_group"] == {first: 1, second: 2}
