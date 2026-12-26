@@ -31,6 +31,10 @@ with sync_playwright() as p:
     expect(page.get_by_role("log")).to_contain_text(
         "review your Signature enquiry", timeout=10000
     )
+    # Close, enquire and send. Luma never offers ready-made questions as buttons.
+    expect(
+        page.get_by_role("region", name="Chat with Luma").get_by_role("button")
+    ).to_have_count(3)
     page.get_by_role("button", name="Review and send an enquiry").click()
     expect(page.get_by_role("dialog")).to_be_visible()
     assert page.locator("[name=name]").input_value() == "Alex Example"

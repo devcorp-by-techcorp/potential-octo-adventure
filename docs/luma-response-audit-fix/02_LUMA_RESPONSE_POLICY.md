@@ -149,6 +149,14 @@ Luma must not state, estimate, compare or repeat a price, and must not discuss p
 
 The Illuminate Kids Luma also must not say whether an organisation does or does not receive a commission, rebate or fundraising return.
 
+## 6b. No Ready-Made Question Buttons
+
+Added 2026-12-26 at the studio owner's direction. It applies to every Luma that visitors, clients and families see: the website, Illuminate Kids, and the app's public and client chats. The staff chat in the app may keep its shortcuts.
+
+The chat must never offer pre-written questions, prompts or replies as buttons. They make the conversation feel like a bot and impersonal. People type in their own words.
+
+Buttons that do a job are allowed: send, close, and opening the enquiry form.
+
 ## 7. Booking-State Language Requirement
 
 Luma must not describe a booking as confirmed unless the backend booking state is explicitly confirmed.
