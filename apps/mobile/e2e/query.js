@@ -240,6 +240,8 @@ const invalidates = (prefix, key) => matchQuery({ queryKey: prefix }, { queryKey
   pending.push(conversationChecks());
   const said = (status, kind, m) => luma.lumaErrorMessage(new ApiError(status, kind, m));
   ok("Luma shows the server's own words for 409, 429 and 503", [409, 429, 503].every((n) => said(n, 'other', 'Please wait.') === 'Please wait.'));
+  const wire = 'data: {"type":"delta","text":"Hi."}\n\ndata: {"type":"done","reply":"Hi."}\n\n', part = luma.readLumaEvents(wire.slice(0, 50), 0);
+  ok('a streamed reply is read event by event, wherever it is cut', part.events.length === 1 && part.events[0].text === 'Hi.' && luma.readLumaEvents(wire, part.next).events[0].type === 'done' && luma.readLumaEvents(wire, part.next).next === wire.length);
   ok('Luma never shows a raw status, or words the server did not write for the visitor', [said(500, 'other', 'Request failed (500)'), said(503, 'unavailable', 'Request failed (503)'), said(0, 'unavailable', 'Could not reach the server'), said(422, 'invalid', 'String should have at most 2000 characters'), luma.lumaErrorMessage(new Error('boom'))].every((m) => m === luma.LUMA_UNREACHABLE_MESSAGE));
   ok('anything else never shows a raw status', !/\d{3}/.test(enquiry.enquiryErrorMessage(new Error('boom'))) && !/500/.test(msg(500, 'other', 'Request failed (500)')));
 }

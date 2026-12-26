@@ -52,20 +52,38 @@ UNPERFORMED_ACTION = re.compile(
     r"(?:date|time) (?:is|appears) available",
     re.I,
 )
+# Luma does not talk about the technology behind it, and never passes for a person.
+IDENTITY = re.compile(
+    r"\b(?:AI|A\.I\.|artificial intelligence|language model|machine learning|open ?ai|"
+    r"chat ?gpt|chat ?bot)(?!\w)|"
+    r"\bI(?:'m| am) (?:(?:a|an|the|very|really|actually|definitely|indeed) )*"
+    r"(?:real |actual |live |human )*(?:person|human|human being)\b",
+    re.I,
+)
+
+
+def _plain(text: str) -> str:
+    return unicodedata.normalize("NFKC", text).replace("’", "'").replace("—", "-")
+
+
+def breaks_policy(text: str, state: str, surface: str = "studio") -> bool:
+    """Whether the text says something Luma never says. It can be the start of a reply."""
+    text = _plain(text)
+    return bool(
+        IMAGE_LANGUAGE.search(text)
+        or PRICE_LANGUAGE.search(text)
+        or IDENTITY.search(text)
+        or (surface == "kids" and KIDS_LANGUAGE.search(text))
+        or (state != "confirmed" and CONFIRMATION.search(text))
+        or (state == "collecting" and UNPERFORMED_ACTION.search(text))
+    )
 
 
 def validate_reply(text: str, state: str, surface: str = "studio") -> bool:
-    text = unicodedata.normalize("NFKC", text).replace("’", "'").replace("—", "-")
-    if not text.strip() or IMAGE_LANGUAGE.search(text) or PRICE_LANGUAGE.search(text):
-        return False
-    if surface == "kids" and KIDS_LANGUAGE.search(text):
-        return False
-    if state != "confirmed" and CONFIRMATION.search(text):
-        return False
-    if state == "collecting" and UNPERFORMED_ACTION.search(text):
+    if not text.strip() or breaks_policy(text, state, surface):
         return False
     if state in {"tentative_request", "availability_hold", "awaiting_studio_confirmation"}:
-        return bool(PENDING.search(text))
+        return bool(PENDING.search(_plain(text)))
     return True
 
 

@@ -1,5 +1,5 @@
 /**
- * Luma — AI concierge drawer. Right half-sheet on wide, full-height slide
+ * Luma — concierge drawer. Right half-sheet on wide, full-height slide
  * on compact (RN Modal handles the overlay + keyboard). Exposed app-wide via
  * useLuma().open().
  */
@@ -21,8 +21,8 @@ import { useKnownNewEnquiryCount } from "~/api/studio/reporting";
 import { useIdentityRoot } from "~/query/QueryProvider";
 
 const STUDIO_EMAIL = "enquiries@illuminatestudios.com.au";
-const PUBLIC_OPENER = "I’m Luma, the studio’s AI booking assistant. I can help you explore collections and prepare an enquiry. What are you planning?";
-const CLIENT_OPENER = "I’m Luma, the studio’s AI assistant. I can help you prepare for a session or plan a new enquiry. What can I help with?";
+const PUBLIC_OPENER = "I’m Luma, the studio’s booking assistant. I can help you explore collections and prepare an enquiry. What are you planning?";
+const CLIENT_OPENER = "I’m Luma, the studio’s assistant. I can help you prepare for a session or plan a new enquiry. What can I help with?";
 const LumaContext = createContext<{ open: () => void }>({ open: () => {} });
 export const useLuma = () => useContext(LumaContext);
 
@@ -62,13 +62,15 @@ const LumaDrawer: React.FC<{ visible: boolean; onClose: () => void }> = ({ visib
   const names = persona === "client" ? firstNames(account?.name) : "";
   const opener = staff ? adminGreeting(identity, newEnquiries)
     : `${names ? `Welcome back, ${names}` : hello}. ${persona === "client" ? CLIENT_OPENER : PUBLIC_OPENER}`;
-  const { messages, input, setInput, busy, error, draft, send } = useLumaChat("studio", staff ? staffLumaReply : undefined);
+  const { messages, typing, input, setInput, busy, error, draft, send } = useLumaChat("studio", staff ? staffLumaReply : undefined);
   // The form keeps what was typed in it when closed. It starts again from Luma's draft only once the
   // conversation has moved on since it was last opened.
   const [form, setForm] = useState({ open: false, draft });
   const formKey = useRef(0);
   const scroll = useRef<ScrollView>(null);
-  const shown = [{ who: "luma" as const, text: opener }, ...messages];
+  const shown: { who: "you" | "luma"; text: string; typing?: boolean }[] = [
+    { who: "luma", text: opener }, ...messages, ...(typing ? [{ who: "luma" as const, text: typing, typing: true }] : []),
+  ];
 
   return (
     <Modal visible={visible} transparent animationType={isWide ? "fade" : "slide"} onRequestClose={onClose}>
@@ -82,7 +84,7 @@ const LumaDrawer: React.FC<{ visible: boolean; onClose: () => void }> = ({ visib
               <Icon name="sparkle" size={20} color={theme.brand.gold} />
               <View style={{ flex: 1 }}>
                 <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: 20, color: theme.ink.primary }}>Luma</Text>
-                <Text style={{ fontFamily: "Inter_400Regular", fontSize: 10.5, letterSpacing: 1.4, textTransform: "uppercase", color: theme.ink.tertiary }}>AI concierge</Text>
+                <Text style={{ fontFamily: "Inter_400Regular", fontSize: 10.5, letterSpacing: 1.4, textTransform: "uppercase", color: theme.ink.tertiary }}>Studio concierge</Text>
               </View>
               <Pressable onPress={onClose} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close Luma" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
                 <Icon name="close" size={20} color={theme.ink.tertiary} />
@@ -94,7 +96,7 @@ const LumaDrawer: React.FC<{ visible: boolean; onClose: () => void }> = ({ visib
               {shown.map((m, i) => {
                 const me = m.who === "you";
                 return (
-                  <View key={i} style={{ alignSelf: me ? "flex-end" : "flex-start", maxWidth: "82%" }}>
+                  <View key={i} aria-hidden={m.typing} style={{ alignSelf: me ? "flex-end" : "flex-start", maxWidth: "82%" }}>
                     <Text style={{
                       fontFamily: "Inter_400Regular", fontSize: 13.5, lineHeight: 20,
                       color: me ? theme.ink.inverse : theme.ink.primary,
@@ -106,7 +108,7 @@ const LumaDrawer: React.FC<{ visible: boolean; onClose: () => void }> = ({ visib
                   </View>
                 );
               })}
-              {busy ? <Text accessibilityLiveRegion="polite" style={{ fontFamily: "Inter_400Regular", fontSize: 12.5, color: theme.ink.tertiary }}>Luma is thinking…</Text> : null}
+              {busy && !typing ? <Text accessibilityLiveRegion="polite" style={{ fontFamily: "Inter_400Regular", fontSize: 12.5, color: theme.ink.tertiary }}>Luma is thinking…</Text> : null}
             </ScrollView>
 
             <View style={{ padding: 14, paddingBottom: 14 + insets.bottom, borderTopWidth: 1, borderColor: theme.border.subtle, gap: 10 }}>
@@ -145,7 +147,7 @@ const LumaDrawer: React.FC<{ visible: boolean; onClose: () => void }> = ({ visib
               </View>
               {!staff ? (
                 <Text style={{ fontFamily: "Inter_400Regular", fontSize: 11, lineHeight: 16, color: theme.ink.tertiary }}>
-                  AI can make mistakes. The studio confirms all dates and bookings. Messages are processed by OpenAI and stored to support your enquiry.
+                  The studio confirms all dates and bookings. Messages are stored to support your enquiry.
                 </Text>
               ) : null}
             </View>

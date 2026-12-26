@@ -105,7 +105,7 @@ assistant can continue the other's conversation. The app's Kids chat uses it too
 `POST /api/luma/chat` accepts only a user message, an optional opaque session UUID
 and which assistant to use (`studio`, the default, or `kids`). The server owns conversation history, the draft, and the booking state;
 the browser cannot inject assistant messages or declare a confirmed booking.
-Luma uses OpenAI Chat Completions with JSON mode to return a plain-text reply
+Luma uses OpenAI Chat Completions, streamed, with JSON mode to return a plain-text reply
 and suggested form fields. It has no tools that reserve dates, send requests,
 or confirm bookings. Visitors explicitly review the draft and consent in the
 form before an enquiry is saved.
@@ -117,9 +117,17 @@ error and leave the enquiry form available. Successful form submission updates
 the attached conversation to pending studio confirmation. Optimistic revisions
 reject replies generated against a conversation changed during the API call.
 
+The website and the app ask for `text/event-stream` and show the reply as it is
+written. The server sends a sentence only once it has finished and everything up to
+its end has passed those checks, so rejected words never reach the browser. The last
+event carries the whole reply, which replaces what was shown. Without that `Accept`
+header the endpoint returns one JSON answer.
+
 Conversations contain personal information and are stored for at most one day
 with a MongoDB TTL index (physical deletion follows MongoDB's TTL sweep).
-The chat discloses OpenAI processing and storage. Rate limits bound calls per
+The chat says that messages are stored. By the owner's decision it does not mention
+AI or OpenAI, and Luma does not bring it up. Luma never claims to be a person: asked
+directly, it says it is the studio's digital assistant. Rate limits bound calls per
 IP and conversation; an IPv6 address counts as its /64 network, and an
 IPv4-mapped one as its IPv4 address. The IP limiter is process-local. Use deployment-level
 limits for multiple replicas. Behind Railway and Caddy, IP limits are shared

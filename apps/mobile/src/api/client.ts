@@ -13,7 +13,7 @@ export class ApiError extends Error {
   }
 }
 
-function kindFor(status: number): ApiErrorKind {
+export function kindFor(status: number): ApiErrorKind {
   switch (status) {
     case 401: return "unauthorized";
     case 403: return "forbidden";

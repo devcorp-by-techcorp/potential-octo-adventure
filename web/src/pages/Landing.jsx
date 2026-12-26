@@ -190,7 +190,7 @@ export default function Landing() {
         <button
           className="luma-launcher"
           onClick={() => setChatOpen(true)}
-          aria-label="Chat with Luma, AI booking assistant"
+          aria-label="Chat with Luma, booking assistant"
         >
           <Sparkles size={19} />
           <span>Ask Luma</span>

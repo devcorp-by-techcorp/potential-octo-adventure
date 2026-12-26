@@ -651,3 +651,178 @@ async def test_email_failure_preserves_enquiry(client, monkeypatch):
     saved = await db_module.get_database().booking_requests.find_one({})
     assert saved["notification_state"] == "failed"
     assert saved["state"] == "awaiting_studio_confirmation"
+
+
+# ---- Streamed replies ------------------------------------------------------
+
+STREAM = {"accept": "text/event-stream"}
+
+
+def provider_stream(*pieces):
+    chunks = [{"choices": [{"delta": {"role": "assistant", "content": ""}}]}]
+    chunks += [{"choices": [{"delta": {"content": piece}}]} for piece in pieces]
+    chunks += [{"choices": [{"delta": {}, "finish_reason": "stop"}]}, {"choices": []}]
+    body = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
+    return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+
+def provider_answer(reply):
+    content = json.dumps({"reply": reply})
+    return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+
+def use_provider(monkeypatch, *responses):
+    """The provider gives these responses in turn. Returns the requests it was sent."""
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    get_settings.cache_clear()
+    original, requests, waiting = httpx.AsyncClient, [], list(responses)
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        return waiting.pop(0)
+
+    monkeypatch.setattr(
+        entry.httpx, "AsyncClient",
+        lambda **kwargs: original(transport=httpx.MockTransport(respond), **kwargs),
+    )
+    return requests
+
+
+def events_in(response):
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert "no-transform" in response.headers["cache-control"]
+    return [json.loads(block.removeprefix("data: ")) for block in response.text.split("\n\n")[:-1]]
+
+
+async def ask(client, message="Hello", **body):
+    return await client.post("/api/luma/chat", json={"message": message, **body}, headers=STREAM)
+
+
+@pytest.mark.asyncio
+async def test_a_reply_is_streamed_in_approved_sentences_and_saved(client, monkeypatch):
+    content = json.dumps(
+        {
+            "reply": "Lovely “news”! Which \"date\" suits you?\nTake your time.",
+            "draft": {"name": "Alex"},
+        }
+    )
+    # Small pieces, so escapes, words and the JSON itself are cut anywhere.
+    requests = use_provider(
+        monkeypatch, provider_stream(*[content[i:i + 3] for i in range(0, len(content), 3)])
+    )
+    events = events_in(await ask(client))
+    assert requests[0]["stream"] is True
+    assert [e["type"] for e in events] == ["delta", "delta", "done"]
+    assert events[0]["text"] == "Lovely “news”!"
+    done = events[-1]
+    assert done["reply"].startswith("".join(e["text"] for e in events[:-1]))
+    assert done["draft"] == {"name": "Alex"} and done["booking_state"] == "collecting"
+    stored = await db_module.get_database().luma_sessions.find_one({"_id": done["session_id"]})
+    assert stored["history"][-1] == {"role": "assistant", "content": done["reply"]}
+    assert stored["revision"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_streamed_sentence_that_breaks_policy_never_leaves_the_server(client, monkeypatch):
+    bad = json.dumps({"reply": "Happy to help. Signature costs $4,200. Shall we begin?"})
+    requests = use_provider(
+        monkeypatch, provider_stream(*bad), provider_answer("Happy to help. Which date suits?")
+    )
+    response = await ask(client)
+    events = events_in(response)
+    assert "4,200" not in response.text and "costs" not in response.text
+    assert [e.get("text") for e in events[:-1]] == ["Happy to help."]
+    assert events[-1]["type"] == "done"
+    assert events[-1]["reply"] == "Happy to help. Which date suits?"
+    assert len(requests) == 2 and "stream" not in requests[1]
+
+
+@pytest.mark.asyncio
+async def test_a_pending_enquiry_is_not_streamed_until_the_reply_says_it_is_pending(
+    client, monkeypatch
+):
+    session = await create_session("awaiting_studio_confirmation")
+    reply = "Thank you, Alex. Your tentative request is with the studio. They will be in touch."
+    use_provider(monkeypatch, provider_stream(*json.dumps({"reply": reply})))
+    events = events_in(await ask(client, session_id=session["_id"]))
+    assert events[0]["text"] == "Thank you, Alex. Your tentative request is with the studio."
+    assert events[-1]["reply"] == reply
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pieces", [["not json"], ['{"reply": "Hello the'], []])
+async def test_an_unusable_stream_is_tried_again_then_answered_safely(client, monkeypatch, pieces):
+    use_provider(monkeypatch, provider_stream(*pieces), provider_answer(""))
+    events = events_in(await ask(client, surface="kids"))
+    assert [e["type"] for e in events] == ["done"]
+    assert events[0]["reply"] == safe_reply("collecting", "kids")
+
+
+@pytest.mark.asyncio
+async def test_a_stream_retries_a_passing_fault(client, monkeypatch):
+    good = provider_stream(json.dumps({"reply": "Which date suits?"}))
+    use_provider(monkeypatch, httpx.Response(503), good)
+    assert events_in(await ask(client))[-1]["reply"] == "Which date suits?"
+
+
+@pytest.mark.asyncio
+async def test_a_model_that_cannot_stream_is_asked_for_the_whole_reply(client, monkeypatch):
+    requests = use_provider(
+        monkeypatch, httpx.Response(400, json={"error": "private"}), provider_answer("Hello there.")
+    )
+    assert events_in(await ask(client))[-1]["reply"] == "Hello there."
+    assert "stream" not in requests[1]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_stream_says_so_without_provider_details(client, monkeypatch):
+    use_provider(monkeypatch, httpx.Response(401, json={"error": "private key failure"}))
+    response = await ask(client)
+    assert events_in(response) == [
+        {"type": "error", "status": 503, "detail": entry.LUMA_UNAVAILABLE}
+    ]
+    assert "private" not in response.text
+    saved = await db_module.get_database().luma_sessions.find_one({})
+    assert saved["history"] == [] and saved["revision"] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_conversation_changed_during_a_stream_ends_in_an_error(client, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    get_settings.cache_clear()
+    session = await create_session()
+
+    async def stream(_messages):
+        await db_module.get_database().luma_sessions.update_one(
+            {"_id": session["_id"]}, {"$inc": {"revision": 1}}
+        )
+        yield {"reply": "Which date suits?", "draft": {}}
+
+    monkeypatch.setattr(entry, "generate_stream", stream)
+    events = events_in(await ask(client, session_id=session["_id"]))
+    assert [(e["type"], e["status"]) for e in events] == [("error", 409)]
+
+
+@pytest.mark.asyncio
+async def test_a_request_refused_before_the_stream_is_an_ordinary_error(client, monkeypatch):
+    use_provider(monkeypatch)
+    response = await ask(client, session_id=str(uuid4()))
+    assert response.status_code == 404 and response.json()["detail"] == entry.SESSION_EXPIRED
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["I am an AI assistant.", "This is powered by OpenAI.", "I'm only a language model.",
+     "I'm a chatbot.", "I'm a real person.", "I am human.", "Yes, I’m actually a human being."],
+)
+def test_luma_neither_mentions_its_technology_nor_passes_for_a_person(text):
+    assert not validate_reply(text, "collecting")
+    assert not validate_reply(text, "collecting", "kids")
+
+
+def test_luma_can_say_honestly_what_it_is():
+    text = "I'm the studio's digital assistant, not a person. You can reach the team by email."
+    assert validate_reply(text, "collecting") and validate_reply(text, "collecting", "kids")
+    for prompt in entry.PROMPTS.values():
+        assert "digital assistant, not a person" in prompt

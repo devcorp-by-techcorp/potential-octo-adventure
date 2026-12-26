@@ -123,8 +123,8 @@ Rules the code enforces:
 Demo linking codes: `ILK-7305`, `ILK-2190`, `ILK-4821`.
 
 **Luma.** Visitors, clients and Illuminate Kids talk to the real assistants through
-`POST /api/luma/chat`: `src/api/luma.ts` sends one message, `src/hooks/useLumaChat.ts` holds the
-conversation. The server keeps the instructions and checks every reply, so the app holds neither.
+`POST /api/luma/chat`: `src/api/luma.ts` sends one message and reads the streamed reply,
+`src/hooks/typeOut.ts` shows it a word at a time, and `src/hooks/useLumaChat.ts` holds the conversation. The server keeps the instructions and checks every reply, so the app holds neither.
 When a message fails, the words go back in the box; there is no made-up offline answer. These chats
 never show ready-made questions. The staff assistant still uses set replies from `src/data/seed.ts`.
 
