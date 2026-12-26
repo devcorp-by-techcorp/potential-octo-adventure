@@ -81,6 +81,7 @@ const pageErrors = (pg) => {
   // reset leaves staff nothing to read. The public checks below then start from empty.
   {
     const isId = (x) => typeof x === 'string' && x.length > 0;
+    await reset(backend); // the suites before this one leave their own enquiries
     const out = await seed(backend, {
       enquiries: [{ name: 'Fixture Shape', email: 'client@example.test', preferred_date: '2027-01-01' }],
       bookings: [{ enquiry: 0, state: 'planning', scheduled_date: '2027-01-01' }],
