@@ -46,6 +46,12 @@ export function calendarLabel(iso: string): string {
   return `${d} ${MONTHS[m - 1].slice(0, 3)} ${y}`;
 }
 
+/** `"2027-06-14"` → `"14/6/2027"`, the form `parseTypedDate` reads. */
+export function typedDate(iso: string): string {
+  const [y, m, d] = parts(iso);
+  return `${d}/${m}/${y}`;
+}
+
 /** Day of the week, 0 = Sunday (Sakamoto's method: integer arithmetic only). */
 function weekday(y: number, m: number, d: number): number {
   const t = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];

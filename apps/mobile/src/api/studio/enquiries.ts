@@ -65,6 +65,11 @@ export function listEnquiries(api: ApiClient, { status, cursor, limit }: { statu
   return api.request<EnquiryPage>("GET", `/api/studio/enquiries${query({ status, cursor, limit })}`);
 }
 
+/** The newest enquiries from the Kids forms (kidsEnquiry.ts); they are in the main inbox as well. */
+export function listKidsEnquiries(api: ApiClient): Promise<EnquiryPage> {
+  return api.request<EnquiryPage>("GET", `/api/studio/enquiries${query({ event_type: "Illuminate Kids", limit: 100 })}`);
+}
+
 export function getEnquiry(api: ApiClient, id: string): Promise<EnquiryDetail> {
   return api.request<EnquiryDetail>("GET", `/api/studio/enquiries/${encodeURIComponent(id)}`);
 }

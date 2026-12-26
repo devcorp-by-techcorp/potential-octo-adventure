@@ -13,7 +13,7 @@ import hashlib
 import json
 import re
 import secrets
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -125,12 +125,30 @@ class OrganisationUpdate(Input):
     registration_open: Switch
 
 
+class PhotoDay(Input):
+    label: Name
+    date: date
+    status: Literal["Pencilled", "Confirmed"]
+    # "Registrations open" is not a stage: the app shows it from registration_open.
+    stage: Literal["booked", "shoot_day", "editing", "galleries_live"] = "booked"
+    expected_children: Annotated[int, Field(ge=1, le=10_000, strict=True)] | None = None
+
+
+class PhotoDayUpdate(Input):
+    expected_revision: int = Field(ge=0, strict=True)
+    # Null takes the photo day away.
+    photo_day: PhotoDay | None
+
+
 class Organisation(OrganisationInput):
     code: str
     registration_open: bool
     groups: list[Group]
     revision: int
     registered: int
+    # Children registered in each group, by group ID. A group with none is left out.
+    registered_by_group: dict[UUID, int]
+    photo_day: PhotoDay | None
     created_at: datetime
     updated_at: datetime
 
@@ -161,10 +179,18 @@ class Receipt(BaseModel):
     children: list[RegisteredChild]
 
 
+class Sibling(BaseModel):
+    uid: str
+    first: str
+    last: str
+
+
 class Registration(Receipt):
     guardian: Guardian
     second_guardian: SecondGuardian | None
     family_id: UUID | None
+    # Every child of the linked family, these ones included. Empty unless siblings are linked.
+    family: list[Sibling]
     consent_version: int
     created_at: datetime
 
@@ -197,23 +223,38 @@ def child_numbers(count):
     return list(numbers)
 
 
-def public_organisation(item, registered=0):
+def public_organisation(item, by_group=None):
+    counted = ("id", "registered", "registered_by_group")
+    # Organisations saved before photo days existed have no photo_day.
     fields = {
-        key: item[key] for key in Organisation.model_fields if key not in ("id", "registered")
+        key: item.get(key) if key == "photo_day" else item[key]
+        for key in Organisation.model_fields
+        if key not in counted
     }
     for key in ("created_at", "updated_at"):
         fields[key] = fields[key].replace(tzinfo=UTC)
-    return {**fields, "id": item["_id"], "registered": registered}
+    by_group = by_group or {}
+    return {
+        **fields,
+        "id": item["_id"],
+        "registered": sum(by_group.values()),
+        "registered_by_group": by_group,
+    }
 
 
-def public_registration(item):
+def public_registration(item, family=()):
     fields = {
         key: item[key]
         for key in Registration.model_fields
-        if key not in ("id", "siblings_linked")
+        if key not in ("id", "siblings_linked", "family")
     }
     fields["created_at"] = fields["created_at"].replace(tzinfo=UTC)
-    return {**fields, "id": item["_id"], "siblings_linked": item["family_id"] is not None}
+    return {
+        **fields,
+        "id": item["_id"],
+        "siblings_linked": item["family_id"] is not None,
+        "family": family,
+    }
 
 
 async def open_organisation(database, code, session=None):
@@ -311,13 +352,23 @@ async def register(body: RegistrationInput, request: Request):
 
 
 async def registered_counts(database, organisation_ids):
+    """{organisation ID: {group ID: children registered}}"""
     rows = database.kids_registrations.aggregate(
         [
             {"$match": {"organisation_id": {"$in": organisation_ids}}},
-            {"$group": {"_id": "$organisation_id", "n": {"$sum": {"$size": "$children"}}}},
+            {"$unwind": "$children"},
+            {
+                "$group": {
+                    "_id": {"organisation": "$organisation_id", "group": "$children.group_id"},
+                    "n": {"$sum": 1},
+                }
+            },
         ]
     )
-    return {row["_id"]: row["n"] async for row in rows}
+    counts = {}
+    async for row in rows:
+        counts.setdefault(row["_id"]["organisation"], {})[row["_id"]["group"]] = row["n"]
+    return counts
 
 
 @staff_router.get("", response_model=OrganisationList)
@@ -326,7 +377,7 @@ async def list_organisations(identity: Annotated[dict, Depends(require_staff)]):
         database = get_database()
         items = await database.kids_organisations.find({}).sort("name", 1).to_list(500)
         counts = await registered_counts(database, [item["_id"] for item in items])
-    return {"items": [public_organisation(item, counts.get(item["_id"], 0)) for item in items]}
+    return {"items": [public_organisation(item, counts.get(item["_id"])) for item in items]}
 
 
 @staff_router.post("", response_model=Organisation)
@@ -356,6 +407,7 @@ async def create_organisation(
             "code": new_code(),
             "registration_open": False,
             "groups": [],
+            "photo_day": None,
             "revision": 0,
             "created_at": current,
             "updated_at": current,
@@ -400,7 +452,7 @@ async def change(request, identity, organisation_id, action, plan):
     with database_errors():
         item = await transaction(database, write)
         counts = await registered_counts(database, [item["_id"]])
-    return public_organisation(item, counts.get(item["_id"], 0))
+    return public_organisation(item, counts.get(item["_id"]))
 
 
 @staff_router.patch("/{organisation_id}", response_model=Organisation)
@@ -418,6 +470,24 @@ async def update_organisation(
         return {"registration_open": body.registration_open}
 
     action = "opened" if body.registration_open else "closed"
+    return await change(request, identity, organisation_id, action, plan)
+
+
+@staff_router.put("/{organisation_id}/photo-day", response_model=Organisation)
+async def save_photo_day(
+    organisation_id: UUID,
+    body: PhotoDayUpdate,
+    request: Request,
+    identity: Annotated[dict, Depends(require_staff_write)],
+):
+    photo_day = body.model_dump(mode="json")["photo_day"]
+
+    async def plan(database, current, session):
+        if current["revision"] != body.expected_revision:
+            raise HTTPException(409, CHANGED)
+        return {"photo_day": photo_day}
+
+    action = "photo_day_saved" if photo_day else "photo_day_removed"
     return await change(request, identity, organisation_id, action, plan)
 
 
@@ -493,7 +563,19 @@ async def list_registrations(
             .limit(page_size + 1)
             .to_list(page_size + 1)
         )
+        families = {}
+        linked = list({item["family_id"] for item in items if item["family_id"]})
+        if linked:
+            # Siblings may have been registered separately, on another page of this list.
+            async for item in database.kids_registrations.find(
+                {"organisation_id": str(organisation_id), "family_id": {"$in": linked}},
+                {"family_id": 1, "children.uid": 1, "children.first": 1, "children.last": 1},
+            ).sort([("created_at", 1), ("_id", 1)]):
+                families.setdefault(item["family_id"], []).extend(item["children"])
     return {
-        "items": [public_registration(item) for item in items[:page_size]],
+        "items": [
+            public_registration(item, families.get(item["family_id"], []))
+            for item in items[:page_size]
+        ],
         "next_cursor": items[page_size - 1]["_id"] if len(items) > page_size else None,
     }

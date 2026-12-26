@@ -76,7 +76,8 @@ The browser version of the app is served by the website at `/app`
 and dashboard were brought back to the Claude Design prototype at the same time.
 
 Child registration is real from the parent's form to the staff page
-([Kids registration](../kids-registration.md)). The rest of the Kids workspace still shows sample data.
+([Kids registration](../kids-registration.md)). The Kids Dashboard, Bookings, Shoot Tracker and Inquiries read
+real records; Kids finance and the organisation portal still show sample data.
 
 Next, in order:
 1. the owner's review and merge of draft PR #15, which hardens the backend, website and build, and

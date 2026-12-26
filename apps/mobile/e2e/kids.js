@@ -14,7 +14,8 @@ const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' :
     const text = () => pg.evaluate(() => document.body.innerText);
     const ov = () => pg.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     const shot = (n) => (shots ? pg.screenshot({ path: `${shots}/kids-${sn}-${n}.png` }) : Promise.resolve());
-    const shotOf = (page, n) => (shots ? page.screenshot({ path: `${shots}/kids-${sn}-${n}.png`, fullPage: true }) : Promise.resolve());
+    // The app scrolls inside the page, so a tall window shows all of it.
+    const shotOf = async (page, n) => { if (!shots) return; await page.setViewportSize({ width: w, height: 2600 }); await quiet(page); await page.screenshot({ path: `${shots}/kids-${sn}-${n}.png` }); await page.setViewportSize({ width: w, height: h }); await quiet(page); };
     const T = (n) => `[${sn}] ${n}`;
     try {
       // 1 landing
@@ -137,13 +138,39 @@ const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' :
       await staff.reload(); await quiet(staff);
       await staff.getByRole('button', { name: school, exact: true }).click(); await quiet(staff);
       t = await staffText();
-      ok(T('staff see who registered and what they agreed to'), t.includes(uid1) && /sam@example\.com/.test(t) && /2 registered/.test(t) && /Consent: Individual portrait, Class \/ group photo/.test(t) && /Excluded from all photos/.test(t) && /Linked as siblings/.test(t), t.slice(0, 900));
+      ok(T('staff see who registered and what they agreed to'), t.includes(uid1) && /sam@example\.com/.test(t) && /2 registered/.test(t) && /Individual portrait\s+AGREED/i.test(t) && /Excluded from all photos/.test(t), t.slice(0, 900));
+      const card = (t.match(/CHILD\s+Oliver Thompson[\s\S]*/i) || [''])[0];
+      ok(T('a registration names every detail and links the child to school, class, teacher and sibling'), [/Child's number\s+IK-\d{6}/, /School or club\s+QA Primary/, /Class\s+3B/, /Teacher\s+Mr James Carter/, /Year level or age\s+Year 3/, /Linked siblings\s+Mia Thompson \(IK-\d{6}\)/, /Photo consent for Oliver/i, /Illuminate marketing\s+NOT AGREED/i, /Registered by \(parent or guardian\)\s+Name\s+Sam Thompson/i, /Phone\s+Not given/].every((r) => r.test(card)), card.slice(0, 900));
       await shotOf(staff, 'admin-kids-registrations');
       await staff.getByRole('button', { name: 'Remove 3B' }).click(); await staff.getByText(/Children are registered in this group/).waitFor();
       await staff.getByRole('button', { name: 'Close registrations' }).click(); await staff.getByText(/Registrations are closed/).waitFor(); await quiet(staff);
       ok(T('staff organisations no overflow'), (await staff.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
       await pg.getByRole('button', { name: 'Enter another linking code' }).click(); await enterCode(schoolCode);
       ok(T('closing registrations stops the code'), /doesn't match an open registration/.test(await text()));
+      // the same school in every other Kids list, with its photo day
+      const staffGo = async (path) => { await staff.evaluate((p) => { history.pushState({}, '', p); window.dispatchEvent(new PopStateEvent('popstate')); }, path); await quiet(staff); };
+      const staffWide = () => staff.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      await staffGo('/illuminate-kids?seg=tracker');
+      ok(T('a school without a photo day is still in the tracker'), (await staffText()).includes(school) && /No photo day booked yet/.test(await staffText()));
+      await staffGo('/illuminate-kids?seg=bookings');
+      await staff.getByRole('button', { name: `Add photo day for ${school}` }).click();
+      await staff.getByLabel('Date', { exact: true }).fill('31/2/2098'); await staff.getByRole('button', { name: 'Save photo day' }).click();
+      ok(T('a photo day needs a real date'), /as day\/month\/year/.test(await staffText()));
+      await staff.getByLabel('Date', { exact: true }).fill('14/6/2098'); await staff.getByRole('radio', { name: 'Confirmed' }).click(); await staff.getByLabel('Children expected (optional)').fill('40');
+      await staff.getByRole('button', { name: 'Save photo day' }).click(); await staff.getByRole('button', { name: `Change photo day for ${school}` }).waitFor(); await quiet(staff);
+      ok(T('the photo day is booked'), /14 Jun 2098 · 2 of 40 registered/.test(await staffText())); await shotOf(staff, 'admin-kids-bookings');
+      await staff.getByRole('tab', { name: 'Shoot Tracker' }).first().click(); await quiet(staff);
+      await staff.getByRole('button', { name: `${school}: set stage Shoot day` }).click(); await quiet(staff);
+      await staff.reload(); await quiet(staff); await staffGo('/illuminate-kids?seg=tracker');
+      ok(T('the stage is saved'), (await staff.getByRole('button', { name: `${school}: set stage Shoot day` }).getAttribute('aria-selected')) === 'true'); await shotOf(staff, 'admin-kids-tracker');
+      for (const [path, expected] of [['/illuminate-kids?seg=dash', '2 of 40 registered'], ['/bookings', '14 Jun 2098 · Confirmed'], ['/tracker', '14 Jun 2098 · Shoot day']]) {
+        await staffGo(path); t = await staffText();
+        ok(T(`${path} lists the real school, and no made-up one`), t.includes(school) && t.includes(expected) && !/Northcote|Merri Creek|Little Wattle|Sample data/.test(t), t.slice(-500)); ok(T(`${path} no overflow`), (await staffWide()) <= 0);
+        await shotOf(staff, 'staff' + path.replace(/\W+/g, '-'));
+      }
+      await staffGo('/illuminate-kids?seg=bookings'); await staff.getByRole('button', { name: `Change photo day for ${school}` }).click();
+      await staff.getByRole('button', { name: 'Remove photo day' }).click(); await staff.getByRole('button', { name: `Add photo day for ${school}` }).waitFor();
+      ok(T('a photo day can be removed'), true);
       await staff.context().close();
       // 4 org portal
       await nav('/kids/org');
@@ -170,7 +197,7 @@ const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' :
       t = await text(); ok(T('doc signs'), /Signed/.test(t) && !/Review and sign/.test(t));
       // 5 admin
       await nav('/sign-in'); await pg.getByText(/^studio$/i).first().click(); await pg.getByLabel('Email').fill('staff@example.test'); await pg.getByLabel('Password').fill('app-test-password'); await pg.getByText(/^Enter .* portal$/i).click(); await pg.waitForFunction(() => location.pathname === '/dashboard'); await quiet(pg);
-      t = await text(); ok(T('main dashboard carries Kids overview'), /KIDS BOOKINGS|Kids bookings/i.test(t) && /Open Kids/i.test(t));
+      t = await text(); ok(T('main dashboard carries Kids overview'), /Kids photo days/i.test(t) && /Open Kids/i.test(t));
       ok(T('main dashboard exposes no child names'), !/Oliver Thompson|Ruby Singh|Mia Thompson/.test(t));
       await shot('admin-dashboard');
       await nav('/bookings'); t = await text();
@@ -178,18 +205,13 @@ const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' :
       await nav('/inquiries'); await pg.getByRole('button', { name: /Quinn Tester/ }).first().click(); await pg.getByText('QA Test Kinder ' + sn).first().waitFor().catch(() => {});
       ok(T('the enquiry reached the studio inbox'), (await text()).includes(`Organisation: QA Test Kinder ${sn}`), (await text()).slice(0, 600));
       await nav('/illuminate-kids'); t = await text();
-      ok(T('kids workspace dashboard'), /Tentative requests/i.test(t) && /Registration progress/i.test(t) && /Sample data until this part/.test(t)); ok(T('kids workspace no overflow'), (await ov()) <= 0, 'ov=' + await ov());
+      ok(T('kids workspace dashboard'), /New inquiries/i.test(t) && /Registration progress/i.test(t) && !/Sample data/.test(t)); ok(T('kids workspace no overflow'), (await ov()) <= 0, 'ov=' + await ov());
       await shot('admin-kids-dash');
       await pg.getByRole('tab', { name: /Inquiries ·/ }).click(); await quiet(pg);
-      await pg.getByRole('button', { name: /Fitzroy Dance Academy/ }).click(); await quiet(pg);
-      t = await text();
-      ok(T('only allowed transitions offered'), /TAKE INTO REVIEW/i.test(t) && /FLAG FOR A HUMAN/i.test(t) && /CLOSE REQUEST/i.test(t) && !/CONFIRM PHOTO DAY/i.test(t));
-      await pg.getByRole('button', { name: /Take into review/i }).click(); await quiet(pg);
-      t = await text();
-      ok(T('transition applied + audit + org-visible message'), /Tentative request → Awaiting studio/.test(t) && /awaiting studio confirmation/.test(t) && /CONFIRM PHOTO DAY/i.test(t));
-      await shot('admin-kids-inquiry');
-      await pg.getByRole('tab', { name: 'Shoot Tracker' }).first().click(); await quiet(pg);
-      await pg.getByRole('button', { name: 'Northcote Primary School: set phase Galleries live' }).click(); await quiet(pg);
+      ok(T('kids inquiries are the real ones'), /Quinn Tester/.test(await text()) && !/Fitzroy|Brigid/.test(await text())); await shot('admin-kids-inquiries');
+      await pg.getByRole('button', { name: /Quinn Tester/ }).first().click(); await pg.getByText('QA Test Kinder ' + sn).first().waitFor().catch(() => {});
+      ok(T('a kids inquiry opens in the inbox'), (await text()).includes(`Organisation: QA Test Kinder ${sn}`));
+      await nav('/illuminate-kids');
       await pg.getByRole('tab', { name: 'Finance' }).click(); await quiet(pg);
       t = await text(); ok(T('kids finance separate books'), /\$7,000/.test(t) && /1 overdue/i.test(t));
       await pg.getByRole('button', { name: /Mark paid/i }).first().click(); await quiet(pg);
@@ -198,7 +220,7 @@ const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' :
       await nav('/finance'); t = await text();
       ok(T('studio Finance shows no Kids data'), !/KI-100\d|Northcote|Little Wattle|Merri Creek/.test(t));
       await nav('/kids/org'); await pg.getByRole('button', { name: 'Shoot tracker' }).click(); await quiet(pg);
-      ok(T('org tracker reads phase set by studio'), (await pg.getByLabel('Galleries live, current phase').count()) === 1);
+      ok(T('org tracker shows the current phase'), (await pg.getByLabel('Registrations open, current phase').count()) === 1);
       await shot('org-tracker');
       await nav('/marketing'); t = await text();
       ok(T('marketing page links to Kids'), /Visit Illuminate Kids/.test(t)); ok(T('marketing no overflow'), (await ov()) <= 0);
