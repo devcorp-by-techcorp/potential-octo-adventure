@@ -3,28 +3,6 @@
  * feature screens consume). In production this comes from the backend.
  */
 
-export const CLIENT = {
-  name: "Eleanor & James Whitfield",
-  short: "E&J",
-  email: "eleanor.whitfield@hey.com",
-  eventDate: "2026-06-14",
-  eventType: "Wedding",
-  venue: "Stones of the Yarra Valley · VIC",
-  package: "Signature",
-  phaseIdx: 6,
-};
-
-export const PHASES = [
-  { label: "Inquiry Received", description: "We've received your enquiry and are reviewing dates." },
-  { label: "Agreement Sent", description: "Your photography agreement awaits signature." },
-  { label: "Deposit Pending", description: "A 30% retainer secures your date." },
-  { label: "Date Confirmed", description: "You're booked. Pre-shoot consultation scheduled." },
-  { label: "Shoot Day", description: "The day of. We can't wait." },
-  { label: "Curating Your Gallery", description: "Carefully selecting your images. Allow 4–6 weeks." },
-  { label: "Gallery Delivered", description: "Your private gallery is live. Select your favourites." },
-  { label: "Archived", description: "Your collection is archived in perpetuity." },
-];
-
 const proof = (id: string, pid: string, label: string, ratio: number) => ({ id, pid, label, ratio });
 export const PROOFS = [
   proof("p01", "1519741497674-611481863552", "Ceremony · 4:12pm", 4 / 5),
@@ -58,23 +36,6 @@ export const BOOKINGS: Booking[] = [
 ];
 
 // ── Client portal: correspondence, filed documents, print collection ──
-export interface InboxItem {
-  id: string; title: string; from: string; sentAt: string;
-  requiresSignature: boolean; pages: number; read: boolean; preview: string;
-}
-export const INBOX_INITIAL: InboxItem[] = [
-  {
-    id: "i1", title: "Optional Portfolio & Marketing Release", from: "Studio Director",
-    sentAt: "2026-05-02", requiresSignature: true, pages: 3, read: false,
-    preview: "Optional consent allowing Illuminate Studios to feature select images from your collection in portfolio and editorial submissions.",
-  },
-  {
-    id: "i2", title: "Pre-Shoot Questionnaire", from: "Studio Director",
-    sentAt: "2026-04-28", requiresSignature: false, pages: 2, read: true,
-    preview: "A brief questionnaire covering family groupings, must-have shots, and venue logistics.",
-  },
-];
-
 export interface ClientDoc { id: string; title: string; type: string; signedAt: string; size: string; pages: number; }
 export const CLIENT_DOCS_INITIAL: ClientDoc[] = [
   { id: "d1", title: "Wedding Photography Agreement", type: "Contract", signedAt: "2026-02-14", size: "382 KB", pages: 8 },
@@ -128,16 +89,7 @@ export const PACKAGES: Package[] = [
   },
 ];
 
-export const INTAKE_STEPS = [
-  { title: "Your details", fields: [ { key: "names", label: "Names", type: "text", ph: "Both partners" }, { key: "email", label: "Best email", type: "text", ph: "you@email.com" } ] },
-  { title: "The day", fields: [ { key: "date", label: "Wedding date", type: "text", ph: "Date" }, { key: "venue", label: "Venue", type: "text", ph: "Where" }, { key: "guests", label: "Approx. guest count", type: "text", ph: "e.g. 120" } ] },
-  { title: "Moments that matter", fields: [ { key: "moments", label: "Select the moments you want prioritised", type: "chips", options: ["Getting ready", "First look", "Ceremony", "Family formals", "Reception", "Send-off"] } ] },
-  { title: "Anything else", fields: [ { key: "notes", label: "Must-have shots or notes for the photographer", type: "area", ph: "Tell us what matters most…" } ] },
-] as const;
-
 // ── Helpers ──
-const TODAY = new Date("2026-05-14");
-export const daysUntil = (iso: string) => Math.max(0, Math.round((new Date(iso).getTime() - TODAY.getTime()) / 86400000));
 export const money = (n: number) => "AUD " + n.toLocaleString("en-AU");
 export const money$ = (n: number) => "$" + n.toLocaleString("en-AU");
 export const dayOf = (iso: string) => new Date(iso).getDate();

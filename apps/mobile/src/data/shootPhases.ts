@@ -7,8 +7,7 @@
  * phases (no booking state holds them; e-signature and finance in step 4, an archive policy later),
  * and setting a phase independently of the booking's stage.
  *
- * The descriptions are copied from the seeded `PHASES` in `seed.ts` for the same labels, which the
- * client portal still reads until step 3 (e2e/query.js checks they stay the same).
+ * The descriptions are written for clients: their home screen shows them.
  */
 import type { BookingState } from "~/query/keys";
 

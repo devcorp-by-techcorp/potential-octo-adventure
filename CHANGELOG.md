@@ -26,6 +26,11 @@ format. Nothing has been released yet.
   sender but kept the details on their device.
 - Luma greets signed-in clients by first name and visitors by the time of day. The app no longer
   greets every client as a fictional couple.
+- The app's client home, profile and inbox show the client's own bookings, enquiries and messages
+  with the studio, in place of sample ones. A planned date is marked as not confirmed. The sample
+  document signing in the inbox is gone.
+- The app's pre-shoot questionnaire reaches the studio, as a message in the client's conversation.
+  Before, it said it had been sent but kept the answers on the device.
 - Studio web portal: a shared enquiry inbox with private notes, planning bookings created from
   enquiries, and a contacts directory. A booking cannot yet be marked confirmed.
 - Client invitations, giving a client access to their own enquiry.

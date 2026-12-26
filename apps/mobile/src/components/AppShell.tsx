@@ -66,7 +66,7 @@ function NavIcon({ item, on, size = 22 }: { item: NavItem; on: boolean; size?: n
  */
 export function AppShell({ items, roleLabel, maxTabs }: { items: NavItem[]; roleLabel: string; maxTabs?: number }) {
   const { theme } = useTokens();
-  const { isCompact, isWide, width, height, orientation, deviceClass } = useResponsive();
+  const { isCompact, isWide } = useResponsive();
   const client = useSignedInClient();
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
@@ -91,13 +91,6 @@ export function AppShell({ items, roleLabel, maxTabs }: { items: NavItem[]; role
         <Text style={{ fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 2, fontSize: 9, fontWeight: "600", color: theme.brand.gold }}>{roleLabel}</Text>
         <Text numberOfLines={1} style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: 22, color: theme.ink.primary }}>{title}</Text>
       </View>
-      {width >= 560 ? (
-        <View style={{ borderWidth: 1, borderColor: theme.border.subtle, borderRadius: 3, paddingVertical: 5, paddingHorizontal: 8 }}>
-          <Text style={{ fontFamily: "JetBrainsMono_400Regular", fontSize: 10, color: theme.ink.tertiary }}>
-            {Math.round(width)}×{Math.round(height)} · {orientation} · {deviceClass}
-          </Text>
-        </View>
-      ) : null}
       {client ? (
         <Pressable onPress={() => router.replace("/(client)/profile" as any)} accessibilityRole="button" accessibilityLabel="Your profile" style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: theme.border.gold, backgroundColor: theme.brand.goldMuted, alignItems: "center", justifyContent: "center" }}>
           <Initials name={client.name} />

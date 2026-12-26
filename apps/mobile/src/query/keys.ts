@@ -28,6 +28,11 @@ export const keys = {
   contactDetail: (id: string, { after }: { after?: string }) => ["contacts", "detail", id, { after }] as const,
   reporting: () => ["reporting"] as const,
   dashboard: () => ["dashboard"] as const,
+  // The signed-in client's own records.
+  myBookings: () => ["my", "bookings"] as const,
+  myEnquiries: () => ["my", "enquiries"] as const,
+  /** `count` is how many of the newest messages are read. */
+  myConversation: (enquiryId: string, count: number) => ["my", "conversation", enquiryId, { count }] as const,
 };
 
 /**
