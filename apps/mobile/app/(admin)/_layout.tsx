@@ -10,7 +10,7 @@ import { SessionGate } from "~/components/SessionGate";
  * client surface and Luma is reached from the header, not the nav.
  */
 const NAV: NavItem[] = [
-  { name: "dashboard", label: "Dashboard", icon: "sparkle", href: "/(admin)/dashboard" },
+  { name: "dashboard", label: "Dashboard", icon: "gauge", href: "/(admin)/dashboard" },
   { name: "bookings", label: "Bookings", icon: "calendar", href: "/(admin)/bookings" },
   { name: "inquiries", label: "Inquiries", icon: "inbox", href: "/(admin)/inquiries" },
   { name: "tracker", label: "Shoot Tracker", icon: "camera", href: "/(admin)/tracker" },
@@ -18,8 +18,8 @@ const NAV: NavItem[] = [
   { name: "contacts", label: "Contacts", icon: "users", href: "/(admin)/contacts" },
   { name: "staff", label: "Studio Staff", icon: "user", href: "/(admin)/staff" },
   { name: "documents", label: "Documents", icon: "doc", href: "/(admin)/documents" },
-  { name: "finance", label: "Finance", icon: "pricing", href: "/(admin)/finance" },
-  { name: "content", label: "Site Content", icon: "settings", href: "/(admin)/content" },
+  { name: "finance", label: "Finance", icon: "dollar", href: "/(admin)/finance" },
+  { name: "content", label: "Site Content", icon: "globe", href: "/(admin)/content" },
 ];
 
 export default function AdminLayout() {

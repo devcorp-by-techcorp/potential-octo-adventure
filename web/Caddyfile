@@ -49,6 +49,25 @@
 		file_server
 	}
 
+	# Staff sign in to the app. The older staff pages stay at their own addresses under /studio/
+	# until the app has everything they do.
+	redir /studio /app/dashboard 302
+
+	# The Studio Suite app (apps/mobile), exported to live under /app. Its built files carry a
+	# hash in their names; every other /app address is one of the app's own screens.
+	@appfiles path /app/_expo/* /app/assets/*
+	handle @appfiles {
+		root * /srv
+		file_server
+	}
+	@app path /app /app/*
+	handle @app {
+		root * /srv
+		header Cache-Control "no-cache"
+		try_files {path} /app/index.html
+		file_server
+	}
+
 	handle {
 		root * /srv
 		header Cache-Control "no-cache"

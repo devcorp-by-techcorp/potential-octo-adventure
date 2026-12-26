@@ -92,7 +92,12 @@ with sync_playwright() as p:
     page.evaluate('localStorage.setItem("illuminate-theme", "dark")')
     page.reload(wait_until="networkidle")
     expect(page.locator("body")).to_have_attribute("data-theme", "light")
-    page.get_by_role("link", name="Studio access").click()
+    # Everyone signs in to the app, which the production server serves under /app. Vite does not,
+    # so check the addresses here and the older pages below.
+    for name, address in [("Studio access", "/app/dashboard"), ("Sign in", "/app/sign-in"),
+                          ("Client sign-in", "/app/sign-in")]:
+        expect(page.get_by_role("link", name=name, exact=True)).to_have_attribute("href", address)
+    page.goto(base_url + "/studio")
     expect(page.get_by_role("heading", name="Studio sign-in")).to_be_visible()
     expect(page.get_by_label("Staff email")).to_be_visible()
     page.goto(base_url + "/client")

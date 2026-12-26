@@ -12,5 +12,7 @@
 test_reports
 design-system
 _ds
-apps
+apps/mobile/dist-e2e
+apps/mobile/e2e
+apps/mobile/.expo
 infra

@@ -55,7 +55,7 @@ export function KidsOverview({ kind }: { kind: Kind }) {
     body = (
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
         {kpis.map((k) => (
-          <Pressable key={k.label} onPress={() => go({ seg: "dash" })} accessibilityRole="button" accessibilityLabel={`${k.label}: ${k.value}, ${k.hint}`} style={{ flexGrow: 1, flexBasis: width >= 420 ? 150 : "100%" }}>
+          <Pressable key={k.label} onPress={() => go({ seg: "dash" })} accessibilityRole="button" accessibilityLabel={`${k.label}: ${k.value}, ${k.hint}`} style={{ flexGrow: 1, flexBasis: width >= 340 ? 140 : "100%" }}>
             <Card gold={k.accent} style={{ padding: fs(18) }}>
               <Text style={label9(k.accent ? theme.brand.gold : theme.ink.tertiary)}>{k.label}</Text>
               <Display size={32} style={{ marginTop: 10, color: k.accent ? theme.brand.gold : theme.ink.primary }}>{k.value}</Display>

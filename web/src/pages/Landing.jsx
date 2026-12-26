@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowRight,
@@ -102,7 +101,7 @@ export default function Landing() {
           <a className="kids-header-link" href="/kids" aria-label="Illuminate Kids"><span className="kids-tag">Kids</span></a>
           <button className="icon-button bordered" aria-label="Ask Luma" onClick={() => setChatOpen(true)}><Sparkles size={18} /></button>
           <button className="studio-button secondary header-reserve" onClick={() => openBooking()}><CalendarDays size={16} />Reserve a date</button>
-          <Link className="studio-button primary" to="/client">Sign in</Link>
+          <a className="studio-button primary" href="/app/sign-in">Sign in</a>
           <button className="icon-button bordered menu-toggle" aria-label={menuOpen ? "Close menu" : "Open menu"} aria-expanded={menuOpen} aria-controls="main-navigation" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={18} /> : <Menu size={18} />}</button>
         </div>
         <nav className={`main-nav ${menuOpen ? "is-open" : ""}`} aria-label="Main navigation" id="main-navigation">
@@ -171,11 +170,11 @@ export default function Landing() {
       </main>
       <footer className="studio-footer marketing-footer">
         <div className="marketing-footer-inner">
-          <div className="footer-identity"><span>Illuminate Studios</span><a href={`mailto:${studioEmail}`}>{studioEmail}</a><p>Melbourne · Australia-wide</p><Link to="/studio">Studio access</Link></div>
+          <div className="footer-identity"><span>Illuminate Studios</span><a href={`mailto:${studioEmail}`}>{studioEmail}</a><p>Melbourne · Australia-wide</p><a href="/app/dashboard">Studio access</a></div>
           <div className="footer-actions">
             <button className="studio-button primary" onClick={() => openBooking()}><CalendarDays size={16} />Reserve a date</button>
             <button className="studio-button secondary" onClick={() => setChatOpen(true)}><Sparkles size={18} />Ask Luma</button>
-            <Link className="studio-button secondary" to="/client">Client sign-in<ArrowRight size={16} /></Link>
+            <a className="studio-button secondary" href="/app/sign-in">Client sign-in<ArrowRight size={16} /></a>
           </div>
         </div>
       </footer>

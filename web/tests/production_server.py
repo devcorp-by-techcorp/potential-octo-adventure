@@ -10,6 +10,7 @@ import contextlib
 import http.client
 import json
 import os
+import re
 import socket
 import subprocess
 import tempfile
@@ -199,12 +200,25 @@ def main():
                         time.sleep(0.1)
                     else:
                         raise RuntimeError("Production server did not become healthy")
-                    for path in ["/", "/studio", "/studio/enquiries/example"]:
+                    for path in ["/", "/studio/home", "/studio/enquiries/example"]:
                         status, headers, body = request(port, path)
                         assert status == 200 and b'<div id="root">' in body, path
                         assert headers.get("Cache-Control") == "no-cache"
                         assert_protected(headers, path)
                     assert request(port, "/assets/missing.js")[0] == 404
+                    # Staff sign in to the app, which is served under /app.
+                    status, headers, body = request(port, "/studio")
+                    assert (status, headers.get("Location")) == (302, "/app/dashboard")
+                    for path in ["/app", "/app/", "/app/dashboard", "/app/kids/register"]:
+                        status, headers, body = request(port, path)
+                        assert status == 200 and b"/app/_expo/static/js/web/" in body, path
+                        assert headers.get("Cache-Control") == "no-cache"
+                        assert_protected(headers, path)
+                    script = re.search(rb'src="(/app/_expo/[^"]+)"', body).group(1).decode()
+                    status, headers, body = request(port, script)
+                    assert status == 200 and "javascript" in headers["Content-Type"], script
+                    assert request(port, "/app/_expo/missing.js")[0] == 404
+                    assert request(port, "/app/assets/missing.png")[0] == 404
                     assert request(port, "/brand/lens-dark.png")[0] == 200
                     status, headers, body = request(port, "/api/auth/session?probe=1", "POST", {
                         "Cookie": "probe=value", "Origin": "https://studio.example.com",

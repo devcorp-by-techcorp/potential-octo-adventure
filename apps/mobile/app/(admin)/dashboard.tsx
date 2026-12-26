@@ -22,7 +22,7 @@ import { useSession } from "~/state/session";
 import { keys } from "~/query/keys";
 import type { BookingState } from "~/query/keys";
 import { useStudioQuery } from "~/query/QueryProvider";
-import { calendarLabel, daysBetween, localDateTime, melbourneToday } from "~/data/dates";
+import { calendarLabel, daysBetween, longDateLabel, localDateTime, melbourneToday } from "~/data/dates";
 import { LADDER, phaseFor } from "~/data/shootPhases";
 import type { LadderPhase } from "~/data/shootPhases";
 import {
@@ -37,7 +37,7 @@ export default function Dashboard() {
   const { theme, space } = useTokens();
   const { fs, gutter, width } = useResponsive();
   const { api } = useSession();
-  const kpiCols = width >= 760 ? 4 : width >= 420 ? 2 : 1;
+  const kpiCols = width >= 760 ? 4 : width >= 340 ? 2 : 1;
   const counts = useStudioQuery(keys.dashboard(), () => getDashboard(api));
   const report = useReporting();
   const c = counts.data;
@@ -63,13 +63,17 @@ export default function Dashboard() {
   const failed = [counts, report].filter((q) => q.isError);
   return (
     <ScrollView contentContainerStyle={{ padding: gutter, gap: space.s5 }}>
+      <View>
+        <Eyebrow>{`Welcome back · ${longDateLabel(melbourneToday())}`}</Eyebrow>
+        <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontStyle: "italic", fontSize: 17, marginTop: 8, color: theme.ink.secondary }}>A view of the season.</Text>
+      </View>
       <View style={{ gap: 12 }}>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
           {kpis.map((k) => (
             <View key={k.id} testID={`kpi-${k.id}`} style={{ flexGrow: 1, flexBasis: basis }}>
-              <Card gold={k.accent} style={{ flexGrow: 1, padding: fs(18) }}>
+              <Card gold={k.accent} style={{ flexGrow: 1, padding: 14 }}>
                 <Text style={{ fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 1.4, fontSize: 9, color: k.accent ? theme.brand.gold : theme.ink.tertiary }}>{k.label}</Text>
-                <Display size={40} style={{ marginTop: 10, color: k.accent ? theme.brand.gold : theme.ink.primary }}>{k.value !== undefined ? String(k.value) : k.failed ? "—" : "…"}</Display>
+                <Display size={30} style={{ marginTop: 10, color: k.accent ? theme.brand.gold : theme.ink.primary }}>{k.value !== undefined ? String(k.value) : k.failed ? "—" : "…"}</Display>
                 <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontStyle: "italic", fontSize: 13, marginTop: 4, color: theme.ink.tertiary }}>{k.value === undefined ? (k.failed ? "not loaded" : "loading") : k.failed ? "last loaded figure" : k.hint}</Text>
               </Card>
             </View>
@@ -84,11 +88,11 @@ export default function Dashboard() {
         {r && report.isSuccess && counts.isSuccess ? <Body muted size={12}>{`Observed at ${localDateTime(r.observed_at)}`}</Body> : null}
       </View>
 
-      {/* Company-wide view: Kids operations surface here; Kids finance and child details never do. */}
-      <KidsOverview kind="dashboard" />
-
       <Upcoming />
       <PhaseLane counts={c} failed={counts.isError} />
+
+      {/* Company-wide view: Kids operations surface here; Kids finance and child details never do. */}
+      <KidsOverview kind="dashboard" />
     </ScrollView>
   );
 }
