@@ -1,9 +1,9 @@
 # Studio Suite collection schemas
 
 This directory contains one MongoDB `$jsonSchema` document for each of the
-**28 implemented collections** in `studio_suite`. [manifest.json](manifest.json)
-links every schema to its backend source files and its indexes: 42 secondary
-indexes plus 28 automatic `_id` indexes.
+**30 implemented collections** in `studio_suite`. [manifest.json](manifest.json)
+links every schema to its backend source files and its indexes: 47 secondary
+indexes plus 30 automatic `_id` indexes.
 
 The definitions describe persisted BSON documents, not HTTP request/response
 bodies. They are exported from [export_database_schemas.py](../export_database_schemas.py),
@@ -87,6 +87,8 @@ expiry rules and live index readiness checks.
 | [document_upload_heads](document_upload_heads.schema.json) | 0 |
 | [document_version_heads](document_version_heads.schema.json) | 0 |
 | [document_versions](document_versions.schema.json) | 3 |
+| [kids_organisations](kids_organisations.schema.json) | 1 |
+| [kids_registrations](kids_registrations.schema.json) | 2 |
 | [luma_sessions](luma_sessions.schema.json) | 1 |
 | [public_content](public_content.schema.json) | 0 |
 | [public_content_commands](public_content_commands.schema.json) | 1 |

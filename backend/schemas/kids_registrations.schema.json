@@ -1,0 +1,138 @@
+{
+  "$jsonSchema": {
+    "title": "kids_registrations",
+    "bsonType": "object",
+    "properties": {
+      "_id": {
+        "bsonType": "string",
+        "description": "The request UUID the parent's device made for this form."
+      },
+      "organisation_id": {
+        "bsonType": "string"
+      },
+      "payload_hash": {
+        "bsonType": "string"
+      },
+      "guardian": {
+        "bsonType": "object",
+        "properties": {
+          "name": {
+            "bsonType": "string"
+          },
+          "email": {
+            "bsonType": "string"
+          },
+          "phone": {
+            "bsonType": "string"
+          }
+        },
+        "required": [
+          "name",
+          "email",
+          "phone"
+        ],
+        "additionalProperties": true
+      },
+      "second_guardian": {
+        "bsonType": [
+          "object",
+          "null"
+        ]
+      },
+      "children": {
+        "bsonType": "array",
+        "items": {
+          "bsonType": "object",
+          "properties": {
+            "uid": {
+              "bsonType": "string",
+              "pattern": "^IK-\\d{6}$"
+            },
+            "group_id": {
+              "bsonType": "string"
+            },
+            "first": {
+              "bsonType": "string"
+            },
+            "last": {
+              "bsonType": "string"
+            },
+            "year": {
+              "bsonType": "string"
+            },
+            "consent": {
+              "bsonType": "object",
+              "properties": {
+                "portrait": {
+                  "bsonType": "bool"
+                },
+                "group": {
+                  "bsonType": "bool"
+                },
+                "sibling": {
+                  "bsonType": "bool"
+                },
+                "yearbook": {
+                  "bsonType": "bool"
+                },
+                "marketing": {
+                  "bsonType": "bool"
+                }
+              },
+              "required": [
+                "portrait",
+                "group",
+                "sibling",
+                "yearbook",
+                "marketing"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "uid",
+            "group_id",
+            "first",
+            "last",
+            "year",
+            "consent"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "family_id": {
+        "bsonType": [
+          "string",
+          "null"
+        ]
+      },
+      "consent_version": {
+        "bsonType": [
+          "int",
+          "long"
+        ],
+        "minimum": 0
+      },
+      "attested": {
+        "bsonType": "bool"
+      },
+      "created_at": {
+        "bsonType": "date",
+        "description": "UTC instant stored as a BSON date, with millisecond precision."
+      }
+    },
+    "required": [
+      "_id",
+      "organisation_id",
+      "payload_hash",
+      "guardian",
+      "second_guardian",
+      "children",
+      "family_id",
+      "consent_version",
+      "attested",
+      "created_at"
+    ],
+    "additionalProperties": true
+  }
+}

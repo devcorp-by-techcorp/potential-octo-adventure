@@ -8,6 +8,7 @@ export type Mutation =
   | { kind: "createBooking"; enquiryId: string }
   | { kind: "bookingUpdate"; bookingId: string }
   | { kind: "grantRevoke"; clientId: string }
+  | { kind: "kidsOrganisation" }
   | { kind: "myMessage"; enquiryId: string };
 
 export function invalidationsFor(m: Mutation): ReadonlyArray<readonly unknown[]> {
@@ -25,6 +26,8 @@ export function invalidationsFor(m: Mutation): ReadonlyArray<readonly unknown[]>
     case "bookingUpdate":
       // The tracker reads the bookings list, so this refreshes it too.
       return [["bookings", "detail", m.bookingId], ["bookings", "list"], ["dashboard"]];
+    case "kidsOrganisation":
+      return [["kids"]];
     case "myMessage":
       // Every loaded length of the one conversation, so unread counts follow too.
       return [["my", "conversation", m.enquiryId]];

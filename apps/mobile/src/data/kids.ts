@@ -7,7 +7,7 @@
  *    from all photos.
  *  - Studio staff see a child's name and unique number only once a guardian has
  *    completed registration. Until then a roster entry is a count, not a name.
- *  - Name matching and sibling linking never cross organisations.
+ *  - Sibling linking never crosses organisations.
  *  - Enquiries follow the studio's tentative-request state machine: nothing is
  *    booked or held until the studio confirms.
  */
@@ -78,6 +78,7 @@ export const STAFF_ROLES = ["Teacher", "Educator", "Coach", "Assistant coach", "
 export const GROUP_KINDS: GroupKind[] = ["Class", "Team", "Group"];
 export const KIND_BG: Record<GroupKind, string> = { Class: K.greenTint, Team: K.goldTint, Group: K.panelSoft };
 
+/** Changing this wording means raising CONSENT_VERSION in backend/kids_registration.py. */
 export const TIERS: { k: ConsentKey; label: string; sub: string }[] = [
   { k: "portrait", label: "Individual portrait", sub: "A portrait of your child on their own." },
   { k: "group", label: "Class / group photo", sub: "Your child appears in their class, group or team photo." },
@@ -173,7 +174,7 @@ export const seedKidsExpenses = (): KidsExpense[] => [
 export const norm = (s: string) => (s || "").trim().toLowerCase();
 export const fullName = (p: { first: string; last: string }) => `${p.first} ${p.last}`.trim();
 export const registeredCount = (g: KidsGroup) => g.roster.filter((r) => r.childId).length;
-export const groupLabel = (g: KidsGroup) => `${g.name} · ${g.lead}`;
+export const groupLabel = (g: { name: string; lead: string }) => `${g.name} · ${g.lead}`;
 export const EMAIL_RE = /\S+@\S+\.\S+/;
 
 export function orgStats(db: KidsDb, orgId: string) {
@@ -185,16 +186,6 @@ export function orgStats(db: KidsDb, orgId: string) {
   };
 }
 
-/** A guardian's registered children at one organisation (siblings may sit in different groups). */
-export function guardianKidsAt(db: KidsDb, guardianId: string | null, orgId: string): KidsChild[] {
-  if (!guardianId) return [];
-  return db.children.filter((c) => c.guardianId === guardianId &&
-    c.groupIds.some((id) => db.groups.find((g) => g.id === id)?.orgId === orgId));
-}
-
-export const siblingsOf = (db: KidsDb, c: KidsChild): KidsChild[] =>
-  c.famId ? db.children.filter((x) => x.famId === c.famId && x.id !== c.id) : [];
-
 /** Consent summary. The sibling tier only counts once the child is sibling-linked. */
 export function consentSummary(consent: Consent, siblingLinked: boolean): { text: string; excluded: boolean } {
   const on = TIERS.filter((t) => consent[t.k] && (t.k !== "sibling" || siblingLinked));
@@ -204,90 +195,9 @@ export function consentSummary(consent: Consent, siblingLinked: boolean): { text
 }
 
 // ── Parent registration ───────────────────────────────────────────────────
+/** One child on the registration form. */
 export interface DraftChild { groupId: string; first: string; last: string; year: string; consent: Consent; }
 export const blankDraftChild = (): DraftChild => ({ groupId: "", first: "", last: "", year: "", consent: {} });
-
-export interface GroupMatch { key: string; childIndex: number; groupId: string; rosterId: string; }
-
-/**
- * Other groups in the SAME organisation whose roster carries an unregistered
- * entry with the same first and last name. Offered to the parent for explicit
- * permission; nothing is linked without it.
- */
-export function findGroupMatches(db: KidsDb, orgId: string, kids: DraftChild[]): GroupMatch[] {
-  const out: GroupMatch[] = [];
-  kids.forEach((k, childIndex) => db.groups.forEach((g) => {
-    if (g.id === k.groupId || g.orgId !== orgId) return;
-    const r = g.roster.find((x) => !x.childId && norm(x.first) === norm(k.first) && norm(x.last) === norm(k.last));
-    if (r) out.push({ key: `${childIndex}:${g.id}`, childIndex, groupId: g.id, rosterId: r.id });
-  }));
-  return out;
-}
-
-export interface RegistrationInput {
-  orgId: string;
-  guardianId: string | null;
-  guardian: { name: string; email: string; phone: string };
-  second: { name: string; email: string } | null;
-  kids: DraftChild[];
-  linkSiblings: boolean;
-  picked: GroupMatch[];
-}
-
-let seq = 0;
-const nextId = (prefix: string) => `${prefix}${Date.now().toString(36)}${(seq++).toString(36)}`;
-
-/**
- * Save a registration: issue each child a permanent unique number, attach them
- * to their chosen group (claiming a matching roster entry if the organisation
- * already listed them), link the extra groups the parent approved, and
- * optionally link siblings under one family id.
- */
-export function commitRegistration(db: KidsDb, input: RegistrationInput): { db: KidsDb; guardianId: string } {
-  const guardianId = input.guardianId ?? nextId("p");
-  const used = new Set(db.children.map((c) => c.uid));
-  const existing = guardianKidsAt(db, input.guardianId, input.orgId);
-  const existingIds = new Set(existing.map((c) => c.id));
-  const link = input.linkSiblings && existing.length + input.kids.length > 1;
-  const famId = link ? (existing.find((c) => c.famId)?.famId ?? nextId("f")) : null;
-  const groups = db.groups.map((g) => ({ ...g, roster: [...g.roster] }));
-
-  const newKids: KidsChild[] = input.kids.map((k, childIndex) => {
-    let uid: string;
-    do { uid = "IK-" + (100000 + Math.floor(Math.random() * 900000)); } while (used.has(uid));
-    used.add(uid);
-    const id = nextId("c");
-    const home = groups.find((g) => g.id === k.groupId);
-    if (home) {
-      const ri = home.roster.findIndex((x) => !x.childId && norm(x.first) === norm(k.first) && norm(x.last) === norm(k.last));
-      if (ri >= 0) home.roster[ri] = { ...home.roster[ri], childId: id };
-      else home.roster.push({ id: nextId("r"), first: k.first.trim(), last: k.last.trim(), childId: id });
-    }
-    const extra = input.picked.filter((m) => m.childIndex === childIndex);
-    extra.forEach((m) => {
-      const g = groups.find((x) => x.id === m.groupId);
-      const i = g ? g.roster.findIndex((x) => x.id === m.rosterId) : -1;
-      if (g && i >= 0) g.roster[i] = { ...g.roster[i], childId: id };
-    });
-    return {
-      id, uid, first: k.first.trim(), last: k.last.trim(), year: k.year.trim(), guardianId,
-      consent: famId ? { ...k.consent } : { ...k.consent, sibling: false },
-      famId, groupIds: [k.groupId, ...extra.map((m) => m.groupId)],
-    };
-  });
-
-  const guardians = input.guardianId
-    ? db.guardians
-    : [...db.guardians, { id: guardianId, name: input.guardian.name.trim(), email: input.guardian.email.trim(), phone: input.guardian.phone.trim(), g2: input.second }];
-
-  return {
-    guardianId,
-    db: {
-      ...db, groups, guardians,
-      children: [...db.children.map((c) => (famId && existingIds.has(c.id) ? { ...c, famId } : c)), ...newKids],
-    },
-  };
-}
 
 // ── Luma (Kids) ───────────────────────────────────────────────────────────
 export const KIDS_EMAIL = "enquiries@illuminatekids.com.au";

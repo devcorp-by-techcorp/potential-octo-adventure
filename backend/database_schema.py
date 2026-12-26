@@ -80,6 +80,11 @@ COLLECTIONS = {
         index([("grant_id", 1), ("document_id", 1), ("version", 1)], unique=True),
         index([("grant_id", 1), ("published", 1), ("status", 1), ("sequence", 1)]),
     ],
+    "kids_organisations": [index("code", unique=True)],
+    "kids_registrations": [
+        index([("organisation_id", 1), *PAGE], name="kids_registrations_page"),
+        index("children.uid", unique=True),
+    ],
     "public_content": [],
     "public_content_commands": [index([("actor_id", 1), ("command_id", 1)], unique=True)],
     "public_content_history": [index("revision", unique=True)],

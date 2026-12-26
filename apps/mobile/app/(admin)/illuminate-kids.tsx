@@ -15,12 +15,13 @@ import { View, Text, ScrollView, Pressable } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { useTokens } from "~/theme/useTokens";
 import { useResponsive } from "~/hooks/useResponsive";
-import { Eyebrow, Display, Card, Badge, Button } from "~/components/ui";
+import { Eyebrow, Display, Body, Card, Badge, Button } from "~/components/ui";
+import { Organisations } from "~/components/kids/Organisations";
 import { useKids } from "~/state/kids";
 import { useStudio } from "~/state/studio";
 import { dayOf, monShort } from "~/data/seed";
 import {
-  KIDS_PHASES, INQ_LABELS, INQ_FLOW, INQ_MESSAGES, inqState, transitionLabel, orgStats, siblingsOf, fullName,
+  KIDS_PHASES, INQ_LABELS, INQ_FLOW, INQ_MESSAGES, inqState, transitionLabel, orgStats,
   aud, dateLong, type InquiryState,
 } from "~/data/kids";
 
@@ -32,19 +33,17 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 export default function AdminKids() {
   const { theme, space } = useTokens();
   const { fs, gutter, width } = useResponsive();
-  const params = useLocalSearchParams<{ seg?: string; org?: string; inq?: string }>();
+  const params = useLocalSearchParams<{ seg?: string; inq?: string }>();
   const { db, inquiries, bookings, invoices, expenses, setPhase, transition, markPaid } = useKids();
   const { identity } = useStudio();
 
   const [seg, setSeg] = React.useState<Seg>(isSeg(one(params.seg)) ? (one(params.seg) as Seg) : "dash");
-  const [orgId, setOrgId] = React.useState<string>(one(params.org) ?? db.orgs[0].id);
   const [inqId, setInqId] = React.useState<string | null>(one(params.inq) ?? null);
   const [finSeg, setFinSeg] = React.useState<"invoices" | "expenses">("invoices");
 
   // Deep links from the main dashboard, bookings, inquiries and tracker.
-  const pSeg = one(params.seg), pOrg = one(params.org), pInq = one(params.inq);
+  const pSeg = one(params.seg), pInq = one(params.inq);
   React.useEffect(() => { if (isSeg(pSeg)) setSeg(pSeg); }, [pSeg]);
-  React.useEffect(() => { if (pOrg) setOrgId(pOrg); }, [pOrg]);
   React.useEffect(() => { if (pInq) setInqId(pInq); }, [pInq]);
 
   const twoPane = width >= 900;
@@ -53,7 +52,6 @@ export default function AdminKids() {
   const tentative = inquiries.filter((q) => inqState(q) === "tentative_request");
   const totals = db.orgs.reduce((a, o) => { const s = orgStats(db, o.id); return { reg: a.reg + s.registered, total: a.total + s.total }; }, { reg: 0, total: 0 });
   const upcoming = [...bookings].sort((a, b) => a.iso.localeCompare(b.iso));
-  const selOrg = orgById(orgId) ?? db.orgs[0];
   const selInq = inquiries.find((q) => q.id === inqId) ?? null;
   const actor = identity.manager.name || "Studio";
 
@@ -89,7 +87,6 @@ export default function AdminKids() {
 
   const statusTone = (s: string) => (s === "Confirmed" || s === "Paid" ? "success" : s === "Overdue" ? "warning" : "muted") as "success" | "warning" | "muted";
   const inqTone = (s: InquiryState) => (s === "confirmed" ? "success" : s === "tentative_request" ? "gold" : s === "abandoned" ? "muted" : "warning") as "success" | "gold" | "muted" | "warning";
-  const openOrg = (id: string) => { setOrgId(id); setSeg("orgs"); };
 
   return (
     <ScrollView contentContainerStyle={{ padding: gutter, gap: space.s5 }}>
@@ -101,6 +98,8 @@ export default function AdminKids() {
       </View>
 
       <SegStrip items={SEGS.map(([k, l]) => [k, k === "inquiries" && tentative.length ? `${l} · ${tentative.length}` : l] as [Seg, string])} value={seg} onPick={setSeg} />
+
+      {seg !== "orgs" ? <Body muted size={12}>Sample data until this part of Illuminate Kids is connected. Organisations is live.</Body> : null}
 
       {seg === "dash" ? (
         <>
@@ -117,7 +116,7 @@ export default function AdminKids() {
                 {upcoming.map((b, i) => {
                   const o = orgById(b.orgId); const sh = db.shoots[b.orgId]; const st = orgStats(db, b.orgId);
                   return (
-                    <Pressable key={b.id} onPress={() => openOrg(b.orgId)} accessibilityRole="button" accessibilityLabel={`${o?.name}, ${dateLong(b.iso)}`}
+                    <View key={b.id}
                       style={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 14, minHeight: 56, borderTopWidth: i ? 1 : 0, borderTopColor: theme.border.subtle }}>
                       <View style={{ width: 46, alignItems: "center", borderRightWidth: 1, borderRightColor: theme.border.subtle, paddingRight: 12 }}>
                         <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: 22, lineHeight: 24, color: theme.brand.gold }}>{dayOf(b.iso)}</Text>
@@ -131,7 +130,7 @@ export default function AdminKids() {
                         <Badge label={b.status} tone={statusTone(b.status)} />
                         <Text style={label9()}>{KIDS_PHASES[sh?.phase ?? 0]}</Text>
                       </View>
-                    </Pressable>
+                    </View>
                   );
                 })}
               </Card>
@@ -164,7 +163,7 @@ export default function AdminKids() {
           {upcoming.map((b) => {
             const o = orgById(b.orgId); const sh = db.shoots[b.orgId]; const st = orgStats(db, b.orgId);
             return (
-              <Pressable key={b.id} onPress={() => openOrg(b.orgId)} accessibilityRole="button">
+              <View key={b.id}>
                 <Card style={{ padding: 16, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
                   <View style={{ flex: 1, minWidth: 200 }}>
                     <Text style={rowTitle}>{o?.name}</Text>
@@ -175,7 +174,7 @@ export default function AdminKids() {
                     <Text style={{ fontFamily: "Inter_400Regular", fontSize: 11, color: theme.ink.tertiary }}>{b.children} children expected · {st.registered} of {st.total} registered</Text>
                   </View>
                 </Card>
-              </Pressable>
+              </View>
             );
           })}
         </View>
@@ -271,60 +270,7 @@ export default function AdminKids() {
         </View>
       ) : null}
 
-      {seg === "orgs" ? (
-        <View style={{ flexDirection: twoPane ? "row" : "column", gap: space.s5, alignItems: "flex-start" }}>
-          <View style={{ flex: twoPane ? 1 : undefined, alignSelf: "stretch", gap: 8, minWidth: 0 }}>
-            {db.orgs.map((o) => {
-              const st = orgStats(db, o.id); const on = o.id === selOrg.id;
-              return (
-                <Pressable key={o.id} onPress={() => setOrgId(o.id)} accessibilityRole="button" accessibilityState={{ selected: on }}>
-                  <Card gold={on} style={{ padding: 16, backgroundColor: on ? theme.brand.goldMuted : theme.surface.raised }}>
-                    <Text style={rowTitle}>{o.name}</Text>
-                    <Text style={[italic(), { marginTop: 2 }]}>{o.type} · {o.code}</Text>
-                    <Text style={{ fontFamily: "Inter_400Regular", fontSize: 11, color: theme.brand.gold, marginTop: 6 }}>{st.groups} {st.groups === 1 ? "group" : "groups"} · {st.registered} of {st.total} registered</Text>
-                  </Card>
-                </Pressable>
-              );
-            })}
-          </View>
-          <View style={{ flex: twoPane ? 1.4 : undefined, alignSelf: "stretch", gap: 12, minWidth: 0 }}>
-            <Card style={{ padding: fs(20) }}>
-              <Text style={label9()}>{selOrg.type} · {selOrg.code}</Text>
-              <Display size={24} style={{ marginTop: 6 }}>{selOrg.name}</Display>
-              <Text style={[italic(13.5), { marginTop: 4 }]}>{selOrg.manager}, {selOrg.managerRole} · {KIDS_PHASES[db.shoots[selOrg.id]?.phase ?? 0]}</Text>
-            </Card>
-            {db.groups.filter((g) => g.orgId === selOrg.id).map((g) => {
-              // Only registered children are resolved to a name. Everyone else is a count.
-              const registered = g.roster.filter((r) => r.childId).map((r) => db.children.find((c) => c.id === r.childId)).filter((c): c is NonNullable<typeof c> => !!c);
-              const hidden = g.roster.filter((r) => !r.childId).length;
-              return (
-                <Card key={g.id} style={{ padding: 16, gap: 10 }}>
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-                    <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: 19, color: theme.ink.primary }}>{g.name}</Text>
-                    <Badge label={g.kind} />
-                  </View>
-                  <Text style={{ fontFamily: "Inter_400Regular", fontSize: 11.5, lineHeight: 17, color: theme.ink.tertiary }}>
-                    {[`${g.lead} · ${g.leadRole}`, ...g.staff.map((s) => `${s.name} · ${s.role}`)].join("   ·   ")}
-                  </Text>
-                  {registered.map((c) => {
-                    const sibs = siblingsOf(db, c);
-                    return (
-                      <View key={c.id} style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: theme.border.subtle }}>
-                        <View style={{ flex: 1, minWidth: 0 }}>
-                          <Text style={{ fontFamily: "Inter_600SemiBold", fontSize: 13, color: theme.ink.primary }}>{fullName(c)}</Text>
-                          {sibs.length ? <Text style={italic(12.5)}>Sibling of {sibs.map(fullName).join(", ")}</Text> : null}
-                        </View>
-                        <Text selectable style={{ fontFamily: "JetBrainsMono_400Regular", fontSize: 11.5, color: theme.brand.gold }}>{c.uid}</Text>
-                      </View>
-                    );
-                  })}
-                  {hidden ? <Text style={italic()}>{hidden} awaiting registration · names withheld until registration is complete</Text> : null}
-                </Card>
-              );
-            })}
-          </View>
-        </View>
-      ) : null}
+      {seg === "orgs" ? <Organisations /> : null}
 
       {seg === "finance" ? (() => {
         const invoiced = invoices.reduce((n, i) => n + i.amount, 0);

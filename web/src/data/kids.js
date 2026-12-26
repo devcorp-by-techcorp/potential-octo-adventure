@@ -9,7 +9,7 @@ export const enquiryTypes = [
 ];
 export const registrationSteps = [
   { title: "Registrations open", text: "Your organisation lets parents know registrations are open." },
-  { title: "You get the details", text: "Your organisation gives you everything you need to register." },
+  { title: "You get a code", text: "Your organisation gives you a linking code to register with." },
   { title: "Register each child", text: "Add your child or children, their room, class or team, and link siblings." },
   { title: "Choose your consent", text: "Pick exactly what you agree to for each child. Only consented children are photographed." },
 ];

@@ -4,7 +4,7 @@
  * routes into the client vs studio-admin portal.
  */
 import React, { useRef, useState } from "react";
-import { View, Text, ScrollView, Pressable, TextInput, Linking } from "react-native";
+import { View, Text, ScrollView, Pressable, TextInput, Linking, Platform } from "react-native";
 import { Image } from "expo-image";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -48,8 +48,10 @@ export default function SignIn() {
     }
   };
 
-  // The client portal that owns /client is a separate web app; never fall back to this app's own origin.
-  const webBase = (process.env.EXPO_PUBLIC_WEB_URL ?? "").replace(/\/+$/, "");
+  // Password reset is on the website. Served under a path (EXPO_BASE_URL), this app shares the
+  // website's origin; anywhere else the website's address must be given.
+  const besideWebsite = Platform.OS === "web" && !!process.env.EXPO_BASE_URL;
+  const webBase = besideWebsite ? window.location.origin : (process.env.EXPO_PUBLIC_WEB_URL ?? "").replace(/\/+$/, "");
   const openRecovery = async () => {
     try { await Linking.openURL(`${webBase}/client`); }
     catch { setError("We couldn't open the password reset page. Please try again later."); }

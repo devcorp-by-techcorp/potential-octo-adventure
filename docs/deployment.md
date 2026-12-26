@@ -371,6 +371,15 @@ policy's `connect-src 'self'` assumes the API is on the web origin (`VITE_BACKEN
 default here); a separate API host would need adding to it. Request bodies over 11 MB (11,000,000
 bytes) get a 413.
 
+## The Studio Suite app at /app
+
+The web image also contains the app (`apps/mobile`), exported for the browser and served under
+`/app` on the website's own origin, so it uses the same session cookies and `/api`. The build sets
+`APP_BASE_PATH=/app`; `apps/mobile/app.config.js` turns that into Expo's `experiments.baseUrl`.
+The home page's sign-in links open the app, and `/studio` redirects to `/app/dashboard`. The older
+staff and client pages keep their addresses (`/studio/home`, `/client`, invitations and password
+reset) until the app does everything they do. App screens that are not connected yet show sample data.
+
 ## Verification and rollback
 
 PR CI retains real-MongoDB backend/browser regressions and adds the production
@@ -390,6 +399,7 @@ without Docker, use pinned pnpm and Caddy 2.10.2:
 ```bash
 pnpm install --frozen-lockfile
 pnpm build
+(cd apps/mobile && APP_BASE_PATH=/app npx expo export --platform web --output-dir ../../web/build/app)
 CADDY_BINARY=/path/to/caddy python web/tests/production_server.py
 ```
 

@@ -1,6 +1,7 @@
 const { chromium } = require('playwright');
 const { attach } = require('./serve');
 const { watch, quiet } = require('./waits');
+const { signInStaff } = require('./fixtures');
 const root = process.argv[2], shots = process.argv[3];
 const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  ' + extra}`);
 (async () => {
@@ -13,6 +14,7 @@ const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' :
     const text = () => pg.evaluate(() => document.body.innerText);
     const ov = () => pg.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     const shot = (n) => (shots ? pg.screenshot({ path: `${shots}/kids-${sn}-${n}.png` }) : Promise.resolve());
+    const shotOf = (page, n) => (shots ? page.screenshot({ path: `${shots}/kids-${sn}-${n}.png`, fullPage: true }) : Promise.resolve());
     const T = (n) => `[${sn}] ${n}`;
     try {
       // 1 landing
@@ -65,39 +67,58 @@ const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' :
       ok(T('luma failure keeps the words and invents no answer'), (await kidsBox.inputValue()) === 'And consent?' && asked[1]?.session_id === '11111111-1111-4111-8111-111111111111' && /enquiries@illuminatekids\.com\.au/.test(await kidsChat.innerText()), JSON.stringify(asked[1]));
       await pg.unroute('**/api/luma/chat');
       await pg.getByRole('button', { name: 'Close' }).last().click(); await quiet(pg);
-      // 3 parent registration
+      // 3 staff add a school, then a parent registers with its code
+      const staff = watch(await (await b.newContext({ viewport: { width: w, height: h } })).newPage()); staff.setDefaultTimeout(8000);
+      staff.on('pageerror', (e) => errs.push('staff ' + String(e).slice(0, 200)));
+      const staffText = () => staff.evaluate(() => document.body.innerText);
+      const school = `QA Primary ${sn} ${Date.now()}`;
+      await signInStaff(staff, base); await quiet(staff);
+      await staff.evaluate(() => { history.pushState({}, '', '/illuminate-kids?seg=orgs'); window.dispatchEvent(new PopStateEvent('popstate')); }); await quiet(staff);
+      await staff.getByRole('button', { name: 'Add a school or club' }).click();
+      await staff.getByRole('button', { name: 'Save school or club' }).click();
+      ok(T('a school needs a name'), /Add a name\./.test(await staffText()));
+      await staff.getByLabel('Name', { exact: true }).fill(school); await staff.getByRole('radio', { name: 'Primary school' }).click();
+      await staff.getByRole('button', { name: 'Save school or club' }).click(); await staff.getByText(/Registrations are closed/).waitFor(); await quiet(staff);
+      const schoolCode = ((await staffText()).match(/ILK-[2-9A-Z]{6}/) || [])[0];
+      ok(T('a new school is closed, and cannot open without a class'), !!schoolCode && await staff.getByRole('button', { name: 'Open registrations' }).isDisabled(), (await staffText()).slice(0, 400));
+      for (const [group, lead] of [['Prep A', 'Ms Hannah Lee'], ['3B', 'Mr James Carter']]) {
+        await staff.getByRole('button', { name: 'Add a class, group or team' }).click();
+        await staff.getByLabel('Class, group or team name').fill(group); await staff.getByLabel('Teacher, coach or leader').fill(lead);
+        await staff.getByRole('button', { name: 'Save group' }).click(); await staff.getByRole('button', { name: `Edit ${group}` }).waitFor(); await quiet(staff);
+      }
+      ok(T('nobody has registered yet'), /No one has registered yet/.test(await staffText()));
+
       await nav('/kids/register');
-      await pg.getByLabel('Linking code').fill('ILK-0000'); await pg.getByRole('button', { name: 'Continue' }).click();
-      ok(T('bad code rejected'), /doesn't match an open registration/.test(await text()));
-      await pg.getByLabel('Linking code').fill('ilk-7305'); await pg.getByRole('button', { name: 'Continue' }).click(); await quiet(pg);
-      ok(T('code resolves organisation'), /Northcote Primary School/.test(await text()));
-      const switches = await pg.getByRole('switch').all();
-      const checked = await Promise.all(switches.map(s => s.getAttribute('aria-checked')));
-      ok(T('consent: 4 tiers shown for one child, all off'), switches.length === 4 && checked.every(c => c === 'false'), JSON.stringify(checked));
+      ok(T('no demo codes are shown'), !/Demo codes|ILK-\d{4}\b/.test(await text()));
+      const enterCode = async (value) => { await pg.getByLabel('Linking code').fill(value); await pg.getByRole('button', { name: 'Continue' }).click(); await quiet(pg); };
+      await enterCode('ILK-0000'); ok(T('bad code rejected'), /doesn't match an open registration/.test(await text()));
+      await enterCode(schoolCode); ok(T('a closed school looks like a bad code'), /doesn't match an open registration/.test(await text()) && !(await text()).includes(school));
+      await staff.getByRole('button', { name: 'Open registrations' }).click(); await staff.getByText(/Registrations are open/).waitFor();
+      await shotOf(staff, 'admin-kids-school');
+      await enterCode(schoolCode.toLowerCase().replace('-', ' '));
+      ok(T('code resolves organisation'), (await text()).includes(school));
+      const checked = await pg.getByRole('switch').evaluateAll((all) => all.map((s) => s.getAttribute('aria-checked')));
+      ok(T('consent: 4 tiers shown for one child, all off'), checked.length === 4 && checked.every((c) => c === 'false'), JSON.stringify(checked));
       ok(T('excluded warning shown with no consent'), /excluded from all photos/.test(await text()));
-      await pg.getByRole('button', { name: 'Save registration' }).click();
-      ok(T('save blocked without guardian'), /Add your full name and a valid email/.test(await text()));
+      const bodies = []; pg.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/api/kids/registrations')) bodies.push(r.postDataJSON()); });
+      const saveIt = async () => { await pg.getByRole('button', { name: 'Save registration' }).click(); await quiet(pg); };
+      await saveIt(); ok(T('save blocked without guardian'), /Add your full name and a valid email/.test(await text()));
       await pg.getByLabel('Full name').fill('Sam Thompson'); await pg.getByLabel('Email').fill('sam@example.com');
       await pg.getByRole('button', { name: /Class, group or team/ }).click(); await quiet(pg);
-      t = await text();
-      ok(T('group dropdown lists groups with primary staff, same org only'), /3B · Mr James Carter/.test(t) && /School Choir · Mrs Ana Silva/.test(t) && !/Under 9 Magpies/.test(t));
+      t = await text(); ok(T('group dropdown lists the classes with their teachers'), /3B · Mr James Carter/.test(t) && /Prep A · Ms Hannah Lee/.test(t));
       await pg.getByRole('button', { name: '3B · Mr James Carter' }).click(); await quiet(pg);
       await pg.getByLabel('First name').fill('Oliver'); await pg.getByLabel('Last name').fill('Thompson'); await pg.getByLabel('Year level or age group').fill('Year 3');
       await pg.getByRole('switch', { name: 'Individual portrait' }).click(); await pg.getByRole('switch', { name: 'Class / group photo' }).click();
-      await pg.getByRole('button', { name: 'Save registration' }).click();
-      ok(T('save blocked without attestation'), /Confirm you are the parent, guardian or caregiver/.test(await text()));
+      await saveIt(); ok(T('save blocked without attestation, and nothing sent'), /Confirm you are the parent, guardian or caregiver/.test(await text()) && bodies.length === 0);
       await pg.getByRole('checkbox', { name: /I am the parent/ }).click();
-      await shot('register');
-      await pg.getByRole('button', { name: 'Save registration' }).click(); await quiet(pg);
-      t = await text();
-      ok(T('match modal offers School Choir only (not other org)'), /Link to other groups\?/.test(t) && /School Choir/.test(t) && !/Magpies/.test(t));
-      const pick = pg.getByRole('checkbox', { name: /Oliver Thompson — School Choir/ });
-      ok(T('match is unticked by default'), (await pick.getAttribute('aria-checked')) === 'false');
-      await shot('match');
-      await pick.click(); await pg.getByRole('button', { name: 'Link selected and save' }).click(); await quiet(pg);
-      t = await text();
+      await shot('register'); ok(T('registration form no overflow'), (await ov()) <= 0, 'ov=' + await ov());
+      await pg.route('**/api/kids/registrations', (r) => r.fulfill({ status: 503, json: { detail: 'x' } }));
+      await saveIt(); ok(T('a failed save keeps the form and claims nothing'), /unavailable right now/.test(await text()) && (await pg.getByLabel('First name').inputValue()) === 'Oliver' && !/Registration saved/i.test(await text()));
+      await pg.unroute('**/api/kids/registrations');
+      await saveIt(); t = await text();
       const uid1 = (t.match(/IK-\d{6}/) || [])[0];
-      ok(T('account shows unique number and both groups'), !!uid1 && /3B · Mr James Carter/.test(t) && /School Choir · Mrs Ana Silva/.test(t) && /Consent: Individual portrait, Class \/ group photo/.test(t), t.slice(0,300));
+      ok(T('saved: unique number, class and consent'), !!uid1 && /Registration saved/i.test(t) && t.includes(`${school} · 3B · Mr James Carter`) && /Consent: Individual portrait, Class \/ group photo/.test(t), t.slice(0, 300));
+      ok(T('the retry was the same registration'), bodies.length === 2 && JSON.stringify(bodies[0]) === JSON.stringify(bodies[1]), JSON.stringify(bodies));
       // sibling
       await pg.getByRole('button', { name: 'Register another child' }).click(); await quiet(pg);
       ok(T('sibling link offered for second child'), /Link these children as siblings/.test(await text()));
@@ -108,18 +129,29 @@ const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' :
       await pg.getByRole('checkbox', { name: 'Link these children as siblings' }).click();
       ok(T('sibling consent tier appears once linked'), (await pg.getByRole('switch').count()) === 5);
       await pg.getByRole('checkbox', { name: /I am the parent/ }).click();
-      await pg.getByRole('button', { name: 'Save registration' }).click(); await quiet(pg);
-      t = await text();
+      await saveIt(); t = await text();
       const uids = [...new Set(t.match(/IK-\d{6}/g) || [])];
-      ok(T('each child keeps own number; siblings shown; no-consent child excluded'), uids.length >= 2 && /Siblings: Oliver Thompson/.test(t) && /Excluded from all photos/.test(t), uids.join());
+      ok(T('each child keeps own number; siblings shown; no-consent child excluded'), uids.length === 2 && uids.includes(uid1) && /Siblings: Oliver Thompson/.test(t) && /Siblings: Mia Thompson/.test(t) && /Excluded from all photos/.test(t), uids.join());
       await shot('account');
+      // what staff see
+      await staff.reload(); await quiet(staff);
+      await staff.getByRole('button', { name: school, exact: true }).click(); await quiet(staff);
+      t = await staffText();
+      ok(T('staff see who registered and what they agreed to'), t.includes(uid1) && /sam@example\.com/.test(t) && /2 registered/.test(t) && /Consent: Individual portrait, Class \/ group photo/.test(t) && /Excluded from all photos/.test(t) && /Linked as siblings/.test(t), t.slice(0, 900));
+      await shotOf(staff, 'admin-kids-registrations');
+      await staff.getByRole('button', { name: 'Remove 3B' }).click(); await staff.getByText(/Children are registered in this group/).waitFor();
+      await staff.getByRole('button', { name: 'Close registrations' }).click(); await staff.getByText(/Registrations are closed/).waitFor(); await quiet(staff);
+      ok(T('staff organisations no overflow'), (await staff.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+      await pg.getByRole('button', { name: 'Enter another linking code' }).click(); await enterCode(schoolCode);
+      ok(T('closing registrations stops the code'), /doesn't match an open registration/.test(await text()));
+      await staff.context().close();
       // 4 org portal
       await nav('/kids/org');
-      t = await text(); ok(T('org overview shows linking code'), /ILK-7305/.test(t) && /of 14/.test(t), t.slice(0,200));
+      t = await text(); ok(T('org overview shows linking code'), /ILK-7305/.test(t) && /\d+ of \d+/.test(t), t.slice(0,200));
       await shot('org-overview');
       await pg.getByRole('button', { name: 'Classes, groups and teams' }).click(); await quiet(pg);
       await pg.getByRole('button', { name: /^3B/ }).click(); await quiet(pg);
-      t = await text(); ok(T('org roster shows registered child number + sibling tag'), t.includes(uid1) && /Sibling linked/.test(t) && /Awaiting registration/.test(t));
+      t = await text(); ok(T('org roster shows the sample roster, never a real registration'), /Awaiting registration/.test(t) && !t.includes(uid1));
       await pg.getByRole('button', { name: '+ New class, group or team' }).click();
       await pg.getByRole('button', { name: /Create and link to ILK-7305/ }).click();
       ok(T('new group validation'), /Add a name and a primary staff member/.test(await text()));
@@ -146,7 +178,7 @@ const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' :
       await nav('/inquiries'); await pg.getByRole('button', { name: /Quinn Tester/ }).first().click(); await pg.getByText('QA Test Kinder ' + sn).first().waitFor().catch(() => {});
       ok(T('the enquiry reached the studio inbox'), (await text()).includes(`Organisation: QA Test Kinder ${sn}`), (await text()).slice(0, 600));
       await nav('/illuminate-kids'); t = await text();
-      ok(T('kids workspace dashboard'), /Tentative requests/i.test(t) && /Registration progress/i.test(t)); ok(T('kids workspace no overflow'), (await ov()) <= 0, 'ov=' + await ov());
+      ok(T('kids workspace dashboard'), /Tentative requests/i.test(t) && /Registration progress/i.test(t) && /Sample data until this part/.test(t)); ok(T('kids workspace no overflow'), (await ov()) <= 0, 'ov=' + await ov());
       await shot('admin-kids-dash');
       await pg.getByRole('tab', { name: /Inquiries ·/ }).click(); await quiet(pg);
       await pg.getByRole('button', { name: /Fitzroy Dance Academy/ }).click(); await quiet(pg);
@@ -156,11 +188,6 @@ const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' :
       t = await text();
       ok(T('transition applied + audit + org-visible message'), /Tentative request → Awaiting studio/.test(t) && /awaiting studio confirmation/.test(t) && /CONFIRM PHOTO DAY/i.test(t));
       await shot('admin-kids-inquiry');
-      await pg.getByRole('tab', { name: 'Organisations' }).click(); await quiet(pg);
-      t = await text();
-      ok(T('studio sees registered children with numbers'), t.includes('Oliver Thompson') && t.includes(uid1) && /Sibling of Mia Thompson/.test(t));
-      ok(T('studio never sees unregistered names'), !/Jack Wilson|Zoe Martin|Leo Nguyen|Tess Avery|Noah Kelly/.test(t) && /names withheld until registration is complete/.test(t));
-      await shot('admin-kids-orgs');
       await pg.getByRole('tab', { name: 'Shoot Tracker' }).first().click(); await quiet(pg);
       await pg.getByRole('button', { name: 'Northcote Primary School: set phase Galleries live' }).click(); await quiet(pg);
       await pg.getByRole('tab', { name: 'Finance' }).click(); await quiet(pg);

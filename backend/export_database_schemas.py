@@ -427,6 +427,61 @@ SCHEMAS = {
             "result": CONTENT_STATE,
         }
     ),
+    "kids_organisations": record(
+        {
+            "_id": S,
+            "name": field("string", minLength=1, maxLength=120),
+            "type": field("string", minLength=1, maxLength=120),
+            "contact_name": S,
+            "contact_role": S,
+            "code": field("string", "Linking code given to parents.", pattern="^ILK-[2-9A-Z]{6}$"),
+            "registration_open": B,
+            "groups": array(
+                record(
+                    {
+                        "id": S,
+                        "name": S,
+                        "kind": choice("Class", "Team", "Group"),
+                        "lead": S,
+                        "lead_role": S,
+                    }
+                )
+            ),
+            "revision": INTEGER,
+            "created_at": D,
+            "updated_at": D,
+            "history": array(EVENT),
+        }
+    ),
+    "kids_registrations": record(
+        {
+            "_id": field("string", "The request UUID the parent's device made for this form."),
+            "organisation_id": S,
+            "payload_hash": S,
+            "guardian": record({"name": S, "email": S, "phone": S}),
+            "second_guardian": field(["object", "null"]),
+            "children": array(
+                record(
+                    {
+                        "uid": field("string", pattern=r"^IK-\d{6}$"),
+                        "group_id": S,
+                        "first": S,
+                        "last": S,
+                        "year": S,
+                        "consent": record(
+                            dict.fromkeys(
+                                ("portrait", "group", "sibling", "yearbook", "marketing"), B
+                            )
+                        ),
+                    }
+                )
+            ),
+            "family_id": NS,
+            "consent_version": INTEGER,
+            "attested": B,
+            "created_at": D,
+        }
+    ),
     "public_content_history": record(
         {
             "_id": OID,
@@ -464,6 +519,8 @@ SOURCES = {
     "document_version_heads": ["documents.py"],
     "document_upload_heads": ["documents.py"],
     "document_versions": ["documents.py"],
+    "kids_organisations": ["kids_registration.py"],
+    "kids_registrations": ["kids_registration.py"],
     "public_content": ["public_content.py"],
     "public_content_commands": ["public_content.py"],
     "public_content_history": ["public_content.py"],
@@ -509,12 +566,12 @@ def main():
         if stale:
             print("Stale schema artifacts: " + ", ".join(stale))
             return 1
-        print("28 collection schemas and index/source manifest are current.")
+        print(f"{len(COLLECTIONS)} collection schemas and index/source manifest are current.")
     else:
         ROOT.mkdir(parents=True, exist_ok=True)
         for name, value in generated.items():
             (ROOT / name).write_text(value)
-        print("Exported 28 collection schemas and index/source manifest.")
+        print(f"Exported {len(COLLECTIONS)} collection schemas and index/source manifest.")
     return 0
 
 

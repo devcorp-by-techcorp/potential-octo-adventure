@@ -71,6 +71,13 @@ Done since 16 November:
 - the final whole-branch review of step 2. It found five important problems, which were fixed before
   the merge and are described in the same report.
 
+The browser version of the app is served by the website at `/app`
+([deployment](../deployment.md#the-studio-suite-app-at-app)). Its icons, logo, page colour, side rail
+and dashboard were brought back to the Claude Design prototype at the same time.
+
+Child registration is real from the parent's form to the staff page
+([Kids registration](../kids-registration.md)). The rest of the Kids workspace still shows sample data.
+
 Next, in order:
 1. the owner's review and merge of draft PR #15, which hardens the backend, website and build, and
    adds the release process;

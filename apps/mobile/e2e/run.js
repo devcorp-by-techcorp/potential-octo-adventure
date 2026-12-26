@@ -4,6 +4,7 @@
 //                         A bare command (python3.12) is found through PATH; a value with a path
 //                         separator resolves against the repo root.
 //                         Locally: APP_TEST_PYTHON=backend/.venv/bin/python
+//   APP_SHOTS             Folder for the Kids suite's screenshots (optional)
 // Ports are ephemeral. Expects the web export in dist-e2e (the e2e script builds it first).
 const { spawn } = require('child_process');
 const http = require('http'), net = require('net'), path = require('path');
@@ -53,7 +54,7 @@ const stopChild = (child) => new Promise((resolve) => {
     await ready(backendUrl + '/api/ready', Date.now() + 90000);
     const env = { ...process.env, APP_BASE_URL: web.base, APP_BACKEND_URL: backendUrl };
     const only = process.argv.slice(2); // optional suite names, e.g. `node e2e/run.js auth`
-    for (const [file, args] of [['auth.js', []], ['screens.js', [dist]], ['kids.js', [dist]], ['luma.js', []], ['client.js', []], ['studio.js', [dist]], ['studio-data.js', []]].filter(([f]) => !only.length || only.includes(f.replace('.js', '')))) {
+    for (const [file, args] of [['auth.js', []], ['screens.js', [dist]], ['kids.js', [dist, ...(process.env.APP_SHOTS ? [process.env.APP_SHOTS] : [])]], ['luma.js', []], ['client.js', []], ['studio.js', [dist]], ['studio-data.js', []]].filter(([f]) => !only.length || only.includes(f.replace('.js', '')))) {
       if (stopping) break;
       console.log(`\n=== ${file} ===`);
       if ((await suite(file, args, env)) !== 0 && !stopping) { failed = true; console.error(`${file} failed`); }

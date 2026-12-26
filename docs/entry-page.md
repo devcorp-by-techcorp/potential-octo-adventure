@@ -5,6 +5,9 @@ design source, using `@is/tokens`, local brand assets, and self-hosted fonts. It
 includes a horizontal gallery reel, a keyboard-accessible photo viewer,
 collection selection, a consent-based enquiry form, and Luma chat.
 
+The sign-in links open the Studio Suite app at `/app`. Vite does not serve the app: see
+[app local development](app-local-development.md), and [deployment](deployment.md) for `/app`.
+
 ## Local operation
 
 From the repository root:

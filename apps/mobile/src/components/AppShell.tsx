@@ -12,6 +12,7 @@ import React from "react";
 import { View, Text, Pressable, ScrollView, Modal, Platform } from "react-native";
 import { Slot, usePathname, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useTheme } from "~/theme/ThemeProvider";
 import { useTokens } from "~/theme/useTokens";
 import { useResponsive } from "~/hooks/useResponsive";
 import { Icon, IconName } from "./Icon";
@@ -43,6 +44,9 @@ function Initials({ name }: { name: string }) {
   return <Text style={{ fontFamily: "Cinzel_600SemiBold", fontSize: 11, color: theme.brand.gold }}>{initials}</Text>;
 }
 
+/** The page colour behind the cards in the approved design: a shade under the white header and rail. */
+const PAGE_BG = { light: "#eef1f4", dark: "#0a0a0a" } as const;
+
 export interface NavItem { name: string; label: string; icon: IconName; href: string; badge?: number; }
 
 /** Unread marker on a nav icon — 8pt gold dot, ringed so it reads on any surface. */
@@ -66,7 +70,8 @@ function NavIcon({ item, on, size = 22 }: { item: NavItem; on: boolean; size?: n
  */
 export function AppShell({ items, roleLabel, maxTabs }: { items: NavItem[]; roleLabel: string; maxTabs?: number }) {
   const { theme } = useTokens();
-  const { isCompact, isWide } = useResponsive();
+  const { name: scheme } = useTheme();
+  const { isWide } = useResponsive();
   const client = useSignedInClient();
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
@@ -86,7 +91,7 @@ export function AppShell({ items, roleLabel, maxTabs }: { items: NavItem[]; role
 
   const header = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingTop: insets.top + 10, paddingBottom: 10, minHeight: insets.top + 56, backgroundColor: theme.surface.raised, borderBottomWidth: 1, borderColor: theme.border.subtle }}>
-      {!isWide ? <LogoMark size={28} /> : null}
+      {!isWide ? <LogoMark size={32} variant="onDark" /> : null}
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={{ fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 2, fontSize: 9, fontWeight: "600", color: theme.brand.gold }}>{roleLabel}</Text>
         <Text numberOfLines={1} style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: 22, color: theme.ink.primary }}>{title}</Text>
@@ -105,7 +110,7 @@ export function AppShell({ items, roleLabel, maxTabs }: { items: NavItem[]; role
   const content = (
     <View style={{ flex: 1, minWidth: 0 }}>
       {header}
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1, backgroundColor: PAGE_BG[scheme === "dark" ? "dark" : "light"] }}>
         <Slot />
       </View>
     </View>
@@ -131,7 +136,7 @@ export function AppShell({ items, roleLabel, maxTabs }: { items: NavItem[]; role
 function SideRail({ items, activeHref, onNav, insets }: { items: NavItem[]; activeHref: string; onNav: (h: string) => void; insets: { top: number; bottom: number } }) {
   const { theme } = useTokens();
   const { width } = useResponsive();
-  const { signOut, status } = useSession();
+  const { signOut, status, identity } = useSession();
   const router = useRouter();
   // Navigate only after sign-out finishes, so no new sign-in can start while it is still running.
   // AppShell unmounts while signing out (SessionGate shows the splash); router.replace still works
@@ -143,8 +148,13 @@ function SideRail({ items, activeHref, onNav, insets }: { items: NavItem[]; acti
   return (
     <View style={{ width: railW, backgroundColor: theme.surface.raised, borderRightWidth: 1, borderColor: theme.border.subtle, paddingTop: insets.top + 18, paddingBottom: insets.bottom + 12, paddingHorizontal: 10 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 8, minHeight: 44, marginBottom: 10 }}>
-        <LogoMark size={28} />
-        {showLabels ? <Text style={{ fontFamily: "Cinzel_600SemiBold", fontSize: 12, letterSpacing: 2, color: theme.ink.primary }}>ILLUMINATE</Text> : null}
+        <LogoMark size={34} variant="onDark" />
+        {showLabels ? (
+          <View>
+            <Text style={{ fontFamily: "Cinzel_600SemiBold", fontSize: 12, lineHeight: 15, letterSpacing: 1.7, color: theme.ink.primary }}>ILLUMINATE</Text>
+            <Text style={{ fontFamily: "Cinzel_600SemiBold", fontSize: 10, lineHeight: 13, letterSpacing: 2.8, color: theme.brand.gold }}>STUDIOS</Text>
+          </View>
+        ) : null}
       </View>
       <View style={{ height: 1, backgroundColor: theme.border.subtle, marginHorizontal: 8, marginBottom: 10 }} />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 3 }} showsVerticalScrollIndicator={false}>
@@ -152,13 +162,26 @@ function SideRail({ items, activeHref, onNav, insets }: { items: NavItem[]; acti
         const on = activeHref === it.href;
         return (
           // Icons only below 1000, so each control carries its own name.
-          <Pressable key={it.name} onPress={() => onNav(it.href)} accessibilityLabel={showLabels ? undefined : it.badge ? `${it.label}, ${it.badge} new` : it.label} style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 46, paddingHorizontal: 12, borderRadius: 4, backgroundColor: on ? theme.brand.goldMuted : "transparent" }}>
+          <Pressable key={it.name} onPress={() => onNav(it.href)} accessibilityLabel={showLabels ? undefined : it.badge ? `${it.label}, ${it.badge} new` : it.label} style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 46, paddingHorizontal: 10, borderLeftWidth: 2, borderLeftColor: on ? theme.brand.gold : "transparent", borderTopRightRadius: 4, borderBottomRightRadius: 4, backgroundColor: on ? theme.brand.goldMuted : "transparent" }}>
             <NavIcon item={it} on={on} />
             {showLabels ? <Text style={{ fontFamily: on ? "Inter_600SemiBold" : "Inter_500Medium", fontSize: 12.5, color: on ? theme.brand.gold : theme.ink.tertiary }}>{it.label}</Text> : null}
           </Pressable>
         );
       })}
       </ScrollView>
+      {status === "staff" && identity ? (
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: showLabels ? "flex-start" : "center", gap: 10, marginTop: 8, paddingTop: 12, paddingBottom: 4, paddingHorizontal: showLabels ? 10 : 0, borderTopWidth: 1, borderColor: theme.border.subtle }}>
+          <View style={{ width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: theme.surface.inset, borderWidth: 1, borderColor: theme.border.default }}>
+            <Initials name={identity.name} />
+          </View>
+          {showLabels ? (
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text numberOfLines={1} style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: 15, color: theme.brand.gold }}>{identity.name}</Text>
+              <Text style={{ fontFamily: "Inter_500Medium", textTransform: "uppercase", letterSpacing: 1.6, fontSize: 9, color: theme.ink.tertiary }}>Studio staff</Text>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
       {other ? (
         <Pressable onPress={() => router.push(`/sign-in?role=${other.role}` as any)} accessibilityRole="button" accessibilityLabel={other.label} style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 44, paddingHorizontal: 12, borderRadius: 4 }}>
           <Icon name="user" size={22} color={theme.ink.tertiary} />

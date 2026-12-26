@@ -1,44 +1,52 @@
 /**
- * Parent / guardian registration.
+ * Parent / guardian registration, saved by the backend (backend/kids_registration.py).
  *
- *  1. Linking code — ties the registration to one organisation.
+ *  1. Linking code — ties the registration to one organisation. It works only
+ *     while the studio has that organisation's registrations open.
  *  2. Register and give consent — guardian details, then each child: their
  *     class, group or team (listed with its primary staff member), name, year
  *     level and five consent options, every one of which starts off.
- *  3. On save, any OTHER group at the same organisation that lists the same
- *     first and last name is offered for linking. Nothing is linked without
- *     the parent's permission.
- *  4. Account — each child's permanent unique number, their groups, siblings
- *     and consent. The number is what links the account to galleries later.
+ *  3. Saved — each child's permanent unique number, group, siblings and consent.
+ *
+ * Nothing is kept on the device: what step 3 shows lasts for this visit only.
  */
 import React from "react";
 import { View, Text, ScrollView } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useResponsive } from "~/hooks/useResponsive";
-import { useKids } from "~/state/kids";
+import { useSession } from "~/state/session";
+import { ApiError } from "~/api/client";
+import { newRequestId } from "~/api/publicEnquiry";
 import {
-  K, TIERS, EMAIL_RE, blankDraftChild, findGroupMatches, guardianKidsAt, siblingsOf, consentSummary,
-  groupLabel, fullName, type DraftChild, type GroupMatch,
-} from "~/data/kids";
+  findOrganisation, kidsErrorMessage, submitRegistration, type OpenOrganisation, type RegisteredChild,
+} from "~/api/kidsRegistration";
+import { K, KIDS_EMAIL, TIERS, EMAIL_RE, blankDraftChild, consentSummary, groupLabel, fullName, type DraftChild } from "~/data/kids";
 import {
-  KF, KidsHeader, KEyebrow, KLabel, KTitle, KBody, KButton, KShadowCard, KCard, KField, KAlert,
-  KTagPill, KSwitchRow, KCheckRow, KSelect, KSheet,
+  KF, KidsHeader, KEyebrow, KLabel, KBody, KButton, KShadowCard, KCard, KField, KAlert,
+  KTagPill, KSwitchRow, KCheckRow, KSelect,
 } from "~/components/kids/parts";
 
 type Step = "code" | "form" | "account";
 
+/** A registration saved during this visit. `family` is shared by the ones linked as siblings. */
+interface Saved { id: string; org: OpenOrganisation; children: RegisteredChild[]; family: string | null; }
+
+const UNAVAILABLE = `Registration is unavailable right now. Please try again, or email ${KIDS_EMAIL}.`;
+/** The backend's limits. */
+const LIMITS = { code: 40, name: 120, email: 254, phone: 40, year: 60, children: 10 } as const;
+
 export default function KidsRegister() {
   const insets = useSafeAreaInsets();
   const { width } = useResponsive();
-  const { db, register } = useKids();
+  const { api } = useSession();
   const scroller = React.useRef<ScrollView>(null);
   const top = () => scroller.current?.scrollTo({ y: 0, animated: false });
 
   const [step, setStep] = React.useState<Step>("code");
   const [code, setCode] = React.useState("");
   const [codeErr, setCodeErr] = React.useState("");
-  const [orgId, setOrgId] = React.useState<string | null>(null);
-  const [guardianId, setGuardianId] = React.useState<string | null>(null);
+  const [org, setOrg] = React.useState<OpenOrganisation | null>(null);
+  const [saved, setSaved] = React.useState<Saved[]>([]);
   const [g, setG] = React.useState({ name: "", email: "", phone: "" });
   const [g2On, setG2On] = React.useState(false);
   const [g2, setG2] = React.useState({ name: "", email: "" });
@@ -47,57 +55,86 @@ export default function KidsRegister() {
   const [linkSiblings, setLinkSiblings] = React.useState(false);
   const [attest, setAttest] = React.useState(false);
   const [err, setErr] = React.useState("");
-  const [matches, setMatches] = React.useState<GroupMatch[] | null>(null);
-  const [picks, setPicks] = React.useState<Record<string, boolean>>({});
+  const [busy, setBusy] = React.useState(false);
+  // Set at once, so a double tap sends one request.
+  const sending = React.useRef(false);
+  // One id per filled form, reused on every retry, so a resend never registers a child twice.
+  const [firstId] = React.useState(newRequestId);
+  const requestId = React.useRef(firstId);
 
-  const org = orgId ? db.orgs.find((o) => o.id === orgId) ?? null : null;
-  const guardian = guardianId ? db.guardians.find((x) => x.id === guardianId) ?? null : null;
+  const guardian = saved.length ? g : null;
   const pad = Math.round(Math.max(16, Math.min(28, width * 0.04)));
   const h1 = Math.round(Math.max(32, Math.min(44, width * 0.05)));
   const wide = width >= 520;
   const half = { flexBasis: wide ? "47%" : "100%", flexGrow: 1 } as const;
 
-  const existing = org ? guardianKidsAt(db, guardianId, org.id) : [];
+  // Linking joins the last registration made at this organisation, and any already linked to it.
+  const previous = saved.filter((r) => r.org.code === org?.code).pop();
+  const existing = saved.filter((r) => r === previous || (r.family && r.family === previous?.family)).flatMap((r) => r.children);
   const showSiblingLink = existing.length + kids.length > 1;
   const siblingOK = showSiblingLink && linkSiblings;
   const tiers = TIERS.filter((t) => t.k !== "sibling" || siblingOK);
 
   const setKid = (i: number, patch: Partial<DraftChild>) => { setKids((list) => list.map((k, j) => (j === i ? { ...k, ...patch } : k))); setErr(""); };
 
-  const submitCode = () => {
-    const c = code.trim().toUpperCase();
-    const found = db.orgs.find((o) => o.code === c);
-    if (!found) return setCodeErr("That code doesn't match an open registration. Check the code from your organisation and try again.");
-    setOrgId(found.id); setStep("form"); setCodeErr(""); setKids([blankDraftChild()]); setAttest(false); setErr(""); top();
+  /** Runs one request at a time; a second tap while it is out does nothing. */
+  const once = async (work: () => Promise<void>) => {
+    if (sending.current) return;
+    sending.current = true; setBusy(true);
+    try { await work(); } finally { sending.current = false; setBusy(false); }
   };
-  const changeCode = () => { setStep("code"); setCode(""); setOrgId(null); setErr(""); top(); };
+  const startForm = () => { requestId.current = newRequestId(); setKids([blankDraftChild()]); setLinkSiblings(false); setAttest(false); setErr(""); setStep("form"); top(); };
 
-  const commit = (picked: GroupMatch[]) => {
-    if (!org) return;
-    const id = register({ orgId: org.id, guardianId, guardian: g, second: g2On ? { ...g2 } : null, kids, linkSiblings, picked });
-    setGuardianId(id); setMatches(null); setPicks({}); setStep("account"); top();
-  };
+  const submitCode = () => once(async () => {
+    if (!code.trim()) return setCodeErr("Enter the linking code from your organisation.");
+    try {
+      setOrg(await findOrganisation(api, code)); setCodeErr(""); startForm();
+    } catch (e) { setCodeErr(kidsErrorMessage(e, UNAVAILABLE)); }
+  });
+  const changeCode = () => { setStep("code"); setCode(""); setOrg(null); setErr(""); top(); };
 
-  const save = () => {
+  const save = () => once(async () => {
     if (!org) return;
-    if (!guardianId && (!g.name.trim() || !EMAIL_RE.test(g.email))) return setErr("Add your full name and a valid email.");
-    if (!guardianId && g2On && !g2.name.trim()) return setErr("Add the second guardian's name, or remove them.");
+    if (!guardian && (!g.name.trim() || !EMAIL_RE.test(g.email.trim()))) return setErr("Add your full name and a valid email.");
+    if (g2On && !g2.name.trim()) return setErr("Add the second guardian's name, or remove them.");
+    if (g2On && g2.email.trim() && !EMAIL_RE.test(g2.email.trim())) return setErr("Check the second guardian's email.");
     if (kids.some((k) => !k.groupId)) return setErr("Choose a class, group or team for each child.");
     if (kids.some((k) => !k.first.trim() || !k.last.trim())) return setErr("Add a first and last name for each child.");
     if (!attest) return setErr("Confirm you are the parent, guardian or caregiver of each child.");
-    // Matching stays inside the organisation the linking code belongs to.
-    const found = findGroupMatches(db, org.id, kids);
-    if (found.length) { setMatches(found); setPicks({}); setErr(""); return; }
-    commit([]);
-  };
+    setErr("");
+    const linked = siblingOK ? previous : undefined;
+    try {
+      const receipt = await submitRegistration(api, {
+        request_id: requestId.current,
+        code: org.code,
+        guardian: { name: g.name.trim(), email: g.email.trim(), phone: g.phone.trim() },
+        second_guardian: g2On ? { name: g2.name.trim(), email: g2.email.trim() } : null,
+        children: kids.map((k) => ({
+          group_id: k.groupId, first: k.first.trim(), last: k.last.trim(), year: k.year.trim(),
+          consent: { ...k.consent, sibling: siblingOK && !!k.consent.sibling },
+        })),
+        link_siblings: siblingOK,
+        previous_id: linked?.id ?? null,
+        attested: true,
+      });
+      const family = receipt.siblings_linked ? (linked ? linked.family ?? linked.id : receipt.id) : null;
+      setSaved((list) => [
+        ...list.map((r) => (r.id === linked?.id ? { ...r, family } : r)),
+        { id: receipt.id, org, children: receipt.children, family },
+      ]);
+      setStep("account"); top();
+    } catch (e) {
+      // The organisation closed, or its classes changed: the form cannot be saved as it stands.
+      if (e instanceof ApiError && e.kind === "not_found") return setErr("Registrations for this organisation have closed. Nothing was saved.");
+      setErr(kidsErrorMessage(e, UNAVAILABLE));
+    }
+  });
 
-  const groupOptions = org ? db.groups.filter((x) => x.orgId === org.id).map((x) => ({ value: x.id, label: groupLabel(x) })) : [];
+  const groupOptions = (org?.groups ?? []).map((x) => ({ value: x.id, label: groupLabel(x) }));
   const siblingNames = [
     ...existing.map((c) => `${fullName(c)} (${c.uid})`),
     ...kids.map((k, i) => (k.first.trim() ? fullName(k) : `Child ${i + 1}`)),
   ].join(" · ");
-  const myKids = guardianId ? db.children.filter((c) => c.guardianId === guardianId) : [];
-  const anyPicked = (matches ?? []).some((m) => picks[m.key]);
 
   return (
     <View style={{ flex: 1, backgroundColor: K.ground }}>
@@ -111,10 +148,9 @@ export default function KidsRegister() {
           <KShadowCard accent={K.gold} style={{ padding: Math.max(22, pad * 1.3), gap: 14 }}>
             <Text accessibilityRole="header" style={{ fontFamily: KF.display, fontSize: h1, lineHeight: h1, color: K.ink }}>Enter your linking code</Text>
             <KBody>Your centre, school or club sends this code when registrations open. It links your registration to that organisation.</KBody>
-            <KField label="Linking code" mono value={code} onChangeText={(t) => { setCode(t.toUpperCase()); setCodeErr(""); }} placeholder="ILK-0000" autoCapitalize="characters" onSubmit={submitCode} />
+            <KField label="Linking code" mono value={code} onChangeText={(t) => { setCode(t.toUpperCase()); setCodeErr(""); }} placeholder="ILK-000000" maxLength={LIMITS.code} autoCapitalize="characters" onSubmit={submitCode} />
             {codeErr ? <KAlert>{codeErr}</KAlert> : null}
-            <KButton label="Continue" full height={52} onPress={submitCode} />
-            <Text style={{ fontFamily: KF.mono, fontSize: 11.5, color: K.faint }}>Demo codes: ILK-7305 · ILK-2190 · ILK-4821</Text>
+            <KButton label={busy ? "Checking…" : "Continue"} full height={52} onPress={submitCode} />
           </KShadowCard>
         ) : null}
 
@@ -138,10 +174,10 @@ export default function KidsRegister() {
             ) : (
               <KCard>
                 <Text style={{ fontFamily: KF.display, fontSize: 24, color: K.ink }}>Parent, guardian or caregiver</Text>
-                <KField label="Full name" value={g.name} onChangeText={(v) => { setG((s) => ({ ...s, name: v })); setErr(""); }} autoCapitalize="words" />
+                <KField label="Full name" maxLength={LIMITS.name} value={g.name} onChangeText={(v) => { setG((s) => ({ ...s, name: v })); setErr(""); }} autoCapitalize="words" />
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-                  <KField style={half} label="Email" value={g.email} onChangeText={(v) => { setG((s) => ({ ...s, email: v })); setErr(""); }} keyboardType="email-address" autoCapitalize="none" />
-                  <KField style={half} label="Mobile" value={g.phone} onChangeText={(v) => setG((s) => ({ ...s, phone: v }))} keyboardType="phone-pad" />
+                  <KField style={half} label="Email" maxLength={LIMITS.email} value={g.email} onChangeText={(v) => { setG((s) => ({ ...s, email: v })); setErr(""); }} keyboardType="email-address" autoCapitalize="none" />
+                  <KField style={half} label="Mobile" maxLength={LIMITS.phone} value={g.phone} onChangeText={(v) => setG((s) => ({ ...s, phone: v }))} keyboardType="phone-pad" />
                 </View>
                 {g2On ? (
                   <View style={{ gap: 10, paddingTop: 12, borderTopWidth: 1.5, borderStyle: "dashed", borderTopColor: "rgba(22,19,14,0.16)" }}>
@@ -150,8 +186,8 @@ export default function KidsRegister() {
                       <KButton label="Remove" variant="danger" height={44} accessibilityLabel="Remove second guardian" onPress={() => { setG2On(false); setG2({ name: "", email: "" }); }} />
                     </View>
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-                      <KField style={half} label="Full name" value={g2.name} onChangeText={(v) => { setG2((s) => ({ ...s, name: v })); setErr(""); }} autoCapitalize="words" />
-                      <KField style={half} label="Email" value={g2.email} onChangeText={(v) => setG2((s) => ({ ...s, email: v }))} keyboardType="email-address" autoCapitalize="none" />
+                      <KField style={half} label="Full name" maxLength={LIMITS.name} value={g2.name} onChangeText={(v) => { setG2((s) => ({ ...s, name: v })); setErr(""); }} autoCapitalize="words" />
+                      <KField style={half} label="Email" maxLength={LIMITS.email} value={g2.email} onChangeText={(v) => setG2((s) => ({ ...s, email: v }))} keyboardType="email-address" autoCapitalize="none" />
                     </View>
                   </View>
                 ) : (
@@ -175,9 +211,9 @@ export default function KidsRegister() {
                   </View>
                   <KSelect label="Class, group or team" placeholder="Choose a class, group or team" value={k.groupId} options={groupOptions} onChange={(v) => setKid(i, { groupId: v })} />
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-                    <KField style={half} label="First name" value={k.first} onChangeText={(v) => setKid(i, { first: v })} autoCapitalize="words" />
-                    <KField style={half} label="Last name" value={k.last} onChangeText={(v) => setKid(i, { last: v })} autoCapitalize="words" />
-                    <KField style={half} label="Year level or age group" value={k.year} onChangeText={(v) => setKid(i, { year: v })} />
+                    <KField style={half} label="First name" maxLength={LIMITS.name} value={k.first} onChangeText={(v) => setKid(i, { first: v })} autoCapitalize="words" />
+                    <KField style={half} label="Last name" maxLength={LIMITS.name} value={k.last} onChangeText={(v) => setKid(i, { last: v })} autoCapitalize="words" />
+                    <KField style={half} label="Year level or age group" maxLength={LIMITS.year} value={k.year} onChangeText={(v) => setKid(i, { year: v })} />
                   </View>
                   <View style={{ gap: 8 }}>
                     <KLabel>Consent</KLabel>
@@ -194,7 +230,7 @@ export default function KidsRegister() {
               );
             })}
 
-            <KButton label="+ Add another child" variant="dashed" full height={52} style={{ borderRadius: 20 }} onPress={() => setKids((list) => [...list, blankDraftChild()])} />
+            {kids.length < LIMITS.children ? <KButton label="+ Add another child" variant="dashed" full height={52} style={{ borderRadius: 20 }} onPress={() => setKids((list) => [...list, blankDraftChild()])} /> : null}
 
             {showSiblingLink ? (
               <KCheckRow on={linkSiblings} onToggle={() => setLinkSiblings((v) => !v)} label="Link these children as siblings">
@@ -208,73 +244,46 @@ export default function KidsRegister() {
               <Text style={{ fontFamily: KF.body, fontSize: 14.5, lineHeight: 21, color: K.ink }}>I am the parent, legal guardian or caregiver of each child registered here, and the consent above is my choice.</Text>
             </KCheckRow>
             {err ? <KAlert>{err}</KAlert> : null}
-            <KButton label="Save registration" full height={56} onPress={save} />
+            <KButton label={busy ? "Saving…" : "Save registration"} full height={56} onPress={save} />
           </>
         ) : null}
 
         {step === "account" ? (
           <>
             <View style={{ gap: 6 }}>
-              <KEyebrow>Your account · {guardian?.name ?? ""}</KEyebrow>
+              <KEyebrow>Registration saved · {g.name.trim()}</KEyebrow>
               <Text accessibilityRole="header" style={{ fontFamily: KF.display, fontSize: h1, lineHeight: h1, color: K.ink }}>Your children</Text>
-              <KBody size={14.5}>Each child has a unique number. It links your account to their galleries once the shoot is complete.</KBody>
+              <KBody size={14.5}>Each child has a unique number. Keep a note of it: it links your registration to their gallery once the shoot is complete.</KBody>
             </View>
-            {myKids.map((c) => {
-              const groups = c.groupIds.map((id) => db.groups.find((x) => x.id === id)).filter((x): x is NonNullable<typeof x> => !!x);
-              const sibs = siblingsOf(db, c);
-              const consent = consentSummary(c.consent, !!c.famId);
-              const ready = groups.some((x) => db.shoots[x.orgId]?.phase === 4);
+            {saved.flatMap((r) => r.children.map((c) => {
+              const group = r.org.groups.find((x) => x.id === c.group_id);
+              const siblings = r.family ? saved.filter((x) => x.family === r.family).flatMap((x) => x.children).filter((x) => x.uid !== c.uid) : [];
+              const consent = consentSummary(c.consent, !!r.family);
               return (
-                <KShadowCard key={c.id} accent={K.gold} offset={5} radius={24} style={{ padding: Math.max(18, pad) }}>
+                <KShadowCard key={c.uid} accent={K.gold} offset={5} radius={24} style={{ padding: Math.max(18, pad) }}>
                   <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
                     <Text style={{ flex: 1, minWidth: 160, fontFamily: KF.display, fontSize: 26, lineHeight: 28, color: K.ink }}>{fullName(c)}</Text>
                     <View style={{ paddingVertical: 4, paddingHorizontal: 10, borderRadius: 8, backgroundColor: K.goldTint, borderWidth: 1.5, borderColor: K.gold }}>
                       <Text selectable style={{ fontFamily: KF.mono, fontSize: 13, color: K.ink }}>{c.uid}</Text>
                     </View>
                   </View>
-                  <View style={{ gap: 6 }}>
-                    {groups.map((x) => (
-                      <View key={x.id} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: K.green }} />
-                        <Text style={{ flex: 1, fontFamily: KF.body, fontSize: 13.5, lineHeight: 19, color: K.ink }}>{db.orgs.find((o) => o.id === x.orgId)?.name} · {groupLabel(x)}</Text>
-                      </View>
-                    ))}
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: K.green }} />
+                    <Text style={{ flex: 1, fontFamily: KF.body, fontSize: 13.5, lineHeight: 19, color: K.ink }}>{r.org.name}{group ? ` · ${groupLabel(group)}` : ""}</Text>
                   </View>
-                  {sibs.length ? <Text style={{ fontFamily: KF.semi, fontSize: 13, lineHeight: 19.5, color: K.ink }}>Siblings: {sibs.map((x) => `${fullName(x)} (${x.uid})`).join(", ")}</Text> : null}
+                  {siblings.length ? <Text style={{ fontFamily: KF.semi, fontSize: 13, lineHeight: 19.5, color: K.ink }}>Siblings: {siblings.map((x) => `${fullName(x)} (${x.uid})`).join(", ")}</Text> : null}
                   <Text style={{ fontFamily: KF.body, fontSize: 13, lineHeight: 19.5, color: consent.excluded ? K.error : K.greenLink }}>{consent.text}</Text>
-                  <KTagPill label={ready ? "Gallery ready to view" : "Gallery opens after the shoot"} bg={ready ? K.green : K.panel} />
+                  <KTagPill label="Gallery opens after the shoot" bg={K.panel} />
                 </KShadowCard>
               );
-            })}
+            }))}
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-              <KButton label="Register another child" onPress={() => { setStep("form"); setKids([blankDraftChild()]); setAttest(false); setErr(""); top(); }} />
+              <KButton label="Register another child" onPress={startForm} />
               <KButton label="Enter another linking code" variant="outline" onPress={changeCode} />
             </View>
           </>
         ) : null}
       </ScrollView>
-
-      {/* Cross-group match confirmation — nothing is linked without permission. */}
-      <KSheet visible={!!matches && !!org} onClose={() => setMatches(null)} center dismissable={false} maxWidth={540}>
-        <KTitle size={30}>Link to other groups?</KTitle>
-        <KBody size={14.5}>We found these names in other classes, groups or teams at {org?.name}. Select each one that is your child to link them with the same consent choices. Nothing is linked without your permission.</KBody>
-        {(matches ?? []).map((m) => {
-          const k = kids[m.childIndex];
-          const grp = db.groups.find((x) => x.id === m.groupId);
-          if (!k || !grp) return null;
-          const on = !!picks[m.key];
-          return (
-            <KCheckRow key={m.key} on={on} highlight onToggle={() => setPicks((p) => ({ ...p, [m.key]: !p[m.key] }))} label={`${fullName(k)} — ${grp.name}`}>
-              <Text style={{ fontFamily: KF.bold, fontSize: 15, color: K.ink }}>{fullName(k)}</Text>
-              <Text style={{ fontFamily: KF.body, fontSize: 13, lineHeight: 19, color: K.body }}>{org?.name} · {grp.name} · {grp.lead}</Text>
-            </KCheckRow>
-          );
-        })}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
-          <KButton label={anyPicked ? "Link selected and save" : "Save without linking"} height={52} style={{ flexGrow: 1, minWidth: 180 }} onPress={() => commit((matches ?? []).filter((m) => picks[m.key]))} />
-          <KButton label="Go back" variant="text" height={52} onPress={() => { setMatches(null); setPicks({}); }} />
-        </View>
-      </KSheet>
     </View>
   );
 }

@@ -1,0 +1,125 @@
+{
+  "$jsonSchema": {
+    "title": "kids_organisations",
+    "bsonType": "object",
+    "properties": {
+      "_id": {
+        "bsonType": "string"
+      },
+      "name": {
+        "bsonType": "string",
+        "minLength": 1,
+        "maxLength": 120
+      },
+      "type": {
+        "bsonType": "string",
+        "minLength": 1,
+        "maxLength": 120
+      },
+      "contact_name": {
+        "bsonType": "string"
+      },
+      "contact_role": {
+        "bsonType": "string"
+      },
+      "code": {
+        "bsonType": "string",
+        "description": "Linking code given to parents.",
+        "pattern": "^ILK-[2-9A-Z]{6}$"
+      },
+      "registration_open": {
+        "bsonType": "bool"
+      },
+      "groups": {
+        "bsonType": "array",
+        "items": {
+          "bsonType": "object",
+          "properties": {
+            "id": {
+              "bsonType": "string"
+            },
+            "name": {
+              "bsonType": "string"
+            },
+            "kind": {
+              "bsonType": "string",
+              "enum": [
+                "Class",
+                "Team",
+                "Group"
+              ]
+            },
+            "lead": {
+              "bsonType": "string"
+            },
+            "lead_role": {
+              "bsonType": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "kind",
+            "lead",
+            "lead_role"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "revision": {
+        "bsonType": [
+          "int",
+          "long"
+        ],
+        "minimum": 0
+      },
+      "created_at": {
+        "bsonType": "date",
+        "description": "UTC instant stored as a BSON date, with millisecond precision."
+      },
+      "updated_at": {
+        "bsonType": "date",
+        "description": "UTC instant stored as a BSON date, with millisecond precision."
+      },
+      "history": {
+        "bsonType": "array",
+        "items": {
+          "bsonType": "object",
+          "properties": {
+            "action": {
+              "bsonType": "string"
+            },
+            "actor_id": {
+              "bsonType": "string"
+            },
+            "at": {
+              "bsonType": "date",
+              "description": "UTC instant stored as a BSON date, with millisecond precision."
+            }
+          },
+          "required": [
+            "action",
+            "actor_id",
+            "at"
+          ],
+          "additionalProperties": true
+        }
+      }
+    },
+    "required": [
+      "_id",
+      "name",
+      "type",
+      "contact_name",
+      "contact_role",
+      "code",
+      "registration_open",
+      "groups",
+      "revision",
+      "created_at",
+      "updated_at",
+      "history"
+    ],
+    "additionalProperties": true
+  }
+}
