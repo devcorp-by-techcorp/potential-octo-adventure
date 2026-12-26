@@ -104,6 +104,13 @@
           ],
           "additionalProperties": true
         }
+      },
+      "registration_checks": {
+        "bsonType": [
+          "int",
+          "long"
+        ],
+        "minimum": 0
       }
     },
     "required": [

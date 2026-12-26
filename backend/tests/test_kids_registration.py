@@ -247,3 +247,34 @@ async def test_staff_routes_need_a_staff_session(client, headers):
     assert (await client.get(f"{STAFF}/{school['id']}/registrations")).status_code == 401
     assert (await client.post(STAFF, headers=headers, json=body)).status_code == 401
     assert (await set_open(client, headers, school, False)).status_code == 401
+
+
+async def test_a_class_cannot_be_removed_while_a_child_is_being_registered_in_it(
+    client, headers, monkeypatch
+):
+    school = await make_school(client, headers, "Prep A", "Prep B")
+    real, removals = kids_registration.open_organisation, []
+
+    async def pause_after_reading(database, code, session=None):
+        item = await real(database, code, session)
+        if not removals:
+            url = f"{STAFF}/{school['id']}/groups/{school['groups'][0]['id']}"
+            removals.append(asyncio.create_task(client.delete(url, headers=headers)))
+            await asyncio.sleep(0.5)
+        return item
+
+    monkeypatch.setattr(kids_registration, "open_organisation", pause_after_reading)
+    saved = await client.post(PUBLIC, headers={"Origin": ORIGIN}, json=registration(school))
+    removed = await removals[0]
+    assert (saved.status_code, removed.status_code) == (200, 409), removed.text
+
+
+async def test_many_parents_can_register_at_one_school_at_once(client, headers, monkeypatch):
+    school = await make_school(client, headers)
+    monkeypatch.setattr(kids_registration, "limit", lambda *args: None)
+    sent = [
+        client.post(PUBLIC, headers={"Origin": ORIGIN}, json=registration(school))
+        for _ in range(25)
+    ]
+    answers = await asyncio.gather(*sent)
+    assert [answer.status_code for answer in answers] == [200] * 25

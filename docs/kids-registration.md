@@ -22,7 +22,8 @@ on the website links to it. Staff manage it in the app under Illuminate Kids →
 - Code lookups are limited to 10 a minute per visitor and registrations to 6.
 - Children's numbers are identifiers for people, not secrets. They must never grant access.
 - Submitted details are never repeated in an error.
-- A class with registered children cannot be removed.
+- A class with registered children cannot be removed, even while a registration is being saved: each one
+  updates the organisation's `registration_checks`, which conflicts with staff changes.
 
 ## Not built yet
 
