@@ -16,6 +16,7 @@ import { useTokens } from "~/theme/useTokens";
 import { useResponsive } from "~/hooks/useResponsive";
 import { Eyebrow, Display, Body, Card, Badge, Button } from "~/components/ui";
 import { Alert, Loading, stageTone } from "~/components/BookingDetail";
+import { LoadFailed } from "~/components/LoadFailed";
 import { KidsOverview } from "~/components/KidsOverview";
 import { useSession } from "~/state/session";
 import { keys } from "~/query/keys";
@@ -208,15 +209,6 @@ function PhaseLane({ counts, failed }: { counts: DashboardCounts | undefined; fa
           <LoadFailed text="Some client names could not be loaded." busy={broken.some((l) => l.query.isFetching)} onRetry={() => broken.forEach((l) => { l.query.refetch(); })} />
         </View>
       ) : null}
-    </View>
-  );
-}
-
-function LoadFailed({ text, busy, onRetry }: { text: string; busy: boolean; onRetry: () => void }) {
-  return (
-    <View style={{ gap: 10 }}>
-      <Alert text={text} />
-      <Button label="Try again" variant="ghost" busy={busy} onPress={onRetry} />
     </View>
   );
 }

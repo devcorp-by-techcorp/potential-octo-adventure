@@ -34,14 +34,14 @@ apps/mobile/
 │   ├── sign-in.tsx         split-screen auth, role toggle
 │   ├── +not-found.tsx
 │   ├── (client)/           CLIENT PORTAL group
-│   │   ├── _layout.tsx     AppShell — adaptive nav (bottom tabs ↔ side rail), unread badge
-│   │   ├── home.tsx        countdown hero, phase tracker, quick access
+│   │   ├── _layout.tsx     AppShell — adaptive nav (bottom tabs ↔ side rail)
+│   │   ├── home.tsx        real bookings and enquiries: date, phase, quick access
 │   │   ├── gallery.tsx     lights-out proof grid, selections folder, frame viewer
-│   │   ├── inbox.tsx       correspondence + in-portal e-signature (two-pane ≥ 900pt)
+│   │   ├── inbox.tsx       messages with the studio, per enquiry (two-pane ≥ 900pt)
 │   │   ├── documents.tsx   filed contracts, releases, schedules
 │   │   ├── prints.tsx      print collection wall + fine-art sizes (lights-out)
 │   │   ├── intake.tsx      pre-shoot questionnaire (shared IntakeScreen)
-│   │   └── profile.tsx     identity, event facts, links to inbox/documents
+│   │   └── profile.tsx     identity, real booking facts, links to inbox/documents
 │   └── (admin)/            STUDIO ADMIN group
 │       ├── _layout.tsx      AppShell — admin nav, wrapped in FinanceProvider
 │       ├── dashboard.tsx    real counts, upcoming shoots, phase lane
@@ -58,7 +58,7 @@ apps/mobile/
     ├── api/                the API client and one typed module per backend area (studio/, publicEnquiry)
     ├── query/              TanStack Query: keys rooted at the signed-in identity, one invalidation map
     ├── state/records.tsx   seeded bookings and contacts, for Finance and Documents only
-    ├── state/portal.tsx    client portal state — inbox, filed documents, selections
+    ├── state/portal.tsx    sample gallery selections
     ├── state/finance.tsx   bookkeeping settings, expense register, audit trail
     ├── hooks/useResponsive.ts   the Mechanism-Law geometry hook (useWindowDimensions)
     ├── data/seed.ts        mock data mirroring apps/web data.jsx
@@ -123,8 +123,8 @@ Rules the code enforces:
 Demo linking codes: `ILK-7305`, `ILK-2190`, `ILK-4821`.
 
 **Luma.** Visitors, clients and Illuminate Kids talk to the real assistants through
-`POST /api/luma/chat`: `src/api/luma.ts` sends one message, `src/hooks/useLumaChat.ts` holds the
-conversation. The server keeps the instructions and checks every reply, so the app holds neither.
+`POST /api/luma/chat`: `src/api/luma.ts` sends one message and reads the streamed reply,
+`src/hooks/typeOut.ts` shows it a word at a time, and `src/hooks/useLumaChat.ts` holds the conversation. The server keeps the instructions and checks every reply, so the app holds neither.
 When a message fails, the words go back in the box; there is no made-up offline answer. These chats
 never show ready-made questions. The staff assistant still uses set replies from `src/data/seed.ts`.
 
@@ -169,10 +169,12 @@ Playwright with Chromium available to Node, and a MongoDB replica set: see
   (`useFocusEffect` sets it on focus, restores light on blur) — mirrors the web
   `darkAllowed` rule, which allows dark for gallery-type viewing only.
 - **Client portal surfaces** follow the web portal's module set: Overview, Gallery
-  (folder model — a selected frame moves out of All proofs), Inbox (signing a
-  release files it into Documents and clears it from the inbox), Documents, and
-  the Print Collection wall. `src/state/portal.tsx` holds that shared state so the
-  inbox → documents move is one source of truth, not per-screen copies.
+  (folder model — a selected frame moves out of All proofs), Inbox, Documents, and
+  the Print Collection wall. Home, Profile and Inbox read the backend
+  (`src/api/clientPortal.ts`), and the questionnaire is sent as a message in the enquiry's
+  conversation. Documents lists the files the studio has shared, with their downloads
+  (`src/api/saveFile`: the browser saves the file; a phone opens its share sheet). Gallery and
+  Print Collection still show the sample data in `src/state/portal.tsx`. There is no e-signature: the backend has none.
 
 ## Finance
 

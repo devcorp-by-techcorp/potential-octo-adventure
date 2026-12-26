@@ -1,63 +1,95 @@
 /**
- * Client documents — contracts, releases and schedules. Rows reflow (the meta
- * line wraps under the title on narrow widths) and both row actions hold the
- * 44pt floor.
+ * Client documents — the files the studio has shared on each enquiry
+ * (`/api/client/enquiries/{id}/documents`). A document the studio has replaced keeps its earlier
+ * shared versions, each marked with its number.
  */
-import React from "react";
-import { View, Text, ScrollView, Pressable } from "react-native";
+import React, { useState } from "react";
+import { View, Text, ScrollView } from "react-native";
 import { useTokens } from "~/theme/useTokens";
 import { useResponsive } from "~/hooks/useResponsive";
-import { Eyebrow, Display, Body, Badge } from "~/components/ui";
-import { Icon, IconName } from "~/components/Icon";
-import { usePortal } from "~/state/portal";
-import { docMeta } from "~/data/seed";
+import { Eyebrow, Display, Body, Button } from "~/components/ui";
+import { Alert, Loading } from "~/components/BookingDetail";
+import { LoadFailed } from "~/components/LoadFailed";
+import { Icon } from "~/components/Icon";
+import { useSession } from "~/state/session";
+import { useClientQuery } from "~/query/QueryProvider";
+import { keys } from "~/query/keys";
+import { calendarLabel, localDateTime } from "~/data/dates";
+import { documentDownloadPath, documentKind, downloadFailedMessage, listMyDocuments, listMyEnquiries, portalLoadMessage } from "~/api/clientPortal";
+import type { MyDocument, MyEnquiry } from "~/api/clientPortal";
+import { SaveError, saveFile } from "~/api/saveFile";
 
 export default function Documents() {
-  const { theme, radius, space } = useTokens();
-  const { fs, gutter } = useResponsive();
-  const { docs } = usePortal();
-
-  const RowAction = ({ icon, label }: { icon: IconName; label: string }) => (
-    <Pressable
-      accessibilityLabel={label}
-      style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.border.default, borderRadius: radius.xs }}
-    >
-      <Icon name={icon} size={18} color={theme.ink.secondary} />
-    </Pressable>
-  );
+  const { space } = useTokens();
+  const { gutter } = useResponsive();
+  const { api } = useSession();
+  const enquiries = useClientQuery(keys.myEnquiries(), () => listMyEnquiries(api));
 
   return (
     <ScrollView contentContainerStyle={{ padding: gutter, gap: space.s4 }}>
       <View>
         <Eyebrow>Documents</Eyebrow>
         <Display size={34} style={{ marginTop: 6 }}>Your files</Display>
-        <Body muted size={12.5} style={{ marginTop: 4, maxWidth: 520 }}>
-          Contracts, releases and schedules. Anything you sign in the inbox is filed here.
-        </Body>
+        <Body muted size={12.5} style={{ marginTop: 4, maxWidth: 520 }}>Files the studio has shared with you.</Body>
       </View>
-
-      <View style={{ borderWidth: 1, borderColor: theme.border.subtle, borderRadius: radius.sm, overflow: "hidden" }}>
-        {docs.map((d, i) => (
-          <View
-            key={d.id}
-            style={{
-              flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12, padding: 14,
-              backgroundColor: theme.surface.raised, borderTopWidth: i === 0 ? 0 : 1, borderColor: theme.border.subtle,
-            }}
-          >
-            <Icon name="doc" size={20} color={theme.brand.gold} />
-            <View style={{ flexGrow: 1, flexBasis: 170, minWidth: 0 }}>
-              <Text style={{ fontFamily: "Inter_600SemiBold", fontSize: fs(13), color: theme.ink.primary }}>{d.title}</Text>
-              <Text style={{ fontFamily: "JetBrainsMono_400Regular", fontSize: 10.5, color: theme.ink.tertiary, marginTop: 3 }}>{docMeta(d)}</Text>
-            </View>
-            <Badge label={d.type} tone={d.type === "Contract" ? "gold" : "muted"} />
-            <View style={{ flexDirection: "row", gap: 6 }}>
-              <RowAction icon="eye" label="Preview" />
-              <RowAction icon="download" label="Download" />
-            </View>
-          </View>
-        ))}
-      </View>
+      {enquiries.isPending ? <Loading label="Loading your documents" /> : null}
+      {enquiries.isError ? <LoadFailed text={portalLoadMessage(enquiries.error)} busy={enquiries.isFetching} onRetry={() => { enquiries.refetch(); }} /> : null}
+      {enquiries.data && !enquiries.data.length ? <Body muted>The studio hasn’t shared any documents with you yet.</Body> : null}
+      {enquiries.data?.map((e) => <EnquiryFiles key={e.id} enquiry={e} />)}
     </ScrollView>
+  );
+}
+
+function EnquiryFiles({ enquiry }: { enquiry: MyEnquiry }) {
+  const { theme, radius } = useTokens();
+  const { fs } = useResponsive();
+  const { api } = useSession();
+  const files = useClientQuery(keys.myDocuments(enquiry.id), () => listMyDocuments(api, enquiry.id));
+  return (
+    <View style={{ gap: 10 }}>
+      <Text accessibilityRole="header" style={{ fontFamily: "Inter_600SemiBold", fontSize: fs(14), color: theme.ink.primary }}>{`${enquiry.event_type} · ${calendarLabel(enquiry.preferred_date)}`}</Text>
+      {files.isPending ? <Loading label="Loading documents" /> : null}
+      {files.isError ? <LoadFailed text={portalLoadMessage(files.error)} busy={files.isFetching} onRetry={() => { files.refetch(); }} /> : null}
+      {files.data && !files.data.length ? <Body muted size={12.5}>No documents shared yet.</Body> : null}
+      {files.data?.length ? (
+        <View style={{ borderWidth: 1, borderColor: theme.border.subtle, borderRadius: radius.sm, overflow: "hidden" }}>
+          {files.data.map((d, i) => <FileRow key={d.id} enquiryId={enquiry.id} file={d} first={i === 0} />)}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function FileRow({ enquiryId, file, first }: { enquiryId: string; file: MyDocument; first: boolean }) {
+  const { theme } = useTokens();
+  const { fs } = useResponsive();
+  const { api } = useSession();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const name = file.version > 1 ? `${file.title} (version ${file.version})` : file.title;
+
+  const download = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await saveFile({ ...api.file(documentDownloadPath(enquiryId, file.id)), filename: file.filename, contentType: file.content_type });
+    } catch (e) {
+      setError(downloadFailedMessage(e instanceof SaveError ? e.status : 0));
+    }
+    setBusy(false);
+  };
+
+  return (
+    <View style={{ gap: 10, padding: 14, backgroundColor: theme.surface.raised, borderTopWidth: first ? 0 : 1, borderColor: theme.border.subtle }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
+        <Icon name="doc" size={20} color={theme.brand.gold} />
+        <View style={{ flexGrow: 1, flexBasis: 170, minWidth: 0 }}>
+          <Text style={{ fontFamily: "Inter_600SemiBold", fontSize: fs(13), color: theme.ink.primary }}>{name}</Text>
+          <Text style={{ fontFamily: "JetBrainsMono_400Regular", fontSize: 10.5, color: theme.ink.tertiary, marginTop: 3 }}>{`${documentKind(file)} · ${localDateTime(file.created_at)}`}</Text>
+        </View>
+        <Button label="Download" icon="download" variant="ghost" busy={busy} accessibilityLabel={`Download ${name}`} onPress={() => { void download(); }} />
+      </View>
+      {error ? <Alert text={error} /> : null}
+    </View>
   );
 }

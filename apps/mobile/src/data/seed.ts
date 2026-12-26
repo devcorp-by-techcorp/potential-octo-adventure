@@ -3,28 +3,6 @@
  * feature screens consume). In production this comes from the backend.
  */
 
-export const CLIENT = {
-  name: "Eleanor & James Whitfield",
-  short: "E&J",
-  email: "eleanor.whitfield@hey.com",
-  eventDate: "2026-06-14",
-  eventType: "Wedding",
-  venue: "Stones of the Yarra Valley · VIC",
-  package: "Signature",
-  phaseIdx: 6,
-};
-
-export const PHASES = [
-  { label: "Inquiry Received", description: "We've received your enquiry and are reviewing dates." },
-  { label: "Agreement Sent", description: "Your photography agreement awaits signature." },
-  { label: "Deposit Pending", description: "A 30% retainer secures your date." },
-  { label: "Date Confirmed", description: "You're booked. Pre-shoot consultation scheduled." },
-  { label: "Shoot Day", description: "The day of. We can't wait." },
-  { label: "Curating Your Gallery", description: "Carefully selecting your images. Allow 4–6 weeks." },
-  { label: "Gallery Delivered", description: "Your private gallery is live. Select your favourites." },
-  { label: "Archived", description: "Your collection is archived in perpetuity." },
-];
-
 const proof = (id: string, pid: string, label: string, ratio: number) => ({ id, pid, label, ratio });
 export const PROOFS = [
   proof("p01", "1519741497674-611481863552", "Ceremony · 4:12pm", 4 / 5),
@@ -50,37 +28,14 @@ export interface Booking {
 }
 export const BOOKINGS: Booking[] = [
   { id: "b1", clientName: "Whitfield · Eleanor & James", eventType: "Wedding", date: "2026-06-14", time: "11:00 AM – 9:00 PM", venue: "Stones of the Yarra Valley", phase: 6, status: "confirmed", value: 5800, pkg: "Signature", bookedBy: "Victoria Caine · Studio Director", notes: "Heavy candid coverage through the reception. Prioritise the grandmother in family formals. No flash during the ceremony." },
-  { id: "b2", clientName: "Marchetti · Sofia & Luca", eventType: "Wedding", date: "2026-07-22", time: "10:00 AM – 8:00 PM", venue: "Werribee Park Mansion", phase: 3, status: "confirmed", value: 9200, pkg: "Atelier", bookedBy: "Luma · AI Concierge", notes: "Bilingual celebrant. Second shooter confirmed. Drone permit approved." },
+  { id: "b2", clientName: "Marchetti · Sofia & Luca", eventType: "Wedding", date: "2026-07-22", time: "10:00 AM – 8:00 PM", venue: "Werribee Park Mansion", phase: 3, status: "confirmed", value: 9200, pkg: "Atelier", bookedBy: "Luma · Concierge", notes: "Bilingual celebrant. Second shooter confirmed. Drone permit approved." },
   { id: "b3", clientName: "Okonkwo · Adaeze", eventType: "Portrait", date: "2026-05-30", time: "2:00 PM – 4:00 PM", venue: "Studio · Collingwood", phase: 4, status: "confirmed", value: 3200, pkg: "Essentials", bookedBy: "Victoria Caine · Studio Director", notes: "Personal-branding headshots. Three outfit changes. Neutral backdrop." },
-  { id: "b4", clientName: "Chen · Mira", eventType: "Editorial", date: "2026-06-08", time: "9:00 AM – 1:00 PM", venue: "Royal Botanic Gardens · Cranbourne", phase: 1, status: "pending", value: 5800, pkg: "Signature", bookedBy: "Luma · AI Concierge", notes: "Editorial commission for a press feature. Art director on the day. Natural light only." },
-  { id: "b5", clientName: "Aldridge · Theo & Marcus", eventType: "Wedding", date: "2026-08-15", time: "12:00 PM – 10:00 PM", venue: "Mt Macedon Estate", phase: 2, status: "confirmed", value: 5800, pkg: "Signature", bookedBy: "Luma · AI Concierge", notes: "Intimate wedding, 30 guests. Keep direction minimal and relaxed." },
+  { id: "b4", clientName: "Chen · Mira", eventType: "Editorial", date: "2026-06-08", time: "9:00 AM – 1:00 PM", venue: "Royal Botanic Gardens · Cranbourne", phase: 1, status: "pending", value: 5800, pkg: "Signature", bookedBy: "Luma · Concierge", notes: "Editorial commission for a press feature. Art director on the day. Natural light only." },
+  { id: "b5", clientName: "Aldridge · Theo & Marcus", eventType: "Wedding", date: "2026-08-15", time: "12:00 PM – 10:00 PM", venue: "Mt Macedon Estate", phase: 2, status: "confirmed", value: 5800, pkg: "Signature", bookedBy: "Luma · Concierge", notes: "Intimate wedding, 30 guests. Keep direction minimal and relaxed." },
   { id: "b6", clientName: "Holloway · Beatrice", eventType: "Family", date: "2026-05-24", time: "4:30 PM – 6:00 PM", venue: "Carlton Gardens", phase: 5, status: "confirmed", value: 3200, pkg: "Essentials", bookedBy: "Victoria Caine · Studio Director", notes: "Extended family of 12, two toddlers. Short and playful. Dog joins for final frames." },
 ];
 
-// ── Client portal: correspondence, filed documents, print collection ──
-export interface InboxItem {
-  id: string; title: string; from: string; sentAt: string;
-  requiresSignature: boolean; pages: number; read: boolean; preview: string;
-}
-export const INBOX_INITIAL: InboxItem[] = [
-  {
-    id: "i1", title: "Optional Portfolio & Marketing Release", from: "Studio Director",
-    sentAt: "2026-05-02", requiresSignature: true, pages: 3, read: false,
-    preview: "Optional consent allowing Illuminate Studios to feature select images from your collection in portfolio and editorial submissions.",
-  },
-  {
-    id: "i2", title: "Pre-Shoot Questionnaire", from: "Studio Director",
-    sentAt: "2026-04-28", requiresSignature: false, pages: 2, read: true,
-    preview: "A brief questionnaire covering family groupings, must-have shots, and venue logistics.",
-  },
-];
-
-export interface ClientDoc { id: string; title: string; type: string; signedAt: string; size: string; pages: number; }
-export const CLIENT_DOCS_INITIAL: ClientDoc[] = [
-  { id: "d1", title: "Wedding Photography Agreement", type: "Contract", signedAt: "2026-02-14", size: "382 KB", pages: 8 },
-  { id: "d2", title: "Package Schedule & Add-Ons", type: "Schedule", signedAt: "2026-02-14", size: "127 KB", pages: 4 },
-];
-
+// ── Client portal: print collection ──
 export const PRINT_SIZES = [
   { label: "Petite", dims: "20×30 cm", from: 145, desc: "Single frame · mat & glass" },
   { label: "Standard", dims: "30×45 cm", from: 285, desc: "Studio classic", highlight: true },
@@ -128,23 +83,13 @@ export const PACKAGES: Package[] = [
   },
 ];
 
-export const INTAKE_STEPS = [
-  { title: "Your details", fields: [ { key: "names", label: "Names", type: "text", ph: "Both partners" }, { key: "email", label: "Best email", type: "text", ph: "you@email.com" } ] },
-  { title: "The day", fields: [ { key: "date", label: "Wedding date", type: "text", ph: "Date" }, { key: "venue", label: "Venue", type: "text", ph: "Where" }, { key: "guests", label: "Approx. guest count", type: "text", ph: "e.g. 120" } ] },
-  { title: "Moments that matter", fields: [ { key: "moments", label: "Select the moments you want prioritised", type: "chips", options: ["Getting ready", "First look", "Ceremony", "Family formals", "Reception", "Send-off"] } ] },
-  { title: "Anything else", fields: [ { key: "notes", label: "Must-have shots or notes for the photographer", type: "area", ph: "Tell us what matters most…" } ] },
-] as const;
-
 // ── Helpers ──
-const TODAY = new Date("2026-05-14");
-export const daysUntil = (iso: string) => Math.max(0, Math.round((new Date(iso).getTime() - TODAY.getTime()) / 86400000));
 export const money = (n: number) => "AUD " + n.toLocaleString("en-AU");
 export const money$ = (n: number) => "$" + n.toLocaleString("en-AU");
 export const dayOf = (iso: string) => new Date(iso).getDate();
 export const monShort = (iso: string) => new Date(iso).toLocaleDateString("en-AU", { month: "short" }).toUpperCase();
 export const dateLabel = (iso: string) => new Date(iso).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" });
 export const dateShort = (iso: string) => new Date(iso).toLocaleDateString("en-AU", { day: "numeric", month: "short" });
-export const docMeta = (d: ClientDoc) => `${d.pages}pp · ${d.size} · signed ${dateLabel(d.signedAt)}`;
 
 // The staff assistant's shortcuts and set replies. Visitors and clients talk to the real assistant
 // (~/api/luma), and never get ready-made questions

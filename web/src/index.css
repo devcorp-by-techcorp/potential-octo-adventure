@@ -972,7 +972,7 @@ body[data-theme="light"] .collection-badge {
   max-height: calc(100dvh - 48px);
   display: flex;
   flex-direction: column;
-  /* In a short window an error message leaves no room for the AI disclosure: let it scroll. */
+  /* In a short window an error message leaves no room for the notice below it: let it scroll. */
   overflow-y: auto;
   border: 1px solid var(--border-gold);
   background: var(--surface-elevated);

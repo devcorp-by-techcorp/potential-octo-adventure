@@ -1,5 +1,7 @@
 """Test-only backend: real isolated MongoDB, deterministic Luma, no email."""
 
+import asyncio
+import json
 import os
 import sys
 from pathlib import Path
@@ -64,7 +66,18 @@ async def answer(messages):
     }
 
 
+async def stream(messages):
+    """The same answers in pieces, as the provider streams them."""
+    candidate = await answer(messages)
+    content = json.dumps(candidate)
+    for end in range(8, len(content), 8):
+        await asyncio.sleep(0.005)
+        yield content[:end]
+    yield candidate
+
+
 entry.generate = answer
+entry.generate_stream = stream
 
 if __name__ == "__main__":
     uvicorn.run(app, host="127.0.0.1", port=8000, log_level="warning", access_log=False)

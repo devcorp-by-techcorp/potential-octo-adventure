@@ -24,10 +24,10 @@ with sync_playwright() as p:
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto(base_url, wait_until="networkidle")
     page.screenshot(path=str(artifacts / "studio-hero.png"))
-    page.get_by_role("button", name="Chat with Luma, AI booking assistant").click()
+    page.get_by_role("button", name="Chat with Luma, booking assistant").click()
     # Visitors are greeted by the time of day on their own device.
     expect(page.get_by_role("log")).to_have_text(
-        re.compile(r"^Good (morning|afternoon|evening)\. I’m Luma, the studio’s AI booking assistant")
+        re.compile(r"^Good (morning|afternoon|evening)\. I’m Luma, the studio’s booking assistant")
     )
     page.get_by_label("Your message to Luma").fill(
         "I am Alex and would like Signature on 20 December 2099."
@@ -36,6 +36,11 @@ with sync_playwright() as p:
     expect(page.get_by_role("log")).to_contain_text(
         "review your Signature enquiry", timeout=10000
     )
+    # The reply is typed out, then joins the conversation once. Nothing mentions AI.
+    log = page.get_by_role("log")
+    expect(log.locator("[aria-hidden=true]")).to_have_count(0)
+    expect(log.locator(".chat-message.assistant")).to_have_count(2)
+    expect(page.locator("body")).not_to_contain_text(re.compile(r"\bAI\b|OpenAI"))
     # Close, enquire and send. Luma never offers ready-made questions as buttons.
     expect(
         page.get_by_role("region", name="Chat with Luma").get_by_role("button")
@@ -55,7 +60,7 @@ with sync_playwright() as p:
     expect(page.get_by_role("dialog")).to_contain_text("Reference: IS-")
     page.screenshot(path=str(artifacts / "studio-receipt.png"))
     page.get_by_role("button", name="Back to the studio", exact=True).click()
-    page.get_by_role("button", name="Chat with Luma, AI booking assistant").click()
+    page.get_by_role("button", name="Chat with Luma, booking assistant").click()
     page.get_by_label("Your message to Luma").fill("Is my booking confirmed?")
     page.get_by_role("button", name="Send message", exact=True).click()
     expect(page.get_by_role("log")).to_contain_text(
@@ -134,7 +139,7 @@ with sync_playwright() as p:
             json={"detail": "Luma is unavailable right now. You can still use the enquiry form."},
         ),
     )
-    page.get_by_role("button", name="Chat with Luma, AI booking assistant").click()
+    page.get_by_role("button", name="Chat with Luma, booking assistant").click()
     page.get_by_label("Your message to Luma").fill("I need a family session.")
     page.get_by_role("button", name="Send message", exact=True).click()
     expect(page.get_by_role("alert")).to_contain_text("Luma is unavailable")
@@ -142,6 +147,20 @@ with sync_playwright() as p:
         "I need a family session."
     )
     assert page.locator(".chat-message.user").count() == 0
+    page.unroute("**/api/luma/chat")
+    # Nor may half a streamed reply stay on screen when the stream fails.
+    page.route(
+        "**/api/luma/chat",
+        lambda route: route.fulfill(
+            content_type="text/event-stream",
+            body='data: {"type": "delta", "text": "One moment."}\n\n'
+            'data: {"type": "error", "status": 503, "detail": "Luma stopped."}\n\n',
+        ),
+    )
+    page.get_by_role("button", name="Send message", exact=True).click()
+    expect(page.get_by_role("alert")).to_contain_text("Luma stopped.")
+    expect(page.get_by_label("Your message to Luma")).to_have_value("I need a family session.")
+    expect(page.get_by_role("log")).not_to_contain_text("One moment.")
     page.unroute("**/api/luma/chat")
     page.get_by_role("button", name="Send message", exact=True).click()
     expect(page.locator(".chat-message.user")).to_contain_text(

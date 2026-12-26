@@ -47,7 +47,8 @@ open. Use the [7 October readiness assessment](docs/development/readiness-assess
 backend/        FastAPI + async MongoDB (Motor) service. Health probes, settings, tests.
 web/            Vite + React 19 + Tailwind + shadcn/ui. Illuminate landing, gallery reel, Luma chat, enquiry form.
 apps/mobile/    Expo (React Native) app: marketing, client portal, studio admin and Illuminate Kids.
-                Sign-in, enquiries, bookings, shoot tracker, contacts and dashboard use the backend;
+                Sign-in, enquiries, bookings, shoot tracker, contacts, dashboard and the client's
+                home, profile, inbox and questionnaire use the backend;
                 the other screens still run on seeded in-memory data.
 packages/tokens/ @is/tokens — shared design tokens for web and native.
 _ds/            Authoritative local design reference, archives and requirements.

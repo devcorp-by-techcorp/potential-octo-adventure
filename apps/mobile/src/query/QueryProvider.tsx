@@ -2,7 +2,7 @@
  * The data layer: one TanStack QueryClient, inside SessionProvider. Every key is rooted at the
  * signed-in identity ("staff:<id>" / "client:<id>"), and every other identity's queries are dropped
  * whenever that identity changes (sign-in, sign-out, expiry, portal switch), so one person's data
- * can never be read under another's session. Studio queries run only while the session status is "staff".
+ * can never be read under another's session. Studio queries run only for staff, client queries only for clients.
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Platform } from "react-native";
@@ -78,13 +78,23 @@ export type StudioQueryOptions<T> = Omit<
 /** The root of a query made while nobody is signed in. Never "staff:" or "client:", and disabled. */
 const NO_IDENTITY = "signed-out";
 
-/**
- * A studio read: the key is prefixed with the identity root, and runs only for staff. A
- * placeholderData function only ever sees a previous query under the same root.
- */
+/** A studio read, for staff only (see useRoleQuery). */
 export function useStudioQuery<T>(key: readonly unknown[], fn: () => Promise<T>, options?: StudioQueryOptions<T>) {
+  return useRoleQuery("staff", key, fn, options);
+}
+
+/** A read of the signed-in client's own records, for clients only (see useRoleQuery). */
+export function useClientQuery<T>(key: readonly unknown[], fn: () => Promise<T>, options?: StudioQueryOptions<T>) {
+  return useRoleQuery("client", key, fn, options);
+}
+
+/**
+ * The key is prefixed with the identity root, and the read runs only for `role`. A placeholderData
+ * function only ever sees a previous query under the same root.
+ */
+function useRoleQuery<T>(role: "staff" | "client", key: readonly unknown[], fn: () => Promise<T>, options?: StudioQueryOptions<T>) {
   const root = useIdentityRoot() ?? NO_IDENTITY;
-  const staff = root.startsWith("staff:");
+  const allowed = root.startsWith(`${role}:`);
   // Refused at runtime too, for callers that get past the type.
   const { placeholderData, initialData: _refused, ...rest } = (options ?? {}) as StudioQueryOptions<T> & { initialData?: unknown };
   // A new function per root, so the observer never reuses a placeholder from the previous identity
@@ -96,12 +106,12 @@ export function useStudioQuery<T>(key: readonly unknown[], fn: () => Promise<T>,
     queryKey: rootedKey(root, key),
     queryFn: fn,
     placeholderData: isolated,
-    enabled: staff && (options?.enabled ?? true),
+    enabled: allowed && (options?.enabled ?? true),
   });
 }
 
 /**
- * A studio write. On success it invalidates rootedKey(root, prefix) for every prefix the invalidation
+ * A write by the signed-in person. On success it invalidates rootedKey(root, prefix) for every prefix the invalidation
  * map gives. A call made while another is pending (a double click) is ignored: mutate returns
  * false and mutateAsync returns null, and no second request is sent.
  *

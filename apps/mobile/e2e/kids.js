@@ -57,6 +57,7 @@ const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' :
       ok(T('luma shows no ready-made questions'), JSON.stringify((await kidsChat.getByRole('button').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label') || x.textContent))).sort()) === '["Close","Send"]', JSON.stringify(await kidsChat.getByRole('button').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label') || x.textContent))));
       await kidsBox.fill('How does it work?'); await kidsChat.getByRole('button', { name: 'Send', exact: true }).click(); await kidsChat.getByText(/go through scope and inclusions/).waitFor().catch(() => {});
       ok(T('luma asks the Kids assistant and shows its reply'), JSON.stringify(asked) === JSON.stringify([{ surface: 'kids', message: 'How does it work?', session_id: null }]) && /go through scope and inclusions/.test(await text()), JSON.stringify(asked));
+      ok(T('luma says nothing about AI'), !/\bAI\b|OpenAI/.test(await text()));
       ok(T('luma asks people not to include children\'s names'), /don’t include children’s names/.test(await text()));
       await shot('luma');
       answer = { status: 503, json: { detail: 'Luma is unavailable right now. You can still use the enquiry form or email the studio.' } };

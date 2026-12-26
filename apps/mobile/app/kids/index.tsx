@@ -301,7 +301,7 @@ function EnquirySheet({ visible, onClose, wide }: { visible: boolean; onClose: (
 function LumaSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const hello = React.useMemo(() => dayGreeting(), [visible]);
-  const { messages, input, setInput, busy, error, send } = useLumaChat("kids");
+  const { messages, typing, input, setInput, busy, error, send } = useLumaChat("kids");
   const scroller = React.useRef<ScrollView>(null);
 
   const header = (
@@ -309,14 +309,15 @@ function LumaSheet({ visible, onClose }: { visible: boolean; onClose: () => void
       <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: K.gold, alignItems: "center", justifyContent: "center" }}><KSpark size={16} /></View>
       <View style={{ flex: 1 }}>
         <Text style={{ fontFamily: KF.bold, fontSize: 15, color: K.cream }}>Luma</Text>
-        <Text style={{ fontFamily: KF.body, fontSize: 12, color: K.champagne }}>Illuminate Kids assistant · AI</Text>
+        <Text style={{ fontFamily: KF.body, fontSize: 12, color: K.champagne }}>Illuminate Kids assistant</Text>
       </View>
       <KRoundClose dark onPress={onClose} />
     </View>
   );
 
-  const shown: { who: "you" | "luma"; text: string; pending?: boolean }[] = [
-    { who: "luma", text: `${hello}. ${KIDS_LUMA_OPENER}` }, ...messages, ...(busy ? [{ who: "luma" as const, text: "· · ·", pending: true }] : []),
+  const shown: { who: "you" | "luma"; text: string; pending?: boolean; typing?: boolean }[] = [
+    { who: "luma", text: `${hello}. ${KIDS_LUMA_OPENER}` }, ...messages, 
+    ...(typing ? [{ who: "luma" as const, text: typing, typing: true }] : busy ? [{ who: "luma" as const, text: "· · ·", pending: true }] : []),
   ];
 
   return (
@@ -326,7 +327,7 @@ function LumaSheet({ visible, onClose }: { visible: boolean; onClose: () => void
         {shown.map((m, i) => {
           const me = m.who === "you";
           return (
-            <View key={i} style={{ alignSelf: me ? "flex-end" : "flex-start", maxWidth: "84%", paddingVertical: 11, paddingHorizontal: 14, borderRadius: 18, backgroundColor: me ? K.ink : K.card, borderWidth: 1.5, borderColor: me ? K.ink : K.line }}>
+            <View key={i} aria-hidden={m.typing} style={{ alignSelf: me ? "flex-end" : "flex-start", maxWidth: "84%", paddingVertical: 11, paddingHorizontal: 14, borderRadius: 18, backgroundColor: me ? K.ink : K.card, borderWidth: 1.5, borderColor: me ? K.ink : K.line }}>
               <Text accessibilityLabel={m.pending ? "Luma is typing" : undefined} style={{ fontFamily: KF.body, fontSize: 14.5, lineHeight: 21.75, color: me ? K.ground : K.ink }}>{m.text}</Text>
             </View>
           );
@@ -340,7 +341,7 @@ function LumaSheet({ visible, onClose }: { visible: boolean; onClose: () => void
         <KButton label="Send" onPress={() => send()} />
       </View>
       <Text style={{ paddingHorizontal: 16, paddingBottom: 12 + insets.bottom, backgroundColor: K.card, fontFamily: KF.body, fontSize: 11.5, lineHeight: 16, color: K.ink }}>
-        Please don’t include children’s names. AI can make mistakes. The studio confirms all dates and bookings. Messages are processed by OpenAI and stored to support your enquiry.
+        Please don’t include children’s names. The studio confirms all dates and bookings. Messages are stored to support your enquiry.
       </Text>
     </KSheet>
   );

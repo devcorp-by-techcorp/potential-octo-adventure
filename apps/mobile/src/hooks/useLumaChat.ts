@@ -3,7 +3,10 @@
  * on screen suggests that it was delivered. Unmounting ends the conversation: a late reply is dropped.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useSession } from "~/state/session";
+import { AccessibilityInfo } from "react-native";
+import { apiBase } from "~/api/config";
+import { createTypist } from "./typeOut";
+import type { Typist } from "./typeOut";
 import { askLuma, lumaErrorMessage, lumaExpired } from "~/api/luma";
 import type { LumaDraft, LumaSurface } from "~/api/luma";
 
@@ -12,6 +15,8 @@ export interface LumaMessage { who: "you" | "luma"; text: string }
 export interface LumaChat {
   /** Everything said after the greeting, which the screen shows itself. */
   messages: LumaMessage[];
+  /** The part of a reply that is showing while the rest arrives. */
+  typing: string;
   input: string;
   setInput: (text: string) => void;
   busy: boolean;
@@ -23,8 +28,8 @@ export interface LumaChat {
 
 /** `answerLocally` is for the staff assistant, whose answers don't come from the server. */
 export function useLumaChat(surface: LumaSurface, answerLocally?: (text: string) => string): LumaChat {
-  const { api } = useSession();
   const [messages, setMessages] = useState<LumaMessage[]>([]);
+  const [typing, setTyping] = useState("");
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -33,7 +38,17 @@ export function useLumaChat(surface: LumaSurface, answerLocally?: (text: string)
   // Set at once, so a double tap sends once.
   const sending = useRef(false);
   const alive = useRef(true);
-  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const running = useRef<{ typist: Typist; request: AbortController } | null>(null);
+  const reduceMotion = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    AccessibilityInfo.isReduceMotionEnabled().then((on) => { reduceMotion.current = on; }).catch(() => {});
+    return () => {
+      alive.current = false;
+      running.current?.typist.stop();
+      running.current?.request.abort();
+    };
+  }, []);
 
   const send = useCallback(async (given?: string) => {
     const text = (given ?? input).trim();
@@ -47,11 +62,19 @@ export function useLumaChat(surface: LumaSurface, answerLocally?: (text: string)
     sending.current = true;
     setBusy(true);
     setMessages((m) => [...m, { who: "you", text }]);
+    // A hidden browser tab slows its timers right down, so it gets the rest at once.
+    const typist = createTypist(setTyping, () => reduceMotion.current || (typeof document !== "undefined" && document.hidden));
+    const request = new AbortController();
+    running.current = { typist, request };
     try {
-      const answer = await askLuma(api, surface, text, sessionId.current);
+      const answer = await askLuma({
+        base: apiBase(), surface, message: text, sessionId: sessionId.current,
+        onText: (part) => { if (alive.current) typist.write(part); }, signal: request.signal,
+      });
       if (!alive.current) return;
       sessionId.current = answer.session_id;
       setDraft(answer.draft);
+      await typist.finish(answer.reply);
       setMessages((m) => [...m, { who: "luma", text: answer.reply }]);
     } catch (e) {
       if (!alive.current) return;
@@ -66,9 +89,10 @@ export function useLumaChat(surface: LumaSurface, answerLocally?: (text: string)
       }
     } finally {
       sending.current = false;
-      if (alive.current) setBusy(false);
+      typist.stop();
+      if (alive.current) { setTyping(""); setBusy(false); }
     }
-  }, [answerLocally, api, input, surface]);
+  }, [answerLocally, input, surface]);
 
-  return { messages, input, setInput, busy, error, draft, send };
+  return { messages, typing, input, setInput, busy, error, draft, send };
 }

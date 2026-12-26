@@ -1,6 +1,6 @@
 // The app's Luma for visitors and clients: it asks the server's studio assistant, shows only what the
 // server said, never shows ready-made questions, and hands its draft to the enquiry form. The replies
-// are supplied here, because the real ones come from an AI provider. The enquiry itself is really saved.
+// are supplied here, because the real ones come from an outside provider. The enquiry itself is really saved.
 const { chromium } = require('playwright');
 const { attach } = require('./serve');
 const { watch, quiet } = require('./waits');
@@ -42,7 +42,7 @@ const day = new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10);
       const greeting = await chat.innerText();
       ok(T('a client is greeted by first name, a visitor by the time of day'), who === 'client' ? /Welcome back, App\. I’m Luma/.test(greeting) : /Good afternoon\. I’m Luma/.test(greeting), greeting);
       ok(T('nothing is invented about the person'), !/Eleanor|248|Whitfield/.test(greeting) && !/Eleanor|Whitfield/.test(await bodyText(pg)), greeting);
-      ok(T('the chat says it is AI, and that messages are stored'), /AI can make mistakes/.test(await chat.innerText()) && /stored/.test(await chat.innerText()));
+      ok(T('the chat says messages are stored, and nothing about AI'), /Messages are stored/.test(await chat.innerText()) && !/\bAI\b|OpenAI/.test(await bodyText(pg)), await chat.innerText());
 
       let open; gate = new Promise((r) => { open = r; });
       answer = reply('Lovely. Which date suits?', { name: 'Test Person', event_type: 'Portrait', collection: 'essentials', preferred_date: day });
@@ -70,6 +70,27 @@ const day = new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10);
       ok(T('the enquiry is saved for studio review'), /received for studio review/.test(await form.innerText()));
       await form.getByRole('button', { name: 'Close', exact: true }).last().click();
       await box.waitFor();
+
+      // A streamed reply is typed out, and what the server says at the end is what stays.
+      const stream = (...events) => ({ status: 200, contentType: 'text/event-stream', body: events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') });
+      answer = stream({ type: 'delta', text: 'Somewhere green is lovely in the late afternoon light.' }, { type: 'done', session_id: SESSION, reply: 'Somewhere green is lovely in the late afternoon light. Which suburb suits?', draft: {}, booking_state: 'collecting' });
+      await pg.evaluate(() => {
+        window.seen = [];
+        new MutationObserver(() => { const t = [...document.querySelectorAll('[aria-hidden="true"]')].map((n) => n.textContent).find((x) => x.startsWith('Somewhere')); if (t && t !== window.seen.at(-1)) window.seen.push(t); }).observe(document.body, { subtree: true, childList: true, characterData: true });
+      });
+      await box.press('Enter');
+      await chat.getByText('Which suburb suits?').and(chat.locator(':not([aria-hidden="true"] *)')).waitFor();
+      const seen = await pg.evaluate(() => window.seen);
+      ok(T('a streamed reply appears a few words at a time'), seen.length > 4 && seen.every((x, i) => !i || x.startsWith(seen[i - 1])), JSON.stringify(seen));
+      ok(T('the finished reply is shown once'), (await chat.getByText(/Somewhere green/).count()) === 1);
+      answer = stream({ type: 'delta', text: 'One moment.' }, { type: 'error', status: 503, detail: 'Luma is unavailable right now.' });
+      await box.fill('Outdoors'); await box.press('Enter');
+      await chat.getByText('Luma is unavailable right now.').waitFor();
+      ok(T('a stream that fails keeps the words and leaves no half reply'), (await box.inputValue()) === 'Outdoors' && (await chat.getByText('One moment.').count()) === 0);
+      answer = stream({ type: 'delta', text: 'Cut off.' });
+      await box.press('Enter');
+      await chat.getByText(/couldn't reach Luma/).waitFor();
+      ok(T('a stream that is cut off says so'), (await box.inputValue()) === 'Outdoors' && (await chat.getByText('Cut off.').count()) === 0);
 
       answer = { status: 404, json: { detail: 'This conversation has expired.' } };
       await box.press('Enter');

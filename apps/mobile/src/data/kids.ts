@@ -292,7 +292,7 @@ export function commitRegistration(db: KidsDb, input: RegistrationInput): { db: 
 // ── Luma (Kids) ───────────────────────────────────────────────────────────
 export const KIDS_EMAIL = "enquiries@illuminatekids.com.au";
 /** Follows "Good morning." or the like. */
-export const KIDS_LUMA_OPENER = "I'm Luma, the Illuminate Kids AI assistant. Ask me anything about photo days, registration or consent.";
+export const KIDS_LUMA_OPENER = "I'm Luma, the Illuminate Kids assistant. Ask me anything about photo days, registration or consent.";
 
 // ── Formatting ────────────────────────────────────────────────────────────
 export const aud = (n: number) => "$" + Math.round(n).toLocaleString("en-AU");

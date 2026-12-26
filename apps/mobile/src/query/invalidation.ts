@@ -1,5 +1,5 @@
 /**
- * The one invalidation map: what each studio write refreshes. Prefixes are relative to the
+ * The one invalidation map: what each write refreshes. Prefixes are relative to the
  * identity root; useStudioMutation prepends it.
  */
 export type Mutation =
@@ -7,7 +7,8 @@ export type Mutation =
   | { kind: "bulkTriage"; enquiryIds: string[] }
   | { kind: "createBooking"; enquiryId: string }
   | { kind: "bookingUpdate"; bookingId: string }
-  | { kind: "grantRevoke"; clientId: string };
+  | { kind: "grantRevoke"; clientId: string }
+  | { kind: "myMessage"; enquiryId: string };
 
 export function invalidationsFor(m: Mutation): ReadonlyArray<readonly unknown[]> {
   switch (m.kind) {
@@ -24,6 +25,9 @@ export function invalidationsFor(m: Mutation): ReadonlyArray<readonly unknown[]>
     case "bookingUpdate":
       // The tracker reads the bookings list, so this refreshes it too.
       return [["bookings", "detail", m.bookingId], ["bookings", "list"], ["dashboard"]];
+    case "myMessage":
+      // Every loaded length of the one conversation, so unread counts follow too.
+      return [["my", "conversation", m.enquiryId]];
     case "grantRevoke":
       return [["contacts", "detail", m.clientId], ["contacts", "list"], ["reporting"]];
   }

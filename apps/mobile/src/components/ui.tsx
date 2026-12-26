@@ -69,7 +69,9 @@ export const Badge: React.FC<{ label: string; tone?: Tone }> = ({ label, tone = 
 export const Button: React.FC<{
   label: string; onPress?: () => void; variant?: "primary" | "ghost"; icon?: IconName; fullWidth?: boolean; style?: StyleProp<ViewStyle>;
   disabled?: boolean; busy?: boolean;
-}> = ({ label, onPress, variant = "primary", icon, fullWidth, style, disabled, busy }) => {
+  /** Where the label alone does not say what the button acts on. */
+  accessibilityLabel?: string;
+}> = ({ label, onPress, variant = "primary", icon, fullWidth, style, disabled, busy, accessibilityLabel }) => {
   const { theme, radius } = useTokens();
   const { fs } = useResponsive();
   const primary = variant === "primary";
@@ -79,6 +81,7 @@ export const Button: React.FC<{
       onPress={disabled || busy ? undefined : onPress}
       disabled={disabled || busy}
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled: !!(disabled || busy), busy: !!busy }}
       style={({ pressed }) => [{
         minHeight: 44, paddingVertical: 12, paddingHorizontal: 18, borderRadius: radius.xs,

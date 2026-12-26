@@ -65,11 +65,12 @@ with (
     # Close, enquire and send. Luma never offers ready-made questions as buttons.
     expect(panel.get_by_role("button")).to_have_count(3)
     expect(panel.get_by_role("log")).to_have_text(
-        re.compile(r"^Good (morning|afternoon|evening)\. I’m Luma, the Illuminate Kids AI assistant")
+        re.compile(r"^Good (morning|afternoon|evening)\. I’m Luma, the Illuminate Kids assistant")
     )
     page.get_by_label("Your message to Luma").fill("How does consent work?")
     page.get_by_role("button", name="Send message", exact=True).click()
     expect(panel).to_contain_text("Every consent option starts switched off.")
+    expect(page.locator("body")).not_to_contain_text(re.compile(r"\bAI\b|OpenAI"))
     expect(panel.get_by_role("button")).to_have_count(3)
     page.get_by_role("button", name="Close Luma chat").click()
     expect(chat).to_be_focused()

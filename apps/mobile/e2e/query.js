@@ -7,10 +7,11 @@
 const ts = require('typescript'), fs = require('fs'), path = require('path'), os = require('os');
 const assert = require('assert');
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'query-'));
-const sources = [['api', 'client'], ['query', 'keys'], ['query', 'invalidation'], ['query', 'retry'], ['query', 'placeholder'], ['api', 'publicEnquiry'], ['api', 'luma'], ['api', 'kidsEnquiry'], ['data', 'dates'], ['api/studio', 'contacts'], ['query', 'transition'], ['api/studio', 'enquiries'], ['api/studio', 'operations'], ['api/studio', 'reporting'], ['api/studio', 'bookings'], ['data', 'shootPhases'], ['data', 'seed'], ['data', 'greeting'], ['data', 'studio']];
+const sources = [['api', 'client'], ['query', 'keys'], ['query', 'invalidation'], ['query', 'retry'], ['query', 'placeholder'], ['api', 'publicEnquiry'], ['api', 'luma'], ['api', 'kidsEnquiry'], ['api', 'clientPortal'], ['data', 'intake'], ['data', 'dates'], ['api/studio', 'contacts'], ['query', 'transition'], ['api/studio', 'enquiries'], ['api/studio', 'operations'], ['api/studio', 'reporting'], ['api/studio', 'bookings'], ['data', 'shootPhases'], ['data', 'seed'], ['data', 'greeting'], ['data', 'studio']];
 for (const [dir, f] of sources) {
   const src = fs.readFileSync(path.join(__dirname, '../src', dir, f + '.ts'), 'utf8')
     .replace(/(["'])~\/api\/client\1/g, '"./client"') // the transpiled files sit side by side
+    .replace(/(["'])~\/api\/studio\/enquiries\1/g, '"./enquiries"')
     .replace(/(["'])~\/query\/QueryProvider\1/g, '"./query-stub"')
     .replace(/(["'])~\/query\/keys\1/g, '"./keys"').replace(/(["'])~\/data\/dates\1/g, '"./dates"').replace(/(["'])~\/state\/session\1/g, '"./session-stub"');
   fs.writeFileSync(path.join(out, f + '.js'), ts.transpileModule(src, { compilerOptions: { module: 'commonjs', target: 'es2020' } }).outputText);
@@ -54,6 +55,7 @@ for (const [name, want] of [
 // The invalidation map, exactly (order matters).
 {
   const tests = [
+    ['myMessage', { kind: 'myMessage', enquiryId: 'e1' }, [['my', 'conversation', 'e1']]],
     ['triageSave', { kind: 'triageSave', enquiryId: 'e1' },
       [['enquiries', 'detail', 'e1'], ['enquiries', 'list'], ['enquiries', 'search'], ['reporting'], ['dashboard']]],
     ['bulkTriage', { kind: 'bulkTriage', enquiryIds: ['e1', 'e2'] },
@@ -85,6 +87,7 @@ for (const [name, want] of [
     ['contactDetail', keys.contactDetail('c1', { after: 'a' }), ['contacts', 'detail', 'c1', { after: 'a' }]],
     ['reporting', keys.reporting(), ['reporting']],
     ['dashboard', keys.dashboard(), ['dashboard']],
+    ['myConversation', keys.myConversation('e1', 100), ['my', 'conversation', 'e1', { count: 100 }]],
   ];
   for (const [name, got, want] of shapes) ok(`keys.${name} is ${show(want)}`, same(got, want), show(got));
 }
@@ -215,8 +218,30 @@ const invalidates = (prefix, key) => matchQuery({ queryKey: prefix }, { queryKey
   const full = kids.buildKidsSubmission({ organisation: 'o'.repeat(L.organisation), type: 'Early childhood centre', children: '9'.repeat(L.children), date: '2027-06-14', otherDates: 'd'.repeat(L.otherDates), name: 'n', email: 'e@example.test', phone: '', notes: 'x'.repeat(L.notes) }, id);
   ok('the longest Kids enquiry fits the backend limits and keys', same(Object.keys(full).sort(), KEYS) && full.message.length <= enquiry.ENQUIRY_LIMITS.message && full.venue.length <= enquiry.ENQUIRY_LIMITS.venue, String(full.message.length));
   ok('a typed date is read day first, and only if it exists', [['14/6/2027', '2027-06-14'], [' 01-12-2027 ', '2027-12-01'], ['29.2.2028', '2028-02-29'], ['29/2/2027', null], ['31/4/2027', null], ['6/14/2027', null], ['14/6/27', null], ['Term 2', null], ['', null]].every(([typed, iso]) => dates.parseTypedDate(typed) === iso));
+  const portal = require(path.join(out, 'clientPortal.js')), intake = require(path.join(out, 'intake.js'));
+  const bk = (id, state, scheduled_date) => ({ id, state, scheduled_date, enquiry_id: 'e' + id });
+  const lead = (...list) => portal.leadBooking(list, '2027-06-14')?.id;
+  ok('the home screen leads with the soonest booking to come, today included', lead(bk('a', 'confirmed', '2028-01-01'), bk('b', 'planning', '2027-06-14'), bk('c', 'shoot', '2027-06-13')) === 'b');
+  ok('then the latest under way, then the latest delivered, and never a cancelled one', lead(bk('a', 'shoot', '2027-01-01'), bk('b', 'gallery_preparation', '2027-05-01'), bk('c', 'delivered', '2027-06-01')) === 'b'
+    && lead(bk('a', 'delivered', '2026-01-01'), bk('b', 'delivered', '2027-01-01')) === 'b' && lead(bk('a', 'cancelled', '2028-01-01')) === undefined && lead() === undefined);
+  ok('an enquiry with a booking is not awaiting', same(portal.awaitingEnquiries([{ id: 'e1' }, { id: 'e2' }], [bk('1', 'planning', '2027-06-14')]).map((e) => e.id), ['e2']));
+  const letters = (n) => 'x'.repeat(n);
+  const longest = intake.intakeMessage({ ...Object.fromEntries(['names', 'email', 'date', 'venue', 'guests'].map((k) => [k, letters(intake.FIELD_LIMIT)])), moments: Object.fromEntries(intake.INTAKE_STEPS[2].fields[0].options.map((o) => [o, true])), notes: letters(intake.NOTES_LIMIT) });
+  ok('the longest questionnaire fits one message', longest.length <= portal.MESSAGE_LIMIT, String(longest.length));
+  ok('unanswered questions are left out', intake.intakeMessage({ names: 'Ana', email: ' ', moments: {}, notes: '' }) === 'Pre-shoot questionnaire\nNames: Ana');
+  async function conversationChecks() {
+    // A conversation of 250, answered as conversations.py answers it.
+    const total = 250, calls = [];
+    const api = { request: async (_m, p) => { const after = Number(/after=(\d+)/.exec(p)[1]), limit = Number(/limit=(\d+)/.exec(p)[1]); calls.push(after); const left = Array.from({ length: total }, (_, i) => ({ sequence: i + 1 })).filter((m) => m.sequence > after); return { items: left.slice(0, limit), next_cursor: left.length > limit ? after + limit : null, latest_sequence: total, unread_count: 3 }; } };
+    const seen = async (count) => { const c = await portal.getConversation(api, 'e1', count); return [c.messages.length, c.messages[0].sequence, c.latest, c.hasEarlier, c.unread]; };
+    ok('a long conversation opens at its newest messages', same(await seen(100), [100, 151, 250, true, 3]), show(await seen(100)));
+    ok('earlier messages are added until the first', same(await seen(200), [200, 51, 250, true, 3]) && same(await seen(300), [250, 1, 250, false, 3]), show(await seen(300)));
+  }
+  pending.push(conversationChecks());
   const said = (status, kind, m) => luma.lumaErrorMessage(new ApiError(status, kind, m));
   ok("Luma shows the server's own words for 409, 429 and 503", [409, 429, 503].every((n) => said(n, 'other', 'Please wait.') === 'Please wait.'));
+  const wire = 'data: {"type":"delta","text":"Hi."}\n\ndata: {"type":"done","reply":"Hi."}\n\n', part = luma.readLumaEvents(wire.slice(0, 50), 0);
+  ok('a streamed reply is read event by event, wherever it is cut', part.events.length === 1 && part.events[0].text === 'Hi.' && luma.readLumaEvents(wire, part.next).events[0].type === 'done' && luma.readLumaEvents(wire, part.next).next === wire.length);
   ok('Luma never shows a raw status, or words the server did not write for the visitor', [said(500, 'other', 'Request failed (500)'), said(503, 'unavailable', 'Request failed (503)'), said(0, 'unavailable', 'Could not reach the server'), said(422, 'invalid', 'String should have at most 2000 characters'), luma.lumaErrorMessage(new Error('boom'))].every((m) => m === luma.LUMA_UNREACHABLE_MESSAGE));
   ok('anything else never shows a raw status', !/\d{3}/.test(enquiry.enquiryErrorMessage(new Error('boom'))) && !/500/.test(msg(500, 'other', 'Request failed (500)')));
 }
@@ -404,8 +429,7 @@ const invalidates = (prefix, key) => matchQuery({ queryKey: prefix }, { queryKey
   ok('LADDER is the five phases, in order', same(LADDER.map((p) => p.label), ['Inquiry Received', 'Date Confirmed', 'Shoot Day', 'Curating Your Gallery', 'Gallery Delivered']), show(LADDER.map((p) => p.label)));
   ok('LADDER maps the booking states to the phases', same(LADDER.map((p) => p.states), [['planning'], ['confirmed', 'preparation'], ['shoot'], ['gallery_preparation'], ['delivered']]), show(LADDER.map((p) => p.states)));
   ok('LADDER keys are unique', new Set(LADDER.map((p) => p.key)).size === 5 && LADDER.every((p) => typeof p.key === 'string' && p.key.length > 0), show(LADDER.map((p) => p.key)));
-  const seeded = Object.fromEntries(seedData.PHASES.map((p) => [p.label, p.description]));
-  ok('LADDER descriptions are copied from the seeded PHASES for the same labels', LADDER.length === 5 && LADDER.every((p) => typeof seeded[p.label] === 'string' && p.description === seeded[p.label]), show(LADDER.map((p) => p.description)));
+  ok('LADDER descriptions are the words the client portal shows', same(LADDER.map((p) => p.description), ["We've received your enquiry and are reviewing dates.", "You're booked. Pre-shoot consultation scheduled.", "The day of. We can't wait.", 'Carefully selecting your images. Allow 4–6 weeks.', 'Your private gallery is live. Select your favourites.']), show(LADDER.map((p) => p.description)));
   ok('no trimmed phase is on the ladder', !LADDER.some((p) => /Agreement Sent|Deposit Pending|Archived/.test(p.label)));
   const want = {
     planning: { index: 0, label: 'Inquiry Received' },
