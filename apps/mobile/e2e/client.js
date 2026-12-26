@@ -1,4 +1,4 @@
-// The client portal on real records: home, profile, inbox and the questionnaire, for a client with
+// The client portal on real records: home, profile, inbox, documents and the questionnaire, for a client with
 // nothing shared, one planned booking, and a confirmed booking beside an open enquiry.
 // Run through run.js. CLIENT_SHOTS=<dir> also saves pictures.
 const { chromium } = require('playwright');
@@ -18,13 +18,27 @@ const uuid = () => require('crypto').randomUUID();
 
 (async () => {
   const { base, close } = await attach();
-  const b = await chromium.launch();
+  // Without a UTF-8 locale, Chromium on Linux drops a download's name when it isn't plain ASCII.
+  const b = await chromium.launch({ env: { ...process.env, LC_ALL: 'C.UTF-8' } });
   const token = (await call('POST', '/api/auth/token', { body: { email: 'staff@example.test', password: 'app-test-password' } })).token;
   /** The studio's side of a conversation with the test client. */
   const studio = async (enquiryId) => {
     const [grant] = await call('GET', `/api/studio/enquiries/${enquiryId}/client-access`, { token });
     const at = `/api/studio/enquiries/${enquiryId}/conversations/${grant.client_id}`;
-    return { read: () => call('GET', at, { token }), say: (text) => call('POST', at + '/messages', { token, body: { id: uuid(), text } }) };
+    const files = `/api/studio/enquiries/${enquiryId}/documents/${grant.client_id}`;
+    const upload = async (item, content) => {
+      const id = uuid();
+      await call('POST', files + '/uploads', { token, body: { id, ...item, content_type: 'application/pdf', size: content.length, sha256: require('crypto').createHash('sha256').update(content).digest('hex') } });
+      const form = new FormData(); form.append('file', new Blob([content], { type: 'application/pdf' }), item.filename);
+      const r = await fetch(`${backend}${files}/${id}/content`, { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form });
+      if (!r.ok) throw new Error(`upload ${r.status} ${await r.text()}`);
+      return id;
+    };
+    const publish = async (id, published = true) => {
+      const { revision } = (await call('GET', files, { token })).items.find((d) => d.id === id);
+      return call('POST', `${files}/${id}/publish`, { token, body: { published, expected_revision: revision } });
+    };
+    return { upload, publish, read: () => call('GET', at, { token }), say: (text) => call('POST', at + '/messages', { token, body: { id: uuid(), text } }) };
   };
   const enquiryIds = async () => Object.fromEntries((await call('GET', '/api/studio/enquiries', { token })).items.map((e) => [e.event_type, e.id]));
 
@@ -34,6 +48,8 @@ const uuid = () => require('crypto').randomUUID();
     const errs = []; pg.on('pageerror', (e) => errs.push(String(e).slice(0, 200)));
     const text = () => pg.evaluate(() => document.body.innerText);
     const go = async (p) => { await pg.goto(base + p); await quiet(pg); return text(); };
+    // Staff have a /documents too, so the address alone does not open the client's: use the menu.
+    const openDocuments = async () => { await go('/home'); await pg.getByText(sn === 'phone' ? 'Docs' : /^(Docs|Documents)$/, { exact: true }).last().click(); await pg.getByText('Your files', { exact: true }).waitFor(); await quiet(pg); return text(); };
     const wide = async (name) => { const ov = await pg.evaluate(() => document.documentElement.scrollWidth - innerWidth); ok(T(`${name}: no overflow`), ov <= 0, 'ov=' + ov); if (shots) await pg.screenshot({ path: `${shots}/client-${sn}-${name}.png` }); };
     const sample = /Eleanor|Whitfield|Stones of the Yarra|248|Victoria/;
     try {
@@ -94,6 +110,28 @@ const uuid = () => require('crypto').randomUUID();
       if (sn === 'phone') await pg.getByRole('button', { name: 'All conversations' }).click();
       await pg.getByRole('button', { name: /^Wedding · / }).click();
       ok(T('unsent words wait in their own conversation'), (await box.inputValue()) === 'Unsent words');
+
+      t = await openDocuments();
+      ok(T('nothing shared: documents says so for each enquiry, and shows no sample'), (t.match(/No documents shared yet/g) ?? []).length === 2 && !/Agreement|Add-Ons/.test(t), t.slice(0, 500));
+      const pdf = Buffer.from('%PDF-1.4\nA test agreement.\n%%EOF\n'), agreement = uuid();
+      const first = await wedding.upload({ document_id: agreement, title: 'Photography agreement', filename: 'Agreement №1.pdf' }, pdf);
+      const second = await wedding.upload({ document_id: agreement, title: 'Photography agreement', filename: 'Agreement 2.pdf' }, pdf);
+      await wedding.upload({ document_id: uuid(), title: 'Studio draft', filename: 'draft.pdf' }, pdf);
+      await wedding.publish(first); await wedding.publish(second);
+      t = await openDocuments();
+      ok(T('only shared documents are listed, newest version first'), t.indexOf('Photography agreement (version 2)') > 0 && t.lastIndexOf('Photography agreement') > t.indexOf('(version 2)') && /PDF · 1 KB/.test(t) && !/Studio draft/.test(t), t.slice(0, 700));
+      await wide('documents');
+      const [saved] = await Promise.all([pg.waitForEvent('download'), pg.getByRole('button', { name: 'Download Photography agreement', exact: true }).click()]);
+      ok(T('the download is the file the studio uploaded, under its name'), require('fs').readFileSync(await saved.path()).equals(pdf) && saved.suggestedFilename() === 'Agreement №1.pdf', saved.suggestedFilename());
+      await wedding.publish(first, false);
+      await pg.getByRole('button', { name: 'Download Photography agreement', exact: true }).click();
+      await pg.getByText(/no longer shares this document/).waitFor();
+      ok(T('a document taken back can no longer be downloaded'), true);
+      await pg.route('**/download', (r) => r.fulfill({ status: 503, json: { detail: 'Private document storage is not configured or unavailable.' } }));
+      await pg.getByRole('button', { name: 'Download Photography agreement (version 2)' }).click();
+      await pg.getByText(/could not be downloaded/).waitFor();
+      ok(T('a download that fails says so in plain words'), !/storage|503/.test(await text()));
+      await pg.unroute('**/download');
 
       await go('/intake');
       ok(T('the questionnaire starts from the account, not a sample'), (await pg.getByLabel('Names').inputValue()) === 'App Client' && (await pg.getByLabel('Best email').inputValue()) === 'client@example.test');

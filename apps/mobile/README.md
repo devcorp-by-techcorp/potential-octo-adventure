@@ -58,7 +58,7 @@ apps/mobile/
     ├── api/                the API client and one typed module per backend area (studio/, publicEnquiry)
     ├── query/              TanStack Query: keys rooted at the signed-in identity, one invalidation map
     ├── state/records.tsx   seeded bookings and contacts, for Finance and Documents only
-    ├── state/portal.tsx    sample filed documents and gallery selections
+    ├── state/portal.tsx    sample gallery selections
     ├── state/finance.tsx   bookkeeping settings, expense register, audit trail
     ├── hooks/useResponsive.ts   the Mechanism-Law geometry hook (useWindowDimensions)
     ├── data/seed.ts        mock data mirroring apps/web data.jsx
@@ -172,8 +172,9 @@ Playwright with Chromium available to Node, and a MongoDB replica set: see
   (folder model — a selected frame moves out of All proofs), Inbox, Documents, and
   the Print Collection wall. Home, Profile and Inbox read the backend
   (`src/api/clientPortal.ts`), and the questionnaire is sent as a message in the enquiry's
-  conversation. Documents, Gallery and Print Collection still show the sample data in
-  `src/state/portal.tsx`. There is no e-signature: the backend has none.
+  conversation. Documents lists the files the studio has shared, with their downloads
+  (`src/api/saveFile`: the browser saves the file; a phone opens its share sheet). Gallery and
+  Print Collection still show the sample data in `src/state/portal.tsx`. There is no e-signature: the backend has none.
 
 ## Finance
 

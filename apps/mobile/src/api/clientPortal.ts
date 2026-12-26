@@ -1,6 +1,7 @@
 /**
  * The signed-in client's own records: bookings and enquiries the studio has shared with them
- * (backend/client_access.py) and the conversation on each enquiry (backend/conversations.py).
+ * (backend/client_access.py), the conversation on each enquiry (backend/conversations.py) and the
+ * documents shared on it (backend/documents.py).
  */
 import { ApiError } from "~/api/client";
 import type { ApiClient } from "~/api/client";
@@ -38,6 +39,21 @@ export interface Message {
   sequence: number;
   sender_scope: "studio" | "client";
   text: string;
+  created_at: string;
+}
+
+/** documents.py `public`, as a client gets it: one published version of a document. */
+export interface MyDocument {
+  id: string;
+  document_id: string;
+  title: string;
+  filename: string;
+  content_type: "application/pdf" | "image/png" | "image/jpeg";
+  /** Bytes. */
+  size: number;
+  /** Counts from 1 for each document. */
+  version: number;
+  sequence: number;
   created_at: string;
 }
 
@@ -89,6 +105,36 @@ export function sendMessage(api: ApiClient, enquiryId: string, message: { id: st
 
 export function markRead(api: ApiClient, enquiryId: string, sequence: number): Promise<{ read_sequence: number }> {
   return api.request<{ read_sequence: number }>("POST", `${conversationPath(enquiryId)}/read`, { sequence });
+}
+
+const documentsPath = (enquiryId: string) => `/api/client/enquiries/${encodeURIComponent(enquiryId)}/documents`;
+
+/** Every version the studio has shared on an enquiry, newest first. */
+export async function listMyDocuments(api: ApiClient, enquiryId: string): Promise<MyDocument[]> {
+  const all: MyDocument[] = [];
+  let after: number | null = 0;
+  while (after !== null) {
+    const page: { items: MyDocument[]; next_cursor: number | null } = await api.request("GET", `${documentsPath(enquiryId)}${query({ after, limit: PAGE })}`);
+    all.push(...page.items);
+    after = page.next_cursor;
+  }
+  return all.reverse();
+}
+
+export const documentDownloadPath = (enquiryId: string, versionId: string) => `${documentsPath(enquiryId)}/${encodeURIComponent(versionId)}/download`;
+
+/** "PDF · 382 KB". */
+export function documentKind(d: Pick<MyDocument, "content_type" | "size">): string {
+  const kind = { "application/pdf": "PDF", "image/png": "PNG image", "image/jpeg": "JPEG image" }[d.content_type];
+  const kb = Math.max(1, Math.round(d.size / 1024));
+  return `${kind} · ${kb < 1024 ? `${kb} KB` : `${(d.size / 1048576).toFixed(1)} MB`}`;
+}
+
+/** A download that did not finish. `status` is the server's, or 0 when it was not reached. */
+export function downloadFailedMessage(status: number): string {
+  if (status === 401) return "Your session has ended. Sign in again.";
+  if (status === 404) return "The studio no longer shares this document with your account.";
+  return "This document could not be downloaded. Please try again, or message the studio.";
 }
 
 /**

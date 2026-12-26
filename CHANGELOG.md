@@ -31,6 +31,8 @@ format. Nothing has been released yet.
   document signing in the inbox is gone.
 - The app's pre-shoot questionnaire reaches the studio, as a message in the client's conversation.
   Before, it said it had been sent but kept the answers on the device.
+- The app's client Documents screen lists the files the studio has shared and downloads them, in
+  place of sample ones.
 - Luma's replies appear as they are written, on the website and in the app. Each sentence is checked
   before it is sent.
 - The chats no longer mention AI or OpenAI. Luma does not bring it up, and never claims to be a

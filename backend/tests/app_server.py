@@ -5,6 +5,7 @@ import json
 import os
 import secrets
 import sys
+import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -24,6 +25,10 @@ os.environ["AUTH_ALLOWED_ORIGINS"] = os.environ["APP_TEST_ORIGIN"]
 os.environ["CORS_ORIGINS"] = os.environ["AUTH_ALLOWED_ORIGINS"]
 os.environ["CORS_ORIGIN_REGEX"] = ""
 os.environ["AUTH_SESSION_SECONDS"] = "28800"
+# Uploaded documents go to a private folder that is removed when this process ends.
+DOCUMENTS = tempfile.TemporaryDirectory(prefix="studio-app-documents-")
+os.environ["DOCUMENT_STORAGE_BACKEND"] = "local"
+os.environ["DOCUMENT_STORAGE_LOCAL_ROOT"] = DOCUMENTS.name
 
 import auth  # noqa: E402
 import client_access  # noqa: E402
@@ -117,6 +122,7 @@ STUDIO_COLLECTIONS = (
     "client_access",
     "client_invitations",
     "client_invitation_heads",
+    "document_versions",
 )
 FIXTURE_STAFF = "app-staff"
 # The forward path of booking states (see state_path).
@@ -291,7 +297,8 @@ async def studio_reset():
     """Test-only (this file, never the real app): empty the studio enquiry and booking data.
 
     Empties the plan's four collections (booking_requests, bookings, client_access,
-    client_invitations) and also client_invitation_heads, because the grant fixture writes it.
+    client_invitations) and also client_invitation_heads, because the grant fixture writes it,
+    and document_versions.
     The public forms' per-minute allowance starts again too, so one suite's enquiries never
     count against the next suite's.
     """

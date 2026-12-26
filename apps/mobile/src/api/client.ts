@@ -47,6 +47,8 @@ export interface RequestOptions {
 
 export interface ApiClient {
   request<T>(method: "GET" | "POST" | "PATCH", path: string, body?: unknown, options?: RequestOptions): Promise<T>;
+  /** The address and sign-in headers of a file, for the platform's own downloader (saveFile). */
+  file(path: string): { url: string; headers: Record<string, string> };
   /**
    * Marks a new session: called once a sign-in, sign-out or restore has settled who is signed in, just
    * before the app learns of it. It clears the one-shot guard on onUnauthorized, and a 401 for a
@@ -170,6 +172,11 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
 
   return {
     request,
+    file(path) {
+      const token = deps.mode === "bearer" ? deps.getToken() : null;
+      const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+      return { url: deps.base + path, headers };
+    },
     resetUnauthorized() {
       unauthorizedFired = false;
       sessionCount += 1;

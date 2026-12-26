@@ -35,13 +35,7 @@ export const BOOKINGS: Booking[] = [
   { id: "b6", clientName: "Holloway · Beatrice", eventType: "Family", date: "2026-05-24", time: "4:30 PM – 6:00 PM", venue: "Carlton Gardens", phase: 5, status: "confirmed", value: 3200, pkg: "Essentials", bookedBy: "Victoria Caine · Studio Director", notes: "Extended family of 12, two toddlers. Short and playful. Dog joins for final frames." },
 ];
 
-// ── Client portal: correspondence, filed documents, print collection ──
-export interface ClientDoc { id: string; title: string; type: string; signedAt: string; size: string; pages: number; }
-export const CLIENT_DOCS_INITIAL: ClientDoc[] = [
-  { id: "d1", title: "Wedding Photography Agreement", type: "Contract", signedAt: "2026-02-14", size: "382 KB", pages: 8 },
-  { id: "d2", title: "Package Schedule & Add-Ons", type: "Schedule", signedAt: "2026-02-14", size: "127 KB", pages: 4 },
-];
-
+// ── Client portal: print collection ──
 export const PRINT_SIZES = [
   { label: "Petite", dims: "20×30 cm", from: 145, desc: "Single frame · mat & glass" },
   { label: "Standard", dims: "30×45 cm", from: 285, desc: "Studio classic", highlight: true },
@@ -96,7 +90,6 @@ export const dayOf = (iso: string) => new Date(iso).getDate();
 export const monShort = (iso: string) => new Date(iso).toLocaleDateString("en-AU", { month: "short" }).toUpperCase();
 export const dateLabel = (iso: string) => new Date(iso).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" });
 export const dateShort = (iso: string) => new Date(iso).toLocaleDateString("en-AU", { day: "numeric", month: "short" });
-export const docMeta = (d: ClientDoc) => `${d.pages}pp · ${d.size} · signed ${dateLabel(d.signedAt)}`;
 
 // The staff assistant's shortcuts and set replies. Visitors and clients talk to the real assistant
 // (~/api/luma), and never get ready-made questions

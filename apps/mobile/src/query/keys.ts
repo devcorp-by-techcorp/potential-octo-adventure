@@ -33,6 +33,7 @@ export const keys = {
   myEnquiries: () => ["my", "enquiries"] as const,
   /** `count` is how many of the newest messages are read. */
   myConversation: (enquiryId: string, count: number) => ["my", "conversation", enquiryId, { count }] as const,
+  myDocuments: (enquiryId: string) => ["my", "documents", enquiryId] as const,
 };
 
 /**

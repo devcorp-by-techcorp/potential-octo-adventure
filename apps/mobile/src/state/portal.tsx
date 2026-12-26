@@ -1,12 +1,10 @@
 /**
- * Sample portal state for the client screens the backend does not serve yet: filed documents and
- * gallery selections. Home, Profile and Inbox read the backend (~/api/clientPortal).
+ * Sample portal state for the client screens the backend does not serve yet: gallery selections.
+ * Home, Profile, Inbox and Documents read the backend (~/api/clientPortal).
  */
 import React, { createContext, useCallback, useContext, useMemo, useState } from "react";
-import { CLIENT_DOCS_INITIAL, type ClientDoc } from "~/data/seed";
 
 interface PortalValue {
-  docs: ClientDoc[];
   selections: Record<string, boolean>;
   toggleSelection: (id: string) => void;
 }
@@ -14,7 +12,6 @@ interface PortalValue {
 const PortalContext = createContext<PortalValue | null>(null);
 
 export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [docs] = useState<ClientDoc[]>(CLIENT_DOCS_INITIAL);
   const [selections, setSelections] = useState<Record<string, boolean>>({ p02: true, p05: true, p15: true });
 
   const toggleSelection = useCallback((id: string) => {
@@ -22,8 +19,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const value = useMemo<PortalValue>(
-    () => ({ docs, selections, toggleSelection }),
-    [docs, selections, toggleSelection]
+    () => ({ selections, toggleSelection }),
+    [selections, toggleSelection]
   );
   return <PortalContext.Provider value={value}>{children}</PortalContext.Provider>;
 };
