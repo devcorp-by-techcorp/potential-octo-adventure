@@ -9,17 +9,17 @@ import { useTokens } from "~/theme/useTokens";
 import { useResponsive } from "~/hooks/useResponsive";
 import { Eyebrow, Display, Body, Button } from "~/components/ui";
 import { Icon } from "~/components/Icon";
+import { useSession } from "~/state/session";
 import { INTAKE_STEPS } from "~/data/seed";
 
 export function IntakeScreen() {
   const { theme, radius } = useTokens();
   const { gutter } = useResponsive();
+  const { identity } = useSession();
   const [step, setStep] = useState(0);
   const [done, setDone] = useState(false);
   const [ans, setAns] = useState<Record<string, any>>({
-    names: "Eleanor & James Whitfield", email: "eleanor.whitfield@hey.com",
-    date: "14 June 2026", venue: "Stones of the Yarra Valley", guests: "",
-    moments: { Ceremony: true, "Family formals": true, Reception: true }, notes: "",
+    names: identity?.name ?? "", email: identity?.email ?? "", date: "", venue: "", guests: "", moments: {}, notes: "",
   });
 
   const set = (k: string, v: any) => setAns((a) => ({ ...a, [k]: v }));

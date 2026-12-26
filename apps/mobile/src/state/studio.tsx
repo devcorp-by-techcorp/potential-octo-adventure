@@ -10,6 +10,7 @@ import {
   IDENTITY_SEED, ROSTER_SEED, SUPPLIERS_SEED,
   type Identity, type IdentityKey, type StaffMember, type Supplier,
 } from "~/data/studio";
+import { dayGreeting } from "~/data/greeting";
 
 interface StudioValue {
   identity: Record<IdentityKey, Identity>;
@@ -85,10 +86,8 @@ export const useStudio = () => useContext(StudioCtx);
 
 /** The greeting Luma opens with for signed-in studio staff. `newInquiries` null: not known, so not mentioned. */
 export function adminGreeting(identity: Record<IdentityKey, Identity>, newInquiries: number | null): string {
-  const hour = new Date().getHours();
-  const part = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const first = (identity.manager.name || "").trim().split(" ")[0] || "there";
   const rank = (identity.manager.title || "").trim() || "the studio manager";
   const inq = newInquiries === null ? "" : newInquiries === 0 ? " No new inquiries waiting." : ` ${newInquiries} new ${newInquiries === 1 ? "inquiry" : "inquiries"} waiting.`;
-  return `${part}, ${first} — you're signed in as ${rank} at Illuminate Studios.${inq} What would you like to work on?`;
+  return `${dayGreeting()}, ${first} — you're signed in as ${rank} at Illuminate Studios.${inq} What would you like to work on?`;
 }

@@ -30,7 +30,8 @@ from notifications import notify_studio
 router = APIRouter(prefix="/api")
 logger = logging.getLogger("studio-suite.luma")
 
-# "Illuminate Kids" comes only from the website's Kids page. Luma never suggests it (clean_draft).
+# "Illuminate Kids" comes only from the Kids enquiry forms (website and app).
+# Luma never suggests it (clean_draft).
 EventType = Literal[
     "Wedding", "Editorial", "Family", "Portrait", "Brand / Commercial", "Other", "Illuminate Kids"
 ]
@@ -274,8 +275,8 @@ atelier or undecided), venue, message. Never invent personal details. Do not
 include a booking state in draft. Encourage Review and send an enquiry when ready.
 """
 
-# The Kids assistant's facts and rules come from the app: KIDS_LUMA_SYSTEM in
-# apps/mobile/src/data/kids.ts. It answers questions only and never prepares form fields.
+# The Kids assistant, on the website and in the app. It answers questions only and never prepares
+# form fields.
 KIDS_SYSTEM_PROMPT = """You are Luma, the AI assistant for Illuminate Kids, the children's
 photography branch of Illuminate Studios in Melbourne, Australia. Reply warmly and naturally in
 1-4 short sentences, answering the actual question. If asked whether you are a bot or AI, say

@@ -134,6 +134,9 @@ packages.
 
 ## Switching from studio-suite_v2
 
+**The preview deployment was switched on 23 December 2026.** Keep these steps for any other
+deployment that still runs the old code.
+
 This moves the two Railway services, `backend` and `web`, to this repository's code. It is written
 for the owner, working with an agent: the agent runs the commands, and you approve the steps marked
 **Owner**. Do the steps in order. Nobody has inspected the live database for this page, so each
@@ -189,6 +192,11 @@ an expected index or collection is missing. The steps here deal with that before
    down the old values first, so that you can go back. The agent must make sure that a change made
    any other way doesn't deploy early.
 
+   Before you start, check that the Railway plan can run services, and that Railway's GitHub app
+   has access to this repository. Without that access, Railway shows "Could not load branches" and
+   can't deploy new commits by itself. The web service may have another name in Railway: in the
+   preview it is `studio-suite_v2`.
+
    | Setting | backend | web |
    | --- | --- | --- |
    | Repository | `devcorp-by-techcorp/potential-octo-adventure` | same |
@@ -216,6 +224,10 @@ an expected index or collection is missing. The steps here deal with that before
 8. **Check the result** with steps 3 to 7 of [Launch](#launch), leaving out the staff account in
    step 4 if you already have one. If it fails, put the old repository and settings back and
    redeploy. The added indexes can stay: they don't affect the old code.
+
+After the switch, a merge to `main` deploys both services by itself when **Auto deploy** is on in
+each service's **Settings** → **Source**. It doesn't wait for the checks on `main` unless **Wait for
+CI** is also on.
 
 ### Measure the two proxy settings
 

@@ -27,6 +27,7 @@ os.environ["AUTH_SESSION_SECONDS"] = "28800"
 
 import auth  # noqa: E402
 import client_access  # noqa: E402
+import entry  # noqa: E402
 from auth import digest, normalize_email, password_hash  # noqa: E402
 from bookings import TRANSITIONS, CalendarDate, State  # noqa: E402
 from config import Settings, get_settings  # noqa: E402
@@ -291,10 +292,13 @@ async def studio_reset():
 
     Empties the plan's four collections (booking_requests, bookings, client_access,
     client_invitations) and also client_invitation_heads, because the grant fixture writes it.
+    The public forms' per-minute allowance starts again too, so one suite's enquiries never
+    count against the next suite's.
     """
     with MongoClient(os.environ["MONGODB_URI"]) as mongo:
         for name in STUDIO_COLLECTIONS:
             mongo[DB_NAME][name].delete_many({})
+    entry._buckets.clear()
     return {"ok": True}
 
 

@@ -24,7 +24,6 @@ interface KidsValue {
   invoices: KidsInvoice[];
   expenses: KidsExpense[];
   // public
-  submitEnquiry: (e: { org: string; type: string; count: string; dates: string; name: string; email: string }) => void;
   // organisation portal
   addGroup: (orgId: string, g: { name: string; kind: GroupKind; lead: string; leadRole: string }) => string;
   addStaff: (groupId: string, s: GroupStaff) => void;
@@ -60,12 +59,6 @@ export const KidsProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const value = useMemo<KidsValue>(() => ({
     db, inquiries, bookings, invoices, expenses,
-
-    submitEnquiry: (e) => setInquiries((list) => [{
-      id: nid("ki"), org: e.org.trim(), type: e.type || "Other", count: e.count.trim(), dates: e.dates.trim(),
-      name: e.name.trim(), email: e.email.trim(), received: todayIso(),
-      status: "tentative_request", audit: [], source: "Illuminate Kids · enquiry form",
-    }, ...list]),
 
     addGroup: (orgId, g) => {
       const id = nid("g");

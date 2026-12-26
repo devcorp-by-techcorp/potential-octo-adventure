@@ -8,6 +8,8 @@ import { useRouter } from "expo-router";
 import { useTokens } from "~/theme/useTokens";
 import { useResponsive } from "~/hooks/useResponsive";
 import { useLuma } from "~/components/Luma";
+import { useSession } from "~/state/session";
+import { firstNames } from "~/data/greeting";
 import { usePortal } from "~/state/portal";
 import { Eyebrow, Display, Body, Card, Button } from "~/components/ui";
 import { Icon, IconName } from "~/components/Icon";
@@ -18,6 +20,7 @@ export default function Home() {
   const { fs, gutter, width } = useResponsive();
   const router = useRouter();
   const luma = useLuma();
+  const { identity } = useSession();
   const { unread, inbox } = usePortal();
   const twoCol = width >= 620;
   const quick: { title: string; sub: string; icon: IconName; href?: string; luma?: boolean }[] = [
@@ -35,7 +38,7 @@ export default function Home() {
         <View style={{ padding: fs(24), flexDirection: twoCol ? "row" : "column", gap: space.s5, alignItems: twoCol ? "center" : "stretch" }}>
           <View style={{ flex: twoCol ? 1.4 : undefined }}>
             <Eyebrow>Your celebration</Eyebrow>
-            <Display size={40} style={{ marginTop: 6, marginBottom: 6 }}>Eleanor & James</Display>
+            <Display size={40} style={{ marginTop: 6, marginBottom: 6 }}>{firstNames(identity?.name) || "Welcome"}</Display>
             <Body muted>{CLIENT.eventType} · {CLIENT.venue}</Body>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 16 }}>
               <Button label="View gallery" icon="gallery" onPress={() => router.replace("/(client)/gallery")} />

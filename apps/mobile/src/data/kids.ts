@@ -290,52 +290,9 @@ export function commitRegistration(db: KidsDb, input: RegistrationInput): { db: 
 }
 
 // ── Luma (Kids) ───────────────────────────────────────────────────────────
-export const KIDS_LUMA_OPENER = "Hi, I'm Luma. Ask me anything about Illuminate Kids photo days, registration or consent.";
-
-/** Policy the Kids assistant is bound by. Sent as the system prompt to the Luma endpoint. */
-export const KIDS_LUMA_SYSTEM = `You are Luma, the AI assistant on the Illuminate Kids website — the children's photography branch of Illuminate Studios (Melbourne). Reply warmly and naturally in 1-4 short sentences, answering the user's actual question. If asked whether you are a bot or AI, say yes plainly: you're Luma, Illuminate's AI assistant, and a team member follows up on anything you can't handle.
-Facts you may use: Illuminate Kids photographs early childhood centres, kinders, primary and secondary schools, sports clubs and dance/performing-arts groups. Consent comes first: every consent option starts switched off, and a child who isn't registered or whose consent is declined is excluded from all photos. Consent options per child: individual portrait, class/group photo, sibling photo, yearbook/organisation publications, Illuminate marketing. How it works: the organisation sends an enquiry (a tentative request the studio reviews — nothing is booked or held until the studio confirms); once confirmed the organisation gets a linking code; parents enter the code, register each child and choose consent; after photo day families get a private gallery. Honest benefits for partner organisations: Illuminate handles registration, consent collection and family orders end to end (no admin for staff), staff never handle money or photos, a child-safety and image-handling policy governs every shoot, and the organisation receives a service agreement and run sheet.
-Hard rules: never quote or estimate prices, packages, discounts, commissions or fundraising returns — the studio confirms scope, pricing and any partnership details after reviewing an enquiry. Never promise dates, availability holds or reply times. Never invent statistics or claims beyond the facts above. For complaints, child-safety specifics or anything needing a human, direct them to the enquiry form so a team member can follow up.`;
-
-/** Offline fallback — used only when the Luma endpoint is not configured or unreachable. */
-export function kidsLumaFallback(text: string): string {
-  const q = text.toLowerCase();
-  if (/code|register|registration|parent/.test(q)) return 'Your organisation sends a code when registrations open. Tap "I have a code", enter it, then register each child and choose what you consent to.';
-  if (/consent|privacy|safe|opt|delete|share/.test(q)) return "Every consent option starts off. A child who isn't registered, or whose consent is declined, is excluded from all photos.";
-  if (/price|cost|how much|fee|package|include/.test(q)) return "Scope and inclusions depend on your organisation and numbers. Send an enquiry and the studio will confirm the details with you after reviewing it.";
-  if (/book|date|day|school|centre|club|kinder|team|dance/.test(q)) return "Happy to help plan a photo day. Use the enquiry form to tell us your organisation, roughly how many children, and the dates that suit. It is a tentative request: nothing is booked or held until the studio confirms.";
-  return "I can help with booking a photo day, parent registration and consent. What would you like to know?";
-}
-
-export interface LumaTurn { from: "me" | "luma"; text: string; }
-
-/**
- * Ask Luma. Routes through the studio's policy-guarded endpoint when
- * EXPO_PUBLIC_LUMA_ENDPOINT is set (POST { system, messages } → { text });
- * otherwise, or on any failure, answers from the offline fallback. The app
- * never holds a model API key.
- */
-export async function askKidsLuma(history: LumaTurn[], latest: string): Promise<string> {
-  const endpoint = process.env.EXPO_PUBLIC_LUMA_ENDPOINT;
-  if (endpoint) {
-    try {
-      const messages = history.slice(-12).map((m) => ({ role: m.from === "me" ? "user" : "assistant", content: m.text }));
-      while (messages.length && messages[0].role === "assistant") messages.shift();
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ surface: "kids", system: KIDS_LUMA_SYSTEM, messages }),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { text?: string };
-        if (data.text && data.text.trim()) return data.text.trim();
-      }
-    } catch {
-      // fall through to the offline reply
-    }
-  }
-  return kidsLumaFallback(latest);
-}
+export const KIDS_EMAIL = "enquiries@illuminatekids.com.au";
+/** Follows "Good morning." or the like. */
+export const KIDS_LUMA_OPENER = "I'm Luma, the Illuminate Kids AI assistant. Ask me anything about photo days, registration or consent.";
 
 // ── Formatting ────────────────────────────────────────────────────────────
 export const aud = (n: number) => "$" + Math.round(n).toLocaleString("en-AU");

@@ -1,6 +1,7 @@
 // Shared by the browser suites that need studio data (Tasks 4–10). The routes behind reset and seed
 // exist only in backend/tests/app_server.py, never in the real app.
-//   reset(backend)          empty enquiries, bookings, client grants and invitations
+//   reset(backend)          empty enquiries, bookings, client grants and invitations, and start
+//                           the public forms' per-minute allowance again
 //   seed(backend, body)     { enquiries?, bookings?, grants? } -> { enquiries: [{ id, reference }], bookings: [{ id }], grants: [{ id }] }
 //   signInStaff(pg, base)   sign in through the real sign-in screen and wait for /dashboard
 const PASSWORD = 'app-test-password';

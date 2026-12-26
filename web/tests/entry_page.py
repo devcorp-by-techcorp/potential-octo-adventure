@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -24,6 +25,10 @@ with sync_playwright() as p:
     page.goto(base_url, wait_until="networkidle")
     page.screenshot(path=str(artifacts / "studio-hero.png"))
     page.get_by_role("button", name="Chat with Luma, AI booking assistant").click()
+    # Visitors are greeted by the time of day on their own device.
+    expect(page.get_by_role("log")).to_have_text(
+        re.compile(r"^Good (morning|afternoon|evening)\. I’m Luma, the studio’s AI booking assistant")
+    )
     page.get_by_label("Your message to Luma").fill(
         "I am Alex and would like Signature on 20 December 2099."
     )

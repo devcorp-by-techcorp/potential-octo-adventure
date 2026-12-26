@@ -9,8 +9,9 @@ import { useTokens } from "~/theme/useTokens";
 import { useResponsive } from "~/hooks/useResponsive";
 import { Eyebrow, Display, Card, Button } from "~/components/ui";
 import { Icon } from "~/components/Icon";
-import { CLIENT } from "~/data/seed";
 import { usePortal } from "~/state/portal";
+import { useSession } from "~/state/session";
+import { initialsOf } from "~/data/studio";
 
 const FACTS = [
   { k: "Event", v: "Wedding" },
@@ -24,18 +25,19 @@ export default function Profile() {
   const { fs, gutter, width } = useResponsive();
   const router = useRouter();
   const { docs, inbox } = usePortal();
+  const { identity } = useSession();
   const factCols = width >= 720 ? 4 : width >= 420 ? 2 : 1;
 
   return (
     <ScrollView contentContainerStyle={{ padding: gutter, gap: space.s5 }}>
       <Card style={{ padding: fs(22), flexDirection: "row", alignItems: "center", gap: 18, flexWrap: "wrap" }}>
         <View style={{ width: 80, height: 80, borderRadius: 40, borderWidth: 1, borderColor: theme.border.gold, alignItems: "center", justifyContent: "center", backgroundColor: theme.brand.goldMuted }}>
-          <Text style={{ fontFamily: "Cinzel_600SemiBold", fontSize: 24, color: theme.brand.gold }}>{CLIENT.short}</Text>
+          <Text style={{ fontFamily: "Cinzel_600SemiBold", fontSize: 24, color: theme.brand.gold }}>{initialsOf(identity?.name ?? "")}</Text>
         </View>
         <View style={{ flex: 1, minWidth: 180 }}>
           <Eyebrow>Client since 2026</Eyebrow>
-          <Display size={30}>Eleanor & James Whitfield</Display>
-          <Text style={{ fontFamily: "JetBrainsMono_400Regular", fontSize: 12, color: theme.ink.tertiary, marginTop: 4 }}>{CLIENT.email}</Text>
+          <Display size={30}>{identity?.name}</Display>
+          <Text style={{ fontFamily: "JetBrainsMono_400Regular", fontSize: 12, color: theme.ink.tertiary, marginTop: 4 }}>{identity?.email}</Text>
         </View>
       </Card>
 

@@ -114,17 +114,17 @@ export const KCard: React.FC<{ children: React.ReactNode; style?: StyleProp<View
 export const KField: React.FC<{
   label: string; value: string; onChangeText: (t: string) => void; placeholder?: string;
   keyboardType?: KeyboardTypeOptions; autoCapitalize?: "none" | "words" | "characters" | "sentences";
-  mono?: boolean; onSubmit?: () => void; style?: StyleProp<ViewStyle>;
-}> = ({ label, value, onChangeText, placeholder, keyboardType, autoCapitalize, mono, onSubmit, style }) => (
+  mono?: boolean; onSubmit?: () => void; style?: StyleProp<ViewStyle>; maxLength?: number; multiline?: boolean;
+}> = ({ label, value, onChangeText, placeholder, keyboardType, autoCapitalize, mono, onSubmit, style, maxLength, multiline }) => (
   <View style={[{ gap: 6 }, style]}>
     <KLabel>{label}</KLabel>
     <TextInput
       value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor="#a39a88"
-      keyboardType={keyboardType} autoCapitalize={autoCapitalize} autoCorrect={false}
+      keyboardType={keyboardType} autoCapitalize={autoCapitalize} autoCorrect={false} maxLength={maxLength} multiline={multiline}
       onSubmitEditing={onSubmit} returnKeyType={onSubmit ? "done" : undefined} accessibilityLabel={label}
       style={mono
         ? { minHeight: 56, paddingVertical: 12, paddingHorizontal: 16, borderWidth: 2, borderColor: "rgba(22,19,14,0.2)", borderRadius: 16, backgroundColor: K.white, fontFamily: KF.mono, fontSize: 20, letterSpacing: 2.4, color: K.ink }
-        : { minHeight: 48, paddingVertical: 12, paddingHorizontal: 14, borderWidth: 1.5, borderColor: K.lineStrong, borderRadius: 12, backgroundColor: K.white, fontFamily: KF.body, fontSize: 15, color: K.ink }}
+        : { minHeight: multiline ? 88 : 48, textAlignVertical: multiline ? "top" : undefined, paddingVertical: 12, paddingHorizontal: 14, borderWidth: 1.5, borderColor: K.lineStrong, borderRadius: 12, backgroundColor: K.white, fontFamily: KF.body, fontSize: 15, color: K.ink }}
     />
   </View>
 );

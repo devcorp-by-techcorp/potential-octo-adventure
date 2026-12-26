@@ -13,7 +13,7 @@ python-dotenv>=1.0.1
 httpx>=0.27.0,<1
 argon2-cffi==25.1.0
 # Private document upload parsing and Cloudflare R2 S3 adapter.
-python-multipart==0.0.32
-boto3==1.43.108
+python-multipart==0.0.37
+boto3==1.45.5
 # Authenticated encryption for short-lived client recovery delivery payloads.
 cryptography>=51.0.1

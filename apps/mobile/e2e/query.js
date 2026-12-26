@@ -7,7 +7,7 @@
 const ts = require('typescript'), fs = require('fs'), path = require('path'), os = require('os');
 const assert = require('assert');
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'query-'));
-const sources = [['api', 'client'], ['query', 'keys'], ['query', 'invalidation'], ['query', 'retry'], ['query', 'placeholder'], ['api', 'publicEnquiry'], ['data', 'dates'], ['api/studio', 'contacts'], ['query', 'transition'], ['api/studio', 'enquiries'], ['api/studio', 'operations'], ['api/studio', 'reporting'], ['api/studio', 'bookings'], ['data', 'shootPhases'], ['data', 'seed'], ['data', 'studio']];
+const sources = [['api', 'client'], ['query', 'keys'], ['query', 'invalidation'], ['query', 'retry'], ['query', 'placeholder'], ['api', 'publicEnquiry'], ['api', 'luma'], ['api', 'kidsEnquiry'], ['data', 'dates'], ['api/studio', 'contacts'], ['query', 'transition'], ['api/studio', 'enquiries'], ['api/studio', 'operations'], ['api/studio', 'reporting'], ['api/studio', 'bookings'], ['data', 'shootPhases'], ['data', 'seed'], ['data', 'greeting'], ['data', 'studio']];
 for (const [dir, f] of sources) {
   const src = fs.readFileSync(path.join(__dirname, '../src', dir, f + '.ts'), 'utf8')
     .replace(/(["'])~\/api\/client\1/g, '"./client"') // the transpiled files sit side by side
@@ -22,6 +22,8 @@ const { ApiError, createApiClient } = require(path.join(out, 'client.js'));
 const { keys, rootedKey } = require(path.join(out, 'keys.js'));
 const { isolatePlaceholder, placeholderIsolator } = require(path.join(out, 'placeholder.js'));
 const enquiry = require(path.join(out, 'publicEnquiry.js'));
+const { dayGreeting, firstNames } = require(path.join(out, 'greeting.js'));
+const luma = require(path.join(out, 'luma.js'));
 const dates = require(path.join(out, 'dates.js'));
 const contacts = require(path.join(out, 'contacts.js'));
 const { dropOtherIdentities } = require(path.join(out, 'transition.js'));
@@ -207,6 +209,15 @@ const invalidates = (prefix, key) => matchQuery({ queryKey: prefix }, { queryKey
   ok('unavailable shows the retry message', msg(0, 'unavailable', 'Could not reach the server') === 'The studio is temporarily unavailable. Please try again.'
     && msg(503, 'unavailable', 'x') === 'The studio is temporarily unavailable. Please try again.');
   ok('a 409 shows the app\'s resend copy, not the backend\'s "Reopen the form"', msg(409, 'conflict', 'This enquiry reference has already been used. Reopen the form to send a new enquiry.') === 'This enquiry was already received. Send again to make a new one.');
+  ok('guests are greeted by the time of day', [[0, 'morning'], [11, 'morning'], [12, 'afternoon'], [17, 'afternoon'], [18, 'evening'], [23, 'evening']].every(([h, p]) => dayGreeting(new Date(2027, 0, 1, h)) === `Good ${p}`));
+  ok('clients are greeted by the first names on the account', [['Whitney Hale', 'Whitney'], ['Ana & Ben Costa', 'Ana and Ben'], ['Ana Costa and Ben Lee', 'Ana and Ben'], ['Ana, Ben & Cy Lee', 'Ana, Ben and Cy'], ['Andy Sands', 'Andy'], ['', ''], [undefined, ''], ['a@example.test', '']].every(([n, f]) => firstNames(n) === f));
+  const kids = require(path.join(out, 'kidsEnquiry.js')), L = kids.KIDS_ENQUIRY_LIMITS;
+  const full = kids.buildKidsSubmission({ organisation: 'o'.repeat(L.organisation), type: 'Early childhood centre', children: '9'.repeat(L.children), date: '2027-06-14', otherDates: 'd'.repeat(L.otherDates), name: 'n', email: 'e@example.test', phone: '', notes: 'x'.repeat(L.notes) }, id);
+  ok('the longest Kids enquiry fits the backend limits and keys', same(Object.keys(full).sort(), KEYS) && full.message.length <= enquiry.ENQUIRY_LIMITS.message && full.venue.length <= enquiry.ENQUIRY_LIMITS.venue, String(full.message.length));
+  ok('a typed date is read day first, and only if it exists', [['14/6/2027', '2027-06-14'], [' 01-12-2027 ', '2027-12-01'], ['29.2.2028', '2028-02-29'], ['29/2/2027', null], ['31/4/2027', null], ['6/14/2027', null], ['14/6/27', null], ['Term 2', null], ['', null]].every(([typed, iso]) => dates.parseTypedDate(typed) === iso));
+  const said = (status, kind, m) => luma.lumaErrorMessage(new ApiError(status, kind, m));
+  ok("Luma shows the server's own words for 409, 429 and 503", [409, 429, 503].every((n) => said(n, 'other', 'Please wait.') === 'Please wait.'));
+  ok('Luma never shows a raw status, or words the server did not write for the visitor', [said(500, 'other', 'Request failed (500)'), said(503, 'unavailable', 'Request failed (503)'), said(0, 'unavailable', 'Could not reach the server'), said(422, 'invalid', 'String should have at most 2000 characters'), luma.lumaErrorMessage(new Error('boom'))].every((m) => m === luma.LUMA_UNREACHABLE_MESSAGE));
   ok('anything else never shows a raw status', !/\d{3}/.test(enquiry.enquiryErrorMessage(new Error('boom'))) && !/500/.test(msg(500, 'other', 'Request failed (500)')));
 }
 

@@ -30,7 +30,8 @@ export interface EnquirySubmission {
   name: string;
   email: string;
   phone: string;
-  event_type: EventType;
+  /** "Illuminate Kids" comes only from the Kids form (kidsEnquiry.ts). */
+  event_type: EventType | "Illuminate Kids";
   preferred_date: string;
   collection: CollectionValue;
   venue: string;

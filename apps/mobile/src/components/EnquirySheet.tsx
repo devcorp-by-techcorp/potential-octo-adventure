@@ -24,9 +24,10 @@ import { useSession } from "~/state/session";
 import { ApiError } from "~/api/client";
 import { addMonths, longDateLabel, melbourneToday, monthGrid, monthLabel } from "~/data/dates";
 import {
-  COLLECTION_CHOICES, ENQUIRY_LIMITS, EVENT_TYPES, buildSubmission, enquiryErrorMessage, newRequestId, submitEnquiry,
+  COLLECTION_CHOICES, ENQUIRY_LIMITS, EVENT_TYPES, buildSubmission, collectionValue, enquiryErrorMessage, newRequestId, submitEnquiry,
 } from "~/api/publicEnquiry";
 import type { CollectionChoice, EventType } from "~/api/publicEnquiry";
+import type { LumaDraft } from "~/api/luma";
 
 /** How far ahead the calendar opens, in months after the current Melbourne month. */
 const MONTHS_AHEAD = 24;
@@ -38,7 +39,13 @@ const BLANK = { name: "", email: "", phone: "", venue: "", message: "" };
 export const CONSENT_LABEL = "I agree to Illuminate Studios contacting me about this enquiry";
 const isChoice = (c: string | null | undefined): c is CollectionChoice => !!c && (COLLECTION_CHOICES as readonly string[]).includes(c);
 
-export const EnquirySheet: React.FC<{ visible: boolean; onClose: () => void; initialPackage?: string | null }> = ({ visible, onClose, initialPackage }) => {
+/** Luma's date, if the calendar could offer it. */
+function draftDate(draft: LumaDraft | undefined, today: string): string | null {
+  const d = draft?.preferred_date;
+  return d && d >= today && d.slice(0, 7) <= addMonths(today.slice(0, 7), MONTHS_AHEAD) ? d : null;
+}
+
+export const EnquirySheet: React.FC<{ visible: boolean; onClose: () => void; initialPackage?: string | null; draft?: LumaDraft }> = ({ visible, onClose, initialPackage, draft }) => {
   const { theme, radius } = useTokens();
   const { width, fs } = useResponsive();
   const insets = useSafeAreaInsets();
@@ -48,11 +55,14 @@ export const EnquirySheet: React.FC<{ visible: boolean; onClose: () => void; ini
   // Melbourne decides "today", wherever the viewer is; re-read each time the sheet opens.
   const [today, setToday] = React.useState(melbourneToday);
   const [step, setStep] = React.useState<0 | 1 | 2>(0);
-  const [month, setMonth] = React.useState(() => today.slice(0, 7));
-  const [date, setDate] = React.useState<string | null>(null);
-  const [type, setType] = React.useState<EventType>("Wedding");
-  const [pkg, setPkg] = React.useState<CollectionChoice>("Signature");
-  const [v, setV] = React.useState(BLANK);
+  // `draft`, what the visitor told Luma, fills the form once, when it first opens. All of it can be changed.
+  const [date, setDate] = React.useState<string | null>(() => draftDate(draft, today));
+  const [month, setMonth] = React.useState(() => (date ?? today).slice(0, 7));
+  const [type, setType] = React.useState<EventType>(() => EVENT_TYPES.find((t) => t === draft?.event_type) ?? "Wedding");
+  const [pkg, setPkg] = React.useState<CollectionChoice>(() => COLLECTION_CHOICES.find((c) => collectionValue(c) === draft?.collection) ?? "Signature");
+  const [v, setV] = React.useState(() => ({
+    name: draft?.name ?? "", email: draft?.email ?? "", phone: draft?.phone ?? "", venue: draft?.venue ?? "", message: draft?.message ?? "",
+  }));
   const [consent, setConsent] = React.useState(false);
   const [error, setError] = React.useState("");
   const [ref, setRef] = React.useState("");

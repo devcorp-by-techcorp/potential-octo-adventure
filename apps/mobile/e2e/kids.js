@@ -27,21 +27,42 @@ const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' :
       ok(T('enquiry validation blocks empty form'), /Add your organisation, your name and a valid email/.test(await text()));
       await pg.getByLabel('Organisation name').fill('QA Test Kinder ' + sn);
       await pg.getByRole('button', { name: 'Kinder / kindergarten' }).click();
-      await pg.getByLabel('Approx. number of children').fill('60');
-      await pg.getByLabel('Preferred dates').fill('Term 2');
+      await pg.getByLabel('Approx. number of children (optional)').fill('60');
+      await pg.getByLabel('Preferred date').fill('31/2/2099');
+      await pg.getByLabel('Other dates that suit (optional)').fill('Term 2');
       await pg.getByLabel('Your name').fill('Quinn Tester');
       await pg.getByLabel('Email').fill('quinn@example.com');
-      await shot('enquiry');
-      await pg.getByRole('button', { name: 'Send enquiry' }).click(); await quiet(pg);
+      const sent = []; pg.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/api/bookings')) sent.push(r.postDataJSON()); });
+      const sendEnquiry = () => pg.getByRole('button', { name: 'Send enquiry' }).click();
+      await sendEnquiry(); ok(T('a date that does not exist is refused'), /as day\/month\/year/.test(await text()));
+      await pg.getByLabel('Preferred date').fill('1/2/2020'); await sendEnquiry(); ok(T('a past date is refused'), /already passed/.test(await text()));
+      await pg.getByLabel('Preferred date').fill('14/6/2099'); await sendEnquiry(); ok(T('nothing is sent without consent'), /agree that we may contact you/.test(await text()) && sent.length === 0);
+      await pg.getByRole('checkbox').click();
+      await shot('enquiry'); ok(T('enquiry form no overflow'), (await ov()) <= 0, 'ov=' + await ov());
+      await pg.route('**/api/bookings', (r) => r.fulfill({ status: 503, json: { detail: 'x' } }));
+      await sendEnquiry(); await pg.getByText(/temporarily unavailable/).waitFor();
+      ok(T('a failed send keeps the form, shows the Kids email and claims nothing'), (await pg.getByLabel('Organisation name').inputValue()) === 'QA Test Kinder ' + sn && /enquiries@illuminatekids\.com\.au/.test(await text()) && !/Enquiry sent/.test(await text()));
+      await pg.unroute('**/api/bookings');
+      await sendEnquiry(); await pg.getByText(/Reference: IS-/).waitFor();
       t = await text();
-      ok(T('enquiry confirmation is tentative, no hold'), /tentative request for QA Test Kinder/.test(t) && /nothing is booked or held/.test(t));
+      ok(T('enquiry confirmation is tentative, no hold'), /tentative request for QA Test Kinder/.test(t) && /Nothing is booked or held/.test(t));
+      ok(T('the retry is the same enquiry, as the website sends it'), sent.length === 2 && JSON.stringify(sent[0]) === JSON.stringify(sent[1]) && sent[1].event_type === 'Illuminate Kids' && sent[1].preferred_date === '2099-06-14'
+        && sent[1].message === `Organisation: QA Test Kinder ${sn}\nType: Kinder / kindergarten\nApprox. number of children: 60\nOther dates that suit: Term 2`, JSON.stringify(sent));
       await pg.getByRole('button', { name: 'Close' }).last().click(); await quiet(pg);
-      // luma chat (offline fallback), no prompt buttons
+      // Luma: the Kids assistant on the server (answered here by the test), and no ready-made questions
+      const asked = []; let answer = { status: 200, json: { session_id: '11111111-1111-4111-8111-111111111111', reply: 'The studio will go through scope and inclusions with you.', draft: {}, booking_state: 'collecting' } };
+      await pg.route('**/api/luma/chat', (r) => { asked.push(r.request().postDataJSON()); return r.fulfill(answer); });
       await pg.getByRole('button', { name: 'Chat with Luma' }).click(); await quiet(pg);
-      await pg.getByLabel('Message Luma').fill('How much does it cost?'); await pg.getByRole('button', { name: 'Send', exact: true }).click(); await pg.getByText(/Scope and inclusions depend/).first().waitFor().catch(() => {}); await quiet(pg);
-      t = await text();
-      ok(T('luma replies without quoting a price'), /Scope and inclusions depend/.test(t) && !/\$\s?\d/.test(t));
+      const kidsChat = pg.getByRole('dialog'), kidsBox = kidsChat.getByLabel('Message Luma');
+      ok(T('luma shows no ready-made questions'), JSON.stringify((await kidsChat.getByRole('button').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label') || x.textContent))).sort()) === '["Close","Send"]', JSON.stringify(await kidsChat.getByRole('button').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label') || x.textContent))));
+      await kidsBox.fill('How does it work?'); await kidsChat.getByRole('button', { name: 'Send', exact: true }).click(); await kidsChat.getByText(/go through scope and inclusions/).waitFor().catch(() => {});
+      ok(T('luma asks the Kids assistant and shows its reply'), JSON.stringify(asked) === JSON.stringify([{ surface: 'kids', message: 'How does it work?', session_id: null }]) && /go through scope and inclusions/.test(await text()), JSON.stringify(asked));
+      ok(T('luma asks people not to include children\'s names'), /don’t include children’s names/.test(await text()));
       await shot('luma');
+      answer = { status: 503, json: { detail: 'Luma is unavailable right now. You can still use the enquiry form or email the studio.' } };
+      await kidsBox.fill('And consent?'); await kidsBox.press('Enter'); await kidsChat.getByText(/unavailable right now/).waitFor().catch(() => {});
+      ok(T('luma failure keeps the words and invents no answer'), (await kidsBox.inputValue()) === 'And consent?' && asked[1]?.session_id === '11111111-1111-4111-8111-111111111111' && /enquiries@illuminatekids\.com\.au/.test(await kidsChat.innerText()), JSON.stringify(asked[1]));
+      await pg.unroute('**/api/luma/chat');
       await pg.getByRole('button', { name: 'Close' }).last().click(); await quiet(pg);
       // 3 parent registration
       await nav('/kids/register');
@@ -121,12 +142,13 @@ const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' :
       await shot('admin-dashboard');
       await nav('/bookings'); t = await text();
       ok(T('bookings page shows the Kids summary once, outside the rows'), (t.match(/ILLUMINATE KIDS BOOKINGS/gi) || []).length === 1, String((t.match(/ILLUMINATE KIDS BOOKINGS/gi) || []).length));
+      await nav('/inquiries'); await pg.getByRole('button', { name: /Quinn Tester/ }).first().click(); await pg.getByText('QA Test Kinder ' + sn).first().waitFor().catch(() => {});
+      ok(T('the enquiry reached the studio inbox'), (await text()).includes(`Organisation: QA Test Kinder ${sn}`), (await text()).slice(0, 600));
       await nav('/illuminate-kids'); t = await text();
       ok(T('kids workspace dashboard'), /Tentative requests/i.test(t) && /Registration progress/i.test(t)); ok(T('kids workspace no overflow'), (await ov()) <= 0, 'ov=' + await ov());
       await shot('admin-kids-dash');
       await pg.getByRole('tab', { name: /Inquiries ·/ }).click(); await quiet(pg);
-      ok(T('public enquiry landed in studio Kids inquiries'), (await text()).includes('QA Test Kinder ' + sn));
-      await pg.getByRole('button', { name: new RegExp('QA Test Kinder ' + sn) }).click(); await quiet(pg);
+      await pg.getByRole('button', { name: /Fitzroy Dance Academy/ }).click(); await quiet(pg);
       t = await text();
       ok(T('only allowed transitions offered'), /TAKE INTO REVIEW/i.test(t) && /FLAG FOR A HUMAN/i.test(t) && /CLOSE REQUEST/i.test(t) && !/CONFIRM PHOTO DAY/i.test(t));
       await pg.getByRole('button', { name: /Take into review/i }).click(); await quiet(pg);

@@ -11,10 +11,19 @@ import { View, Text, ScrollView, Pressable, TextInput, Platform } from "react-na
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useResponsive } from "~/hooks/useResponsive";
-import { useKids } from "~/state/kids";
+import { useLumaChat } from "~/hooks/useLumaChat";
+import { LUMA_MESSAGE_LIMIT } from "~/api/luma";
+import { useIdentityRoot } from "~/query/QueryProvider";
+import { dayGreeting } from "~/data/greeting";
+import { useSession } from "~/state/session";
+import { ApiError } from "~/api/client";
+import { enquiryErrorMessage, newRequestId, submitEnquiry } from "~/api/publicEnquiry";
+import { KIDS_ENQUIRY_LIMITS, buildKidsSubmission } from "~/api/kidsEnquiry";
+import { melbourneToday, parseTypedDate } from "~/data/dates";
+import { Icon } from "~/components/Icon";
 import {
   K, TIERS, ORG_TYPES, ENQUIRY_TYPES, REGISTRATION_STEPS, EMAIL_RE,
-  KIDS_LUMA_OPENER, askKidsLuma, type LumaTurn,
+  KIDS_EMAIL, KIDS_LUMA_OPENER,
 } from "~/data/kids";
 import {
   KF, KidsHeader, KidsTag, KEyebrow, KLabel, KTitle, KBody, KButton, KShadowCard, KField, KAlert, KChip,
@@ -31,6 +40,7 @@ export default function KidsLanding() {
   const { width } = useResponsive();
   const [enquiryOpen, setEnquiryOpen] = React.useState(false);
   const [lumaOpen, setLumaOpen] = React.useState(false);
+  const who = useIdentityRoot() ?? "public";
 
   const pad = Math.round(Math.max(16, Math.min(36, width * 0.04)));
   const two = width >= 760;
@@ -176,7 +186,7 @@ export default function KidsLanding() {
                 <Text style={{ fontFamily: KF.wordmark, fontSize: 12, letterSpacing: 2.2, color: K.ink }}>ILLUMINATE STUDIOS</Text>
                 <KidsTag small />
               </View>
-              <Text style={{ fontFamily: KF.mono, fontSize: 11, color: K.faint }}>enquiries@illuminatekids.com.au</Text>
+              <Text style={{ fontFamily: KF.mono, fontSize: 11, color: K.faint }}>{KIDS_EMAIL}</Text>
             </View>
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
               <KButton label="Organisation enquiry" height={44} onPress={() => setEnquiryOpen(true)} />
@@ -188,26 +198,60 @@ export default function KidsLanding() {
       </ScrollView>
 
       <EnquirySheet visible={enquiryOpen} onClose={() => setEnquiryOpen(false)} wide={width >= 520} />
-      <LumaSheet visible={lumaOpen} onClose={() => setLumaOpen(false)} />
+      {/* The conversation belongs to whoever is signed in, or to a visitor. */}
+      <LumaSheet key={who} visible={lumaOpen} onClose={() => setLumaOpen(false)} />
     </View>
   );
 }
 
-const BLANK = { org: "", type: "", count: "", dates: "", name: "", email: "" };
+const BLANK = { organisation: "", type: "", children: "", date: "", otherDates: "", name: "", email: "", phone: "", notes: "" };
+const CONSENT = "I agree that the studio may store these details and contact me about this enquiry.";
 
+/** Sends a real enquiry to the studio's inbox (`POST /api/bookings`); nothing is booked or held. */
 function EnquirySheet({ visible, onClose, wide }: { visible: boolean; onClose: () => void; wide: boolean }) {
-  const { submitEnquiry } = useKids();
+  const { api } = useSession();
   const [f, setF] = React.useState(BLANK);
+  const [consent, setConsent] = React.useState(false);
   const [err, setErr] = React.useState("");
-  const [sent, setSent] = React.useState<typeof BLANK | null>(null);
-  const set = (k: keyof typeof BLANK) => (v: string) => { setF((s) => ({ ...s, [k]: v })); setErr(""); };
-  const close = () => { onClose(); setErr(""); if (sent) { setSent(null); setF(BLANK); } };
-  const send = () => {
-    if (!f.org.trim() || !f.name.trim() || !EMAIL_RE.test(f.email)) return setErr("Add your organisation, your name and a valid email.");
-    submitEnquiry(f);
-    setSent(f);
+  const [failed, setFailed] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [sent, setSent] = React.useState<{ organisation: string; name: string; email: string; reference: string } | null>(null);
+  // One id per filled form, kept across retries, so a resend never makes a duplicate.
+  const [firstId] = React.useState(newRequestId);
+  const requestId = React.useRef(firstId);
+  const sending = React.useRef(false);
+  const set = (k: keyof typeof BLANK) => (v: string) => { setF((s) => ({ ...s, [k]: v })); setErr(""); setFailed(false); };
+  const close = () => {
+    // A pending send owns the form until it settles.
+    if (sending.current) return;
+    onClose(); setErr(""); setFailed(false);
+    if (sent) { setSent(null); setF(BLANK); setConsent(false); }
+  };
+  const send = async () => {
+    if (sending.current) return;
+    setFailed(false);
+    const date = parseTypedDate(f.date);
+    if (!f.organisation.trim() || !f.name.trim() || !EMAIL_RE.test(f.email.trim())) return setErr("Add your organisation, your name and a valid email.");
+    if (!f.type) return setErr("Choose your type of organisation.");
+    if (f.children.trim() && !/^[1-9]\d*$/.test(f.children.trim())) return setErr("Add the number of children as a whole number, or leave it empty.");
+    if (!date) return setErr("Add your preferred date as day/month/year, for example 14/6/2027.");
+    if (date < melbourneToday()) return setErr("That date has already passed.");
+    if (!consent) return setErr("Please agree that we may contact you.");
+    sending.current = true; setBusy(true); setErr("");
+    try {
+      const { reference } = await submitEnquiry(api, buildKidsSubmission({ ...f, date }, requestId.current));
+      requestId.current = newRequestId();
+      setSent({ organisation: f.organisation.trim(), name: f.name.trim(), email: f.email.trim(), reference });
+    } catch (e) {
+      // A 409 means this id was already used with other details: the next send is a new enquiry.
+      if (e instanceof ApiError && e.kind === "conflict") requestId.current = newRequestId();
+      setErr(enquiryErrorMessage(e)); setFailed(true);
+    } finally {
+      sending.current = false; setBusy(false);
+    }
   };
   const half = { flexBasis: wide ? "47%" : "100%", flexGrow: 1 } as const;
+  const max = KIDS_ENQUIRY_LIMITS;
 
   return (
     <KSheet visible={visible} onClose={close} title="Book a photo day">
@@ -215,27 +259,39 @@ function EnquirySheet({ visible, onClose, wide }: { visible: boolean; onClose: (
         <View style={{ gap: 12, paddingVertical: 8 }}>
           <KTagPill label="Enquiry sent" bg={K.green} />
           <KBody>
-            Thanks, {sent.name.trim()}. Your tentative request for {sent.org.trim()} has been received for studio review. The Illuminate Kids team will reply to {sent.email.trim()} with the next step — nothing is booked or held until the studio confirms it with you.
+            Thanks, {sent.name}. Your tentative request for {sent.organisation} is with the studio for review. We’ll reply to {sent.email} with the next step.
           </KBody>
+          <KBody>Reference: {sent.reference}. Nothing is booked or held until the studio confirms it with you.</KBody>
           <KButton label="Close" full onPress={close} />
         </View>
       ) : (
         <View style={{ gap: 12 }}>
-          <KField label="Organisation name" value={f.org} onChangeText={set("org")} autoCapitalize="words" />
+          <KBody>Please don’t include children’s names. We only need a rough number for now.</KBody>
+          <KField label="Organisation name" value={f.organisation} onChangeText={set("organisation")} autoCapitalize="words" maxLength={max.organisation} />
           <View style={{ gap: 6 }}>
-            <KLabel>Type</KLabel>
+            <KLabel>Type of organisation</KLabel>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
               {ENQUIRY_TYPES.map((t) => <KChip key={t} label={t} on={f.type === t} onPress={() => set("type")(t)} />)}
             </View>
           </View>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-            <KField style={half} label="Approx. number of children" value={f.count} onChangeText={set("count")} keyboardType="number-pad" />
-            <KField style={half} label="Preferred dates" value={f.dates} onChangeText={set("dates")} placeholder="e.g. Term 2, Tuesdays" />
-            <KField style={half} label="Your name" value={f.name} onChangeText={set("name")} autoCapitalize="words" />
-            <KField style={half} label="Email" value={f.email} onChangeText={set("email")} keyboardType="email-address" autoCapitalize="none" />
+            <KField style={half} label="Preferred date" value={f.date} onChangeText={set("date")} placeholder="Day/month/year" keyboardType="numbers-and-punctuation" maxLength={14} />
+            <KField style={half} label="Other dates that suit (optional)" value={f.otherDates} onChangeText={set("otherDates")} placeholder="e.g. Term 2, Tuesdays" maxLength={max.otherDates} />
+            <KField style={half} label="Approx. number of children (optional)" value={f.children} onChangeText={set("children")} keyboardType="number-pad" maxLength={max.children} />
+            <KField style={half} label="Your name" value={f.name} onChangeText={set("name")} autoCapitalize="words" maxLength={max.name} />
+            <KField style={half} label="Email" value={f.email} onChangeText={set("email")} keyboardType="email-address" autoCapitalize="none" maxLength={max.email} />
+            <KField style={half} label="Phone (optional)" value={f.phone} onChangeText={set("phone")} keyboardType="phone-pad" maxLength={max.phone} />
           </View>
-          {err ? <KAlert>{err}</KAlert> : null}
-          <KButton label="Send enquiry" full height={52} onPress={send} />
+          <KField label="Anything else we should know? (optional)" value={f.notes} onChangeText={set("notes")} autoCapitalize="sentences" multiline maxLength={max.notes} />
+          <Pressable onPress={() => { setConsent((c) => !c); setErr(""); setFailed(false); }} accessibilityRole="checkbox" accessibilityState={{ checked: consent }} aria-checked={consent} accessibilityLabel={CONSENT}
+            style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 44, paddingVertical: 6 }}>
+            <View style={{ width: 24, height: 24, borderRadius: 7, borderWidth: 2, borderColor: K.ink, backgroundColor: consent ? K.green : K.white, alignItems: "center", justifyContent: "center" }}>
+              {consent ? <Icon name="check" size={14} color={K.ink} /> : null}
+            </View>
+            <Text style={{ flex: 1, minWidth: 0, fontFamily: KF.body, fontSize: 14, lineHeight: 20, color: K.ink }}>{CONSENT}</Text>
+          </Pressable>
+          {err ? <KAlert>{failed ? `${err} You can also email ${KIDS_EMAIL}.` : err}</KAlert> : null}
+          <KButton label={busy ? "Sending your enquiry…" : "Send enquiry"} full height={52} onPress={() => void send()} />
         </View>
       )}
     </KSheet>
@@ -244,45 +300,31 @@ function EnquirySheet({ visible, onClose, wide }: { visible: boolean; onClose: (
 
 function LumaSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const insets = useSafeAreaInsets();
-  const [msgs, setMsgs] = React.useState<LumaTurn[]>([{ from: "luma", text: KIDS_LUMA_OPENER }]);
-  const [draft, setDraft] = React.useState("");
-  const [waiting, setWaiting] = React.useState(false);
+  const hello = React.useMemo(() => dayGreeting(), [visible]);
+  const { messages, input, setInput, busy, error, send } = useLumaChat("kids");
   const scroller = React.useRef<ScrollView>(null);
-  const alive = React.useRef(true);
-  React.useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-
-  const send = async () => {
-    const text = draft.trim();
-    if (!text || waiting) return;
-    const history: LumaTurn[] = [...msgs, { from: "me", text }];
-    setMsgs(history);
-    setDraft("");
-    setWaiting(true);
-    const out = await askKidsLuma(history, text);
-    if (!alive.current) return;
-    setMsgs((m) => [...m, { from: "luma", text: out }]);
-    setWaiting(false);
-  };
 
   const header = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 14, paddingHorizontal: 16, backgroundColor: K.dark, borderBottomWidth: 3, borderBottomColor: K.green }}>
       <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: K.gold, alignItems: "center", justifyContent: "center" }}><KSpark size={16} /></View>
       <View style={{ flex: 1 }}>
         <Text style={{ fontFamily: KF.bold, fontSize: 15, color: K.cream }}>Luma</Text>
-        <Text style={{ fontFamily: KF.body, fontSize: 12, color: K.champagne }}>Illuminate Kids assistant</Text>
+        <Text style={{ fontFamily: KF.body, fontSize: 12, color: K.champagne }}>Illuminate Kids assistant · AI</Text>
       </View>
       <KRoundClose dark onPress={onClose} />
     </View>
   );
 
-  const shown: (LumaTurn & { pending?: boolean })[] = waiting ? [...msgs, { from: "luma", text: "· · ·", pending: true }] : msgs;
+  const shown: { who: "you" | "luma"; text: string; pending?: boolean }[] = [
+    { who: "luma", text: `${hello}. ${KIDS_LUMA_OPENER}` }, ...messages, ...(busy ? [{ who: "luma" as const, text: "· · ·", pending: true }] : []),
+  ];
 
   return (
     <KSheet visible={visible} onClose={onClose} maxWidth={560} header={header} fill scroll={false}>
       <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 10 }}
         onContentSizeChange={() => scroller.current?.scrollToEnd({ animated: true })}>
         {shown.map((m, i) => {
-          const me = m.from === "me";
+          const me = m.who === "you";
           return (
             <View key={i} style={{ alignSelf: me ? "flex-end" : "flex-start", maxWidth: "84%", paddingVertical: 11, paddingHorizontal: 14, borderRadius: 18, backgroundColor: me ? K.ink : K.card, borderWidth: 1.5, borderColor: me ? K.ink : K.line }}>
               <Text accessibilityLabel={m.pending ? "Luma is typing" : undefined} style={{ fontFamily: KF.body, fontSize: 14.5, lineHeight: 21.75, color: me ? K.ground : K.ink }}>{m.text}</Text>
@@ -290,12 +332,16 @@ function LumaSheet({ visible, onClose }: { visible: boolean; onClose: () => void
           );
         })}
       </ScrollView>
-      <View style={{ flexDirection: "row", gap: 8, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 12 + insets.bottom, borderTopWidth: 1.5, borderTopColor: "rgba(22,19,14,0.1)", backgroundColor: K.card }}>
-        <TextInput value={draft} onChangeText={setDraft} placeholder="Type a message" placeholderTextColor="#a39a88" accessibilityLabel="Message Luma"
-          onSubmitEditing={send} returnKeyType="send" blurOnSubmit={false}
+      {error ? <View style={{ paddingHorizontal: 14, paddingBottom: 10 }}><KAlert>{`${error} You can also email ${KIDS_EMAIL}.`}</KAlert></View> : null}
+      <View style={{ flexDirection: "row", gap: 8, paddingHorizontal: 14, paddingVertical: 12, borderTopWidth: 1.5, borderTopColor: "rgba(22,19,14,0.1)", backgroundColor: K.card }}>
+        <TextInput value={input} onChangeText={setInput} maxLength={LUMA_MESSAGE_LIMIT} editable={!busy} placeholder="Type a message" placeholderTextColor="#a39a88" accessibilityLabel="Message Luma"
+          onSubmitEditing={() => send()} returnKeyType="send" blurOnSubmit={false}
           style={[{ flex: 1, minWidth: 0, minHeight: 48, paddingVertical: 12, paddingHorizontal: 16, borderWidth: 1.5, borderColor: K.lineStrong, borderRadius: 999, backgroundColor: K.white, fontFamily: KF.body, fontSize: 15, color: K.ink }, Platform.OS === "web" ? ({ outlineStyle: "none" } as object) : null]} />
-        <KButton label="Send" onPress={send} />
+        <KButton label="Send" onPress={() => send()} />
       </View>
+      <Text style={{ paddingHorizontal: 16, paddingBottom: 12 + insets.bottom, backgroundColor: K.card, fontFamily: KF.body, fontSize: 11.5, lineHeight: 16, color: K.ink }}>
+        Please don’t include children’s names. AI can make mistakes. The studio confirms all dates and bookings. Messages are processed by OpenAI and stored to support your enquiry.
+      </Text>
     </KSheet>
   );
 }
