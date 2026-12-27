@@ -174,8 +174,11 @@ async def list_enquiries(
     status: Status | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     cursor: Annotated[str | None, Query(min_length=1, max_length=512)] = None,
+    event_type: Literal["Illuminate Kids"] | None = None,
 ):
     query = page_query(status, cursor)
+    if event_type:
+        query["event_type"] = event_type
     with database_errors():
         database = get_database()
         await ensure_indexes(database)

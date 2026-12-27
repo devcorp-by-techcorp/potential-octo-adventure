@@ -9,7 +9,14 @@ on the website links to it. Staff manage it in the app under Illuminate Kids →
    same answer as one that does not exist.
 3. A parent enters the code, their details and each child, and turns on the consent they want. Every
    option starts off, and a child with none is excluded from all photos.
-4. Each child gets a permanent number (`IK-123456`). Staff see who registered and what they chose.
+4. Each child gets a permanent number (`IK-123456`). Staff see each family's form with every detail
+   named: the child, their school, class, teacher and linked siblings, a yes or no for each consent
+   option, then the parent or guardian who registered them.
+
+Each organisation can have one photo day: a name, date, status (Pencilled or Confirmed), stage and
+the number of children expected. It is stored on the organisation (`photo_day`). The Kids Dashboard,
+Bookings and Shoot Tracker, and the Kids panels on the main studio screens, list these organisations;
+Inquiries lists the enquiries sent from the Kids forms, which staff answer in the main inbox.
 
 ## Rules the backend enforces
 
@@ -30,7 +37,8 @@ on the website links to it. Staff manage it in the app under Illuminate Kids →
 - Parents cannot sign in later to see or change a registration, and staff cannot correct or delete one.
 - No email is sent.
 - Organisations cannot sign in or upload class lists, so names are not matched to other groups. The
-  organisation portal (`/app/kids/org`) and the other staff Kids tabs show sample data.
+  organisation portal (`/app/kids/org`) and Kids finance show sample data.
+- An organisation cannot have more than one photo day, and past ones are not kept.
 
 ## Before opening registrations for real families
 

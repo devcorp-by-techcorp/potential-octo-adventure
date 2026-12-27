@@ -519,7 +519,8 @@ const LOGOUT_URL = /\/api\/auth\/(client\/)?logout$/;
         // Every staff member may see this enquiry, so the proof that the cache was emptied is a held
         // request: a surviving copy would be drawn at once. Once after the portal switch, once after
         // a sign-out.
-        const LIST = /\/api\/studio\/enquiries(\?|$)/;
+        // The inbox's own list only: the Dashboard's Kids figures read enquiries too, and must settle.
+        const LIST = /\/api\/studio\/enquiries(\?(?!event_type=)|$)/;
         const heldSignIn = async (label) => {
           let release; const gate = new Promise((r) => { release = r; });
           let asked = 0;

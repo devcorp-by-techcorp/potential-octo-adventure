@@ -452,8 +452,13 @@ SCHEMAS = {
             "updated_at": D,
             "history": array(EVENT),
             "registration_checks": INTEGER,
+            "photo_day": field(
+                ["object", "null"],
+                "The studio's booking for this organisation: label, date, status, stage and "
+                "expected_children.",
+            ),
         },
-        ("registration_checks",),
+        ("registration_checks", "photo_day"),
     ),
     "kids_registrations": record(
         {

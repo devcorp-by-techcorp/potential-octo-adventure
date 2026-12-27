@@ -1,24 +1,20 @@
 /**
  * Illuminate Kids sample data for the surfaces that are not connected yet: the
- * organisation portal and the studio's Kids bookings, tracker, inquiries and
- * finance. It lives in memory for the session. Organisations and parents'
- * registrations are real (src/api/kidsRegistration.ts) and never pass through here.
+ * organisation portal and Kids finance. It lives in memory for the session.
+ * Organisations, photo days, registrations and enquiries are real
+ * (src/api/kidsRegistration.ts, src/api/studio/enquiries.ts) and never pass through here.
  */
 import React, { createContext, useCallback, useContext, useMemo, useState } from "react";
 import {
-  seedKidsDb, seedKidsInquiries, seedKidsBookings, seedKidsInvoices, seedKidsExpenses,
-  inqState, INQ_FLOW, todayIso,
-  type KidsDb, type KidsInquiry, type KidsBooking, type KidsInvoice, type KidsExpense,
-  type KidsGroup, type GroupKind, type GroupStaff, type InquiryState,
+  seedKidsDb, seedKidsInvoices, seedKidsExpenses,
+  type KidsDb, type KidsInvoice, type KidsExpense,
+  type KidsGroup, type GroupKind, type GroupStaff,
 } from "~/data/kids";
 
 interface KidsValue {
   db: KidsDb;
-  inquiries: KidsInquiry[];
-  bookings: KidsBooking[];
   invoices: KidsInvoice[];
   expenses: KidsExpense[];
-  // public
   // organisation portal
   addGroup: (orgId: string, g: { name: string; kind: GroupKind; lead: string; leadRole: string }) => string;
   addStaff: (groupId: string, s: GroupStaff) => void;
@@ -29,8 +25,6 @@ interface KidsValue {
   reply: (orgId: string, msgId: string, text: string) => void;
   signDoc: (orgId: string, docId: string) => void;
   // studio
-  setPhase: (orgId: string, phase: number) => void;
-  transition: (inquiryId: string, to: InquiryState, actor: string) => void;
   markPaid: (invoiceId: string) => void;
   reset: () => void;
 }
@@ -42,8 +36,6 @@ const nid = (p: string) => `${p}${Date.now().toString(36)}${(seq++).toString(36)
 
 export const KidsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [db, setDb] = useState<KidsDb>(seedKidsDb);
-  const [inquiries, setInquiries] = useState<KidsInquiry[]>(seedKidsInquiries);
-  const [bookings] = useState<KidsBooking[]>(seedKidsBookings);
   const [invoices, setInvoices] = useState<KidsInvoice[]>(seedKidsInvoices);
   const [expenses] = useState<KidsExpense[]>(seedKidsExpenses);
 
@@ -51,7 +43,7 @@ export const KidsProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setDb((d) => ({ ...d, groups: d.groups.map((g) => (g.id === groupId ? fn(g) : g)) })), []);
 
   const value = useMemo<KidsValue>(() => ({
-    db, inquiries, bookings, invoices, expenses,
+    db, invoices, expenses,
 
     addGroup: (orgId, g) => {
       const id = nid("g");
@@ -72,19 +64,10 @@ export const KidsProvider: React.FC<{ children: React.ReactNode }> = ({ children
     signDoc: (orgId, docId) =>
       setDb((d) => ({ ...d, docs: { ...d.docs, [orgId]: (d.docs[orgId] ?? []).map((x) => (x.id === docId && x.status === "To sign" ? { ...x, status: "Signed" } : x)) } })),
 
-    setPhase: (orgId, phase) =>
-      setDb((d) => (d.shoots[orgId] ? { ...d, shoots: { ...d.shoots, [orgId]: { ...d.shoots[orgId], phase } } } : d)),
-    // Only transitions the state machine allows are applied; each appends to the audit trail.
-    transition: (inquiryId, to, actor) => setInquiries((list) => list.map((q) => {
-      if (q.id !== inquiryId) return q;
-      const from = inqState(q);
-      if (!(INQ_FLOW[from] ?? []).includes(to)) return q;
-      return { ...q, status: to, audit: [...q.audit, { at: todayIso(), actor, from, to }] };
-    })),
     markPaid: (invoiceId) => setInvoices((list) => list.map((i) => (i.id === invoiceId ? { ...i, status: "Paid" } : i))),
 
-    reset: () => { setDb(seedKidsDb()); setInquiries(seedKidsInquiries()); setInvoices(seedKidsInvoices()); },
-  }), [db, inquiries, bookings, invoices, expenses, updGroup]);
+    reset: () => { setDb(seedKidsDb()); setInvoices(seedKidsInvoices()); },
+  }), [db, invoices, expenses, updGroup]);
 
   return <KidsCtx.Provider value={value}>{children}</KidsCtx.Provider>;
 };

@@ -17,13 +17,9 @@ import { useTokens } from "~/theme/useTokens";
 import { useResponsive } from "~/hooks/useResponsive";
 import { Eyebrow, Display, Body, Card, Badge, Button } from "~/components/ui";
 import { Organisations } from "~/components/kids/Organisations";
+import { KidsBookings, KidsDashboard, KidsInquiries, KidsTracker, newCount, useKidsEnquiries } from "~/components/kids/PhotoDays";
 import { useKids } from "~/state/kids";
-import { useStudio } from "~/state/studio";
-import { dayOf, monShort } from "~/data/seed";
-import {
-  KIDS_PHASES, INQ_LABELS, INQ_FLOW, INQ_MESSAGES, inqState, transitionLabel, orgStats,
-  aud, dateLong, type InquiryState,
-} from "~/data/kids";
+import { aud, dateLong } from "~/data/kids";
 
 type Seg = "dash" | "bookings" | "tracker" | "inquiries" | "orgs" | "finance";
 const SEGS: [Seg, string][] = [["dash", "Dashboard"], ["bookings", "Bookings"], ["tracker", "Shoot Tracker"], ["inquiries", "Inquiries"], ["orgs", "Organisations"], ["finance", "Finance"]];
@@ -33,31 +29,24 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 export default function AdminKids() {
   const { theme, space } = useTokens();
   const { fs, gutter, width } = useResponsive();
-  const params = useLocalSearchParams<{ seg?: string; inq?: string }>();
-  const { db, inquiries, bookings, invoices, expenses, setPhase, transition, markPaid } = useKids();
-  const { identity } = useStudio();
+  const params = useLocalSearchParams<{ seg?: string }>();
+  const { db, invoices, expenses, markPaid } = useKids();
 
   const [seg, setSeg] = React.useState<Seg>(isSeg(one(params.seg)) ? (one(params.seg) as Seg) : "dash");
-  const [inqId, setInqId] = React.useState<string | null>(one(params.inq) ?? null);
   const [finSeg, setFinSeg] = React.useState<"invoices" | "expenses">("invoices");
 
   // Deep links from the main dashboard, bookings, inquiries and tracker.
-  const pSeg = one(params.seg), pInq = one(params.inq);
+  const pSeg = one(params.seg);
   React.useEffect(() => { if (isSeg(pSeg)) setSeg(pSeg); }, [pSeg]);
-  React.useEffect(() => { if (pInq) setInqId(pInq); }, [pInq]);
 
-  const twoPane = width >= 900;
-  const kpiBasis = width >= 760 ? 150 : width >= 420 ? 150 : "100%";
+  const kpiBasis = width >= 420 ? 150 : "100%";
   const orgById = (id: string) => db.orgs.find((o) => o.id === id);
-  const tentative = inquiries.filter((q) => inqState(q) === "tentative_request");
-  const totals = db.orgs.reduce((a, o) => { const s = orgStats(db, o.id); return { reg: a.reg + s.registered, total: a.total + s.total }; }, { reg: 0, total: 0 });
-  const upcoming = [...bookings].sort((a, b) => a.iso.localeCompare(b.iso));
-  const selInq = inquiries.find((q) => q.id === inqId) ?? null;
-  const actor = identity.manager.name || "Studio";
+  // Read here for the count on the Inquiries tab; the tab itself shares the same query.
+  const enquiries = useKidsEnquiries();
+  const fresh = enquiries.isSuccess ? newCount(enquiries.data) : "0";
 
   const label9 = (color: string = theme.ink.tertiary) => ({ fontFamily: "Inter_600SemiBold", textTransform: "uppercase" as const, letterSpacing: 1.5, fontSize: 9, color });
   const italic = (size = 13) => ({ fontFamily: "CormorantGaramond_600SemiBold", fontStyle: "italic" as const, fontSize: size, color: theme.ink.tertiary });
-  const rowTitle = { fontFamily: "Inter_600SemiBold", fontSize: fs(13.5), color: theme.ink.primary };
 
   const Kpis = ({ items }: { items: { label: string; value: string; hint: string; accent?: boolean }[] }) => (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
@@ -86,7 +75,6 @@ export default function AdminKids() {
   );
 
   const statusTone = (s: string) => (s === "Confirmed" || s === "Paid" ? "success" : s === "Overdue" ? "warning" : "muted") as "success" | "warning" | "muted";
-  const inqTone = (s: InquiryState) => (s === "confirmed" ? "success" : s === "tentative_request" ? "gold" : s === "abandoned" ? "muted" : "warning") as "success" | "gold" | "muted" | "warning";
 
   return (
     <ScrollView contentContainerStyle={{ padding: gutter, gap: space.s5 }}>
@@ -97,179 +85,14 @@ export default function AdminKids() {
         </Text>
       </View>
 
-      <SegStrip items={SEGS.map(([k, l]) => [k, k === "inquiries" && tentative.length ? `${l} · ${tentative.length}` : l] as [Seg, string])} value={seg} onPick={setSeg} />
+      <SegStrip items={SEGS.map(([k, l]) => [k, k === "inquiries" && fresh !== "0" ? `${l} · ${fresh}` : l] as [Seg, string])} value={seg} onPick={setSeg} />
 
-      {seg !== "orgs" ? <Body muted size={12}>Sample data until this part of Illuminate Kids is connected. Organisations is live.</Body> : null}
+      {seg === "finance" ? <Body muted size={12}>Sample data until Kids finance is connected. These schools and amounts are made up.</Body> : null}
 
-      {seg === "dash" ? (
-        <>
-          <Kpis items={[
-            { label: "Kids bookings", value: String(bookings.length), hint: "organisations booked" },
-            { label: "Tentative requests", value: String(tentative.length), hint: "awaiting studio review", accent: true },
-            { label: "Children registered", value: String(totals.reg), hint: `of ${totals.total} on rosters` },
-            { label: "Organisations", value: String(db.orgs.length), hint: "linked by code" },
-          ]} />
-          <View style={{ flexDirection: twoPane ? "row" : "column", gap: space.s5, alignItems: "flex-start" }}>
-            <View style={{ flex: twoPane ? 1.4 : undefined, alignSelf: "stretch", minWidth: 0 }}>
-              <Eyebrow>Upcoming Kids shoots</Eyebrow>
-              <Card style={{ marginTop: 12, overflow: "hidden" }}>
-                {upcoming.map((b, i) => {
-                  const o = orgById(b.orgId); const sh = db.shoots[b.orgId]; const st = orgStats(db, b.orgId);
-                  return (
-                    <View key={b.id}
-                      style={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 14, minHeight: 56, borderTopWidth: i ? 1 : 0, borderTopColor: theme.border.subtle }}>
-                      <View style={{ width: 46, alignItems: "center", borderRightWidth: 1, borderRightColor: theme.border.subtle, paddingRight: 12 }}>
-                        <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: 22, lineHeight: 24, color: theme.brand.gold }}>{dayOf(b.iso)}</Text>
-                        <Text style={{ fontFamily: "Inter_500Medium", fontSize: 9, letterSpacing: 0.9, textTransform: "uppercase", color: theme.ink.tertiary }}>{monShort(b.iso)}</Text>
-                      </View>
-                      <View style={{ flex: 1, minWidth: 0 }}>
-                        <Text numberOfLines={1} style={rowTitle}>{o?.name}</Text>
-                        <Text numberOfLines={2} style={[italic(), { marginTop: 2 }]}>{sh?.label} · {st.registered} of {st.total} registered</Text>
-                      </View>
-                      <View style={{ alignItems: "flex-end", gap: 6 }}>
-                        <Badge label={b.status} tone={statusTone(b.status)} />
-                        <Text style={label9()}>{KIDS_PHASES[sh?.phase ?? 0]}</Text>
-                      </View>
-                    </View>
-                  );
-                })}
-              </Card>
-            </View>
-            <View style={{ flex: twoPane ? 1 : undefined, alignSelf: "stretch", minWidth: 0 }}>
-              <Eyebrow>Registration progress</Eyebrow>
-              <Card style={{ marginTop: 12, padding: 16, gap: 14 }}>
-                {db.orgs.map((o) => {
-                  const st = orgStats(db, o.id);
-                  return (
-                    <View key={o.id} style={{ gap: 6 }}>
-                      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: 10 }}>
-                        <Text style={{ fontFamily: "Inter_600SemiBold", fontSize: 13, color: theme.ink.primary }}>{o.name}</Text>
-                        <Text style={{ fontFamily: "Inter_400Regular", fontSize: 11, color: theme.ink.tertiary }}>{st.registered} of {st.total} registered</Text>
-                      </View>
-                      <View style={{ height: 4, borderRadius: 2, backgroundColor: theme.border.default, overflow: "hidden" }}>
-                        <View style={{ height: "100%", width: `${st.total ? Math.round((st.registered / st.total) * 100) : 0}%`, backgroundColor: theme.brand.gold }} />
-                      </View>
-                    </View>
-                  );
-                })}
-              </Card>
-            </View>
-          </View>
-        </>
-      ) : null}
-
-      {seg === "bookings" ? (
-        <View style={{ gap: 8 }}>
-          {upcoming.map((b) => {
-            const o = orgById(b.orgId); const sh = db.shoots[b.orgId]; const st = orgStats(db, b.orgId);
-            return (
-              <View key={b.id}>
-                <Card style={{ padding: 16, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
-                  <View style={{ flex: 1, minWidth: 200 }}>
-                    <Text style={rowTitle}>{o?.name}</Text>
-                    <Text style={[italic(13.5), { marginTop: 2 }]}>{sh?.label} · {dateLong(b.iso)} · {o?.type}</Text>
-                  </View>
-                  <View style={{ alignItems: "flex-end", gap: 6 }}>
-                    <Badge label={b.status} tone={statusTone(b.status)} />
-                    <Text style={{ fontFamily: "Inter_400Regular", fontSize: 11, color: theme.ink.tertiary }}>{b.children} children expected · {st.registered} of {st.total} registered</Text>
-                  </View>
-                </Card>
-              </View>
-            );
-          })}
-        </View>
-      ) : null}
-
-      {seg === "tracker" ? (
-        <View style={{ gap: 12 }}>
-          <Text style={[italic(fs(15)), { color: theme.ink.secondary }]}>Set each organisation's phase. Their dashboard reads the change on the next visit.</Text>
-          {db.orgs.map((o) => {
-            const sh = db.shoots[o.id];
-            if (!sh) return null;
-            return (
-              <Card key={o.id} style={{ padding: fs(18) }}>
-                <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 12, marginBottom: 14 }}>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={rowTitle}>{o.name}</Text>
-                    <Text style={[italic(), { marginTop: 2 }]}>{sh.label} · {sh.date}</Text>
-                  </View>
-                  <Text style={[label9(theme.brand.gold), { fontSize: 9.5, maxWidth: "40%", textAlign: "right" }]}>{KIDS_PHASES[sh.phase]}</Text>
-                </View>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 4, flexGrow: 1 }}>
-                  {KIDS_PHASES.map((p, i) => {
-                    const on = i === sh.phase, done = i < sh.phase;
-                    return (
-                      <Pressable key={p} onPress={() => setPhase(o.id, i)} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel={`${o.name}: set phase ${p}`}
-                        style={{ flexGrow: 1, flexBasis: 0, minWidth: 96, minHeight: 44, gap: 6, paddingVertical: 8, paddingHorizontal: 10, borderWidth: 1, borderRadius: 3, borderColor: on ? theme.border.gold : theme.border.subtle, backgroundColor: on ? theme.brand.goldMuted : theme.surface.raised }}>
-                        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: done || on ? theme.brand.gold : theme.border.default }} />
-                        <Text style={{ fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 0.9, fontSize: 9, lineHeight: 12, color: on ? theme.brand.gold : done ? theme.ink.secondary : theme.ink.tertiary }}>{p}</Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              </Card>
-            );
-          })}
-        </View>
-      ) : null}
-
-      {seg === "inquiries" ? (
-        <View style={{ flexDirection: twoPane ? "row" : "column", gap: space.s5, alignItems: "flex-start" }}>
-          <View style={{ flex: twoPane ? 1 : undefined, alignSelf: "stretch", gap: 8, minWidth: 0 }}>
-            {inquiries.map((q) => {
-              const st = inqState(q); const on = selInq?.id === q.id;
-              return (
-                <Pressable key={q.id} onPress={() => setInqId(q.id)} accessibilityRole="button" accessibilityState={{ selected: on }}>
-                  <Card gold={on} style={{ padding: 16, backgroundColor: on ? theme.brand.goldMuted : theme.surface.raised, flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 10 }}>
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={rowTitle}>{q.org}</Text>
-                      <Text style={[italic(), { marginTop: 2 }]}>{q.type} · {q.count || "—"} children · {dateLong(q.received)}</Text>
-                    </View>
-                    <Badge label={INQ_LABELS[st]} tone={inqTone(st)} />
-                  </Card>
-                </Pressable>
-              );
-            })}
-          </View>
-          {selInq ? (() => {
-            const st = inqState(selInq);
-            const next = INQ_FLOW[st] ?? [];
-            return (
-              <Card gold style={{ flex: twoPane ? 1 : undefined, alignSelf: "stretch", padding: fs(20), gap: 14 }}>
-                <Text style={label9()}>{selInq.type} · received {dateLong(selInq.received)}</Text>
-                <Display size={22} style={{ color: theme.brand.gold }}>{selInq.org}</Display>
-                <View style={{ gap: 6 }}>
-                  {([["Contact", selInq.name], ["Email", selInq.email], ["Children", selInq.count || "—"], ["Dates", selInq.dates || "—"], ["Source", selInq.source]] as const).map(([k, v]) => (
-                    <View key={k} style={{ flexDirection: "row", gap: 14 }}>
-                      <Text style={{ width: 70, fontFamily: "Inter_400Regular", fontSize: 13, color: theme.ink.tertiary }}>{k}</Text>
-                      <Text selectable style={{ flex: 1, fontFamily: "Inter_400Regular", fontSize: 13, color: theme.ink.primary }}>{v}</Text>
-                    </View>
-                  ))}
-                </View>
-                <View style={{ borderLeftWidth: 2, borderLeftColor: theme.border.gold, paddingLeft: 12 }}>
-                  <Text style={[italic(14), { color: theme.ink.secondary }]}>Organisation sees: “{INQ_MESSAGES[st]}”</Text>
-                </View>
-                {next.length ? (
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                    {next.map((to) => (
-                      <Button key={to} label={transitionLabel(st, to)} variant={to === "confirmed" || to === "awaiting_studio_confirmation" ? "primary" : "ghost"} onPress={() => transition(selInq.id, to, actor)} />
-                    ))}
-                  </View>
-                ) : null}
-                {selInq.audit.length ? (
-                  <View style={{ gap: 5, borderTopWidth: 1, borderTopColor: theme.border.subtle, paddingTop: 10 }}>
-                    <Text style={label9()}>Audit trail</Text>
-                    {selInq.audit.map((a, i) => (
-                      <Text key={i} style={{ fontFamily: "JetBrainsMono_400Regular", fontSize: 10.5, lineHeight: 16, color: theme.ink.tertiary }}>{a.at} · {a.actor} · {INQ_LABELS[a.from]} → {INQ_LABELS[a.to]}</Text>
-                    ))}
-                  </View>
-                ) : null}
-              </Card>
-            );
-          })() : null}
-        </View>
-      ) : null}
-
+      {seg === "dash" ? <KidsDashboard /> : null}
+      {seg === "bookings" ? <KidsBookings /> : null}
+      {seg === "tracker" ? <KidsTracker /> : null}
+      {seg === "inquiries" ? <KidsInquiries /> : null}
       {seg === "orgs" ? <Organisations /> : null}
 
       {seg === "finance" ? (() => {

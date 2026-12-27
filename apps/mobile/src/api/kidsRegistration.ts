@@ -38,12 +38,29 @@ export const submitRegistration = (api: ApiClient, body: RegistrationBody) =>
 const STAFF = "/api/studio/kids/organisations";
 
 export interface OrganisationDetails { name: string; type: string; contact_name: string; contact_role: string; }
+/** Where a photo day has got to. "Registrations open" is the organisation's own switch, not a stage. */
+export const PHOTO_DAY_STAGES = [["booked", "Booked"], ["shoot_day", "Shoot day"], ["editing", "Editing"], ["galleries_live", "Galleries live"]] as const;
+export type PhotoDayStage = (typeof PHOTO_DAY_STAGES)[number][0];
+export const PHOTO_DAY_STATUSES = ["Pencilled", "Confirmed"] as const;
+export interface PhotoDay {
+  label: string;
+  /** `YYYY-MM-DD`; shown by reformatting the string, never through `Date`. */
+  date: string;
+  status: (typeof PHOTO_DAY_STATUSES)[number];
+  stage: PhotoDayStage;
+  expected_children: number | null;
+}
 export interface Organisation extends OrganisationDetails {
   id: string; code: string; registration_open: boolean; groups: OrgGroup[]; revision: number; registered: number;
+  /** Children registered in each group, by group id; a group with none is left out. */
+  registered_by_group: Record<string, number>;
+  photo_day: PhotoDay | null;
 }
 export interface StaffRegistration extends RegistrationReceipt {
   guardian: { name: string; email: string; phone: string };
   second_guardian: { name: string; email: string } | null;
+  /** Every child of the linked family, this registration's included; empty unless siblings are linked. */
+  family: { uid: string; first: string; last: string }[];
   created_at: string;
 }
 export interface RegistrationPage { items: StaffRegistration[]; next_cursor: string | null; }
@@ -53,6 +70,9 @@ export const createOrganisation = (api: ApiClient, id: string, details: Organisa
   api.request<Organisation>("POST", STAFF, { id, ...details });
 export const setRegistrationOpen = (api: ApiClient, org: Organisation, open: boolean) =>
   api.request<Organisation>("PATCH", `${STAFF}/${org.id}`, { expected_revision: org.revision, registration_open: open });
+/** Books, changes or (with null) takes away the organisation's photo day. */
+export const savePhotoDay = (api: ApiClient, org: Organisation, photoDay: PhotoDay | null) =>
+  api.request<Organisation>("PUT", `${STAFF}/${org.id}/photo-day`, { expected_revision: org.revision, photo_day: photoDay });
 /** Adds the group, or replaces the one with this id. */
 export const saveGroup = (api: ApiClient, orgId: string, groupId: string, group: GroupDetails) =>
   api.request<Organisation>("PUT", `${STAFF}/${orgId}/groups/${groupId}`, group);

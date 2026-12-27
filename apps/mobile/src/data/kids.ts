@@ -8,8 +8,6 @@
  *  - Studio staff see a child's name and unique number only once a guardian has
  *    completed registration. Until then a roster entry is a count, not a name.
  *  - Sibling linking never crosses organisations.
- *  - Enquiries follow the studio's tentative-request state machine: nothing is
- *    booked or held until the studio confirms.
  */
 
 // ── Palette (Illuminate neutrals + two playful accents) ───────────────────
@@ -63,12 +61,6 @@ export interface KidsDb {
   docs: Record<string, OrgDoc[]>;
 }
 
-export interface KidsInquiry {
-  id: string; org: string; type: string; count: string; dates: string; name: string; email: string;
-  received: string; status: string; audit: AuditEntry[]; source: string;
-}
-
-export interface KidsBooking { id: string; orgId: string; iso: string; children: number; value: number; status: "Confirmed" | "Pencilled"; }
 export interface KidsInvoice { id: string; orgId: string; issued: string; due: string; amount: number; status: "Paid" | "Sent" | "Overdue"; }
 export interface KidsExpense { id: string; iso: string; supplier: string; desc: string; amount: number; }
 
@@ -95,13 +87,6 @@ export const REGISTRATION_STEPS = [
   { title: "Register each child", body: "Add your child or children, their room, class or team, and link siblings." },
   { title: "Choose your consent", body: "Pick exactly what you agree to for each child. Only consented children are photographed." },
 ];
-
-// ── Enquiry state machine (shared with the studio; see ./enquiry) ─────────
-export { INQ_LABELS, INQ_FLOW, INQ_MESSAGES, inqState } from "./enquiry";
-import { transitionLabel as sharedTransitionLabel, type InquiryState, type AuditEntry } from "./enquiry";
-export type { InquiryState, AuditEntry };
-/** Kids wording: the other party is an organisation and a confirmation is a photo day. */
-export const transitionLabel = (from: InquiryState, to: InquiryState) => sharedTransitionLabel(from, to, "organisation", "Confirm photo day");
 
 // ── Seeds ─────────────────────────────────────────────────────────────────
 const roster = (gid: string, names: string[], reg: Record<string, string> = {}): RosterEntry[] =>
@@ -148,17 +133,6 @@ export function seedKidsDb(): KidsDb {
   };
 }
 
-export const seedKidsInquiries = (): KidsInquiry[] => [
-  { id: "ki1", org: "St Brigid's Catholic Primary", type: "Primary school", count: "320", dates: "Term 1, March 2027", name: "Louise Farrell", email: "office@stbrigids.example.edu.au", received: "2026-11-09", status: "tentative_request", audit: [], source: "Illuminate Kids · enquiry form" },
-  { id: "ki2", org: "Fitzroy Dance Academy", type: "Dance / performing arts", count: "85", dates: "Early December, before the concert", name: "Marco Bellini", email: "marco@fitzroydance.example.com", received: "2026-11-06", status: "tentative_request", audit: [], source: "Illuminate Kids · Luma chat" },
-  { id: "ki3", org: "Brunswick Kinder", type: "Kinder / kindergarten", count: "44", dates: "February 2027", name: "Jo Tran", email: "jo@brunswickkinder.example.org.au", received: "2026-10-28", status: "awaiting_studio_confirmation", audit: [{ at: "2026-10-30", actor: "Victoria Caine", from: "tentative_request", to: "awaiting_studio_confirmation" }], source: "Illuminate Kids · enquiry form" },
-];
-
-export const seedKidsBookings = (): KidsBooking[] => [
-  { id: "kb1", orgId: "o3", iso: "2026-11-26", children: 42, value: 2400, status: "Confirmed" },
-  { id: "kb2", orgId: "o1", iso: "2026-12-03", children: 410, value: 9800, status: "Confirmed" },
-  { id: "kb3", orgId: "o2", iso: "2027-02-13", children: 96, value: 3100, status: "Pencilled" },
-];
 export const seedKidsInvoices = (): KidsInvoice[] => [
   { id: "KI-1004", orgId: "o3", issued: "2026-10-28", due: "2026-11-27", amount: 1200, status: "Paid" },
   { id: "KI-1005", orgId: "o1", issued: "2026-11-04", due: "2026-12-04", amount: 4900, status: "Sent" },
@@ -207,4 +181,3 @@ export const KIDS_LUMA_OPENER = "I'm Luma, the Illuminate Kids assistant. Ask me
 // ── Formatting ────────────────────────────────────────────────────────────
 export const aud = (n: number) => "$" + Math.round(n).toLocaleString("en-AU");
 export const dateLong = (iso: string) => new Date(iso).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" });
-export const todayIso = () => new Date().toISOString().slice(0, 10);

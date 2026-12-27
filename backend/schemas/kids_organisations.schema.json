@@ -111,6 +111,13 @@
           "long"
         ],
         "minimum": 0
+      },
+      "photo_day": {
+        "bsonType": [
+          "object",
+          "null"
+        ],
+        "description": "The studio's booking for this organisation: label, date, status, stage and expected_children."
       }
     },
     "required": [

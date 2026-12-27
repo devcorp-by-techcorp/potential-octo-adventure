@@ -3,18 +3,20 @@
  * registrations, share its linking code, and read who registered and exactly what they agreed to.
  */
 import React from "react";
-import { View, Text, TextInput, Pressable, ActivityIndicator } from "react-native";
+import { View, Text, Pressable, ActivityIndicator } from "react-native";
 import { useTokens } from "~/theme/useTokens";
 import { useResponsive } from "~/hooks/useResponsive";
 import { useSession } from "~/state/session";
 import { Eyebrow, Display, Body, Card, Badge, Button } from "~/components/ui";
 import { Alert } from "~/components/BookingDetail";
 import { LoadFailed } from "~/components/LoadFailed";
+import { Choice, Field, FormButtons, Label } from "~/components/kids/form";
+import { PhotoDayCard } from "~/components/kids/PhotoDays";
 import { keys } from "~/query/keys";
 import { useStudioMutation, useStudioQuery } from "~/query/QueryProvider";
 import { newRequestId } from "~/api/publicEnquiry";
 import { calendarLabel, melbourneDate } from "~/data/dates";
-import { ENQUIRY_TYPES, GROUP_KINDS, STAFF_ROLES, consentSummary, fullName, type GroupKind } from "~/data/kids";
+import { ENQUIRY_TYPES, GROUP_KINDS, STAFF_ROLES, TIERS, consentSummary, fullName, type GroupKind } from "~/data/kids";
 import {
   createOrganisation, kidsErrorMessage, listOrganisations, listRegistrations, removeGroup, saveGroup, setRegistrationOpen,
   type OrgGroup, type Organisation, type StaffRegistration,
@@ -106,6 +108,9 @@ function OrganisationDetail({ org }: { org: Organisation }) {
         {failure ? <Alert text={kidsErrorMessage(failure, SAVE_FAILED)} /> : null}
       </Card>
 
+      <Eyebrow>Photo day</Eyebrow>
+      <PhotoDayCard org={org} />
+
       <Eyebrow>Classes, groups and teams</Eyebrow>
       {org.groups.map((g) => editing === g.id ? (
         <GroupForm key={g.id} orgId={org.id} group={g} onDone={() => setEditing(null)} />
@@ -116,6 +121,7 @@ function OrganisationDetail({ org }: { org: Organisation }) {
             <Badge label={g.kind} />
           </View>
           <Body muted size={12}>{[g.lead, g.lead_role].filter(Boolean).join(" · ")}</Body>
+          <Body size={12.5}>{`${org.registered_by_group[g.id] ?? 0} registered`}</Body>
           <View style={{ flexDirection: "row", gap: 8 }}>
             <Button label="Edit" variant="ghost" accessibilityLabel={`Edit ${g.name}`} onPress={() => setEditing(g.id)} />
             <Button label="Remove" variant="ghost" accessibilityLabel={`Remove ${g.name}`} busy={remove.isPending && remove.variables === g.id}
@@ -153,40 +159,74 @@ function RegistrationsPage({ org, after, last, onMore }: { org: Organisation; af
   const { items, next_cursor } = q.data;
   return (
     <>
-      {!items.length && !after ? <Body muted size={13}>No one has registered yet.</Body> : null}
-      {items.map((r) => <RegistrationCard key={r.id} registration={r} groups={org.groups} />)}
+      {after ? null : (
+        <Body muted size={13}>
+          {items.length ? "Each card is one family's form: the children and what was agreed for each, then the parent or guardian who filled it in." : "No one has registered yet."}
+        </Body>
+      )}
+      {items.map((r) => <RegistrationCard key={r.id} registration={r} org={org} />)}
       {last && next_cursor ? <Button label="More registrations" variant="ghost" onPress={() => onMore(next_cursor)} /> : null}
     </>
   );
 }
 
-function RegistrationCard({ registration: r, groups }: { registration: StaffRegistration; groups: OrgGroup[] }) {
+/** One family's form: each child with what was agreed for them, then who registered them. */
+function RegistrationCard({ registration: r, org }: { registration: StaffRegistration; org: Organisation }) {
   const { theme } = useTokens();
   const second = r.second_guardian;
   return (
-    <Card style={{ padding: 16, gap: 8 }}>
-      <View>
-        <Text style={{ fontFamily: "Inter_600SemiBold", fontSize: 13.5, color: theme.ink.primary }}>{r.guardian.name}</Text>
-        <Text selectable style={{ fontFamily: "Inter_400Regular", fontSize: 12, lineHeight: 18, color: theme.ink.tertiary }}>
-          {[r.guardian.email, r.guardian.phone, calendarLabel(melbourneDate(r.created_at))].filter(Boolean).join(" · ")}
-        </Text>
-        {second ? <Body muted size={12}>Second guardian: {[second.name, second.email].filter(Boolean).join(" · ")}</Body> : null}
-      </View>
+    <Card style={{ padding: 16, gap: 14 }}>
+      <Label>{`Registered ${calendarLabel(melbourneDate(r.created_at))}`}</Label>
       {r.children.map((c) => {
-        const consent = consentSummary(c.consent, r.siblings_linked);
+        const group = org.groups.find((g) => g.id === c.group_id);
+        const siblings = r.family.filter((f) => f.uid !== c.uid);
         return (
-          <View key={c.uid} style={{ gap: 3, paddingTop: 8, borderTopWidth: 1, borderTopColor: theme.border.subtle }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-              <Text style={{ flex: 1, minWidth: 0, fontFamily: "Inter_600SemiBold", fontSize: 13, color: theme.ink.primary }}>{fullName(c)}</Text>
-              <Text selectable style={{ fontFamily: "JetBrainsMono_400Regular", fontSize: 11.5, color: theme.brand.gold }}>{c.uid}</Text>
+          <View key={c.uid} style={{ gap: 8, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: theme.border.subtle }}>
+            <Label>Child</Label>
+            <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: 21, color: theme.ink.primary }}>{fullName(c)}</Text>
+            <Detail label="Child's number" value={c.uid} mono />
+            <Detail label="School or club" value={org.name} />
+            <Detail label={group?.kind ?? "Class"} value={group?.name ?? ""} />
+            <Detail label={group?.lead_role || "Teacher or leader"} value={group?.lead ?? ""} />
+            <Detail label="Year level or age" value={c.year} />
+            {siblings.map((f, i) => <Detail key={f.uid} label={i ? "" : "Linked siblings"} value={`${fullName(f)} (${f.uid})`} />)}
+            <View style={{ gap: 6, marginTop: 6 }}>
+              <Label>{`Photo consent for ${c.first}`}</Label>
+              {consentSummary(c.consent, r.siblings_linked).excluded ? <Body size={13} style={{ color: theme.status.warning }}>Excluded from all photos</Body> : null}
+              {/* Sibling photos are only offered to linked siblings. */}
+              {TIERS.filter((t) => t.k !== "sibling" || r.siblings_linked).map((t) => <ConsentLine key={t.k} label={t.label} agreed={c.consent[t.k]} />)}
             </View>
-            <Body muted size={12}>{[groups.find((g) => g.id === c.group_id)?.name, c.year].filter(Boolean).join(" · ")}</Body>
-            <Body size={12.5}>{consent.text}</Body>
           </View>
         );
       })}
-      {r.siblings_linked ? <Body muted size={12}>Linked as siblings</Body> : null}
+      <View style={{ gap: 8 }}>
+        <Label>Registered by (parent or guardian)</Label>
+        <Detail label="Name" value={r.guardian.name} />
+        <Detail label="Email" value={r.guardian.email} />
+        <Detail label="Phone" value={r.guardian.phone} />
+        {second ? <Detail label="Second guardian" value={[second.name, second.email].filter(Boolean).join(", ")} /> : null}
+      </View>
     </Card>
+  );
+}
+
+function Detail({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+  const { theme } = useTokens();
+  return (
+    <View style={{ flexDirection: "row", gap: 12 }}>
+      <Text style={{ width: 118, fontFamily: "Inter_400Regular", fontSize: 13, lineHeight: 19, color: theme.ink.tertiary }}>{label}</Text>
+      <Text selectable style={{ flex: 1, minWidth: 0, fontFamily: mono ? "JetBrainsMono_400Regular" : "Inter_500Medium", fontSize: 13, lineHeight: 19, color: mono ? theme.brand.gold : theme.ink.primary }}>{value || "Not given"}</Text>
+    </View>
+  );
+}
+
+function ConsentLine({ label, agreed }: { label: string; agreed: boolean }) {
+  const { theme } = useTokens();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+      <Text style={{ flex: 1, minWidth: 0, fontFamily: "Inter_400Regular", fontSize: 13, lineHeight: 19, color: agreed ? theme.ink.primary : theme.ink.tertiary }}>{label}</Text>
+      <Badge label={agreed ? "Agreed" : "Not agreed"} tone={agreed ? "success" : "muted"} />
+    </View>
   );
 }
 
@@ -234,50 +274,5 @@ function GroupForm({ orgId, group, onDone }: { orgId: string; group?: OrgGroup; 
       {missing ? <Alert text="Add a name and a teacher, coach or leader." /> : save.isError ? <Alert text={kidsErrorMessage(save.error, SAVE_FAILED)} /> : null}
       <FormButtons label="Save group" busy={save.isPending} onSave={submit} onCancel={onDone} />
     </Card>
-  );
-}
-
-function FormButtons({ label, busy, onSave, onCancel }: { label: string; busy: boolean; onSave: () => void; onCancel: () => void }) {
-  return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      <Button label={label} busy={busy} onPress={onSave} />
-      <Button label="Cancel" variant="ghost" disabled={busy} onPress={onCancel} />
-    </View>
-  );
-}
-
-function Label({ children }: { children: React.ReactNode }) {
-  const { theme } = useTokens();
-  return <Text style={{ fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 1.6, fontSize: 9.5, color: theme.ink.tertiary }}>{children}</Text>;
-}
-
-function Field({ label, value, onChange }: { label: string; value: string; onChange: (text: string) => void }) {
-  const { theme, radius } = useTokens();
-  return (
-    <View style={{ gap: 6 }}>
-      <Label>{label}</Label>
-      <TextInput value={value} onChangeText={onChange} accessibilityLabel={label} maxLength={120}
-        style={{ minHeight: 46, paddingHorizontal: 14, borderWidth: 1, borderColor: theme.border.default, borderRadius: radius.xs, backgroundColor: theme.surface.raised, color: theme.ink.primary, fontSize: 15 }} />
-    </View>
-  );
-}
-
-function Choice<T extends string>({ label, options, value, onChange }: { label: string; options: readonly T[]; value: T; onChange: (value: T) => void }) {
-  const { theme, radius } = useTokens();
-  return (
-    <View style={{ gap: 8 }}>
-      <Label>{label}</Label>
-      <View accessibilityRole="radiogroup" accessibilityLabel={label} style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        {options.map((o) => {
-          const on = o === value;
-          return (
-            <Pressable key={o} onPress={() => onChange(o)} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} accessibilityLabel={o}
-              style={{ minHeight: 44, minWidth: 44, paddingHorizontal: 14, justifyContent: "center", borderWidth: 1, borderRadius: radius.xs, borderColor: on ? theme.border.gold : theme.border.default, backgroundColor: on ? theme.brand.goldMuted : "transparent" }}>
-              <Text style={{ fontFamily: "Inter_500Medium", fontSize: 12.5, color: on ? theme.brand.gold : theme.ink.secondary }}>{o}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-    </View>
   );
 }
