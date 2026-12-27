@@ -9,6 +9,7 @@ import { useRouter } from "expo-router";
 import { useTokens } from "~/theme/useTokens";
 import { useResponsive } from "~/hooks/useResponsive";
 import { useSession } from "~/state/session";
+import { ApiError } from "~/api/client";
 import { Eyebrow, Display, Body, Card, Badge, Button } from "~/components/ui";
 import { Alert } from "~/components/BookingDetail";
 import { LoadFailed } from "~/components/LoadFailed";
@@ -213,14 +214,20 @@ export function PhotoDayCard({ org }: { org: Organisation }) {
 
 function PhotoDayForm({ org, onDone }: { org: Organisation; onDone: () => void }) {
   const { api } = useSession();
-  const day = org.photo_day;
+  // The version these fields came from. `org` refreshes while the form is open, so saving with its
+  // revision could silently replace a change someone else made.
+  const [base, setBase] = React.useState(org);
+  const day = base.photo_day;
   const [v, setV] = React.useState({
     label: day?.label ?? "Photo day", date: day ? typedDate(day.date) : "", status: day?.status ?? PHOTO_DAY_STATUSES[0],
     expected: day?.expected_children ? String(day.expected_children) : "",
   });
   const [problem, setProblem] = React.useState("");
-  const save = useStudioMutation((next: PhotoDay | null) => savePhotoDay(api, org, next), changed, { refreshOnError: changed });
-  const submit = () => {
+  const save = useStudioMutation(({ over, next }: { over: Organisation; next: PhotoDay | null }) => savePhotoDay(api, over, next), changed, { refreshOnError: changed });
+  // Refused because the organisation changed, and its latest version has arrived to compare with.
+  const conflict = save.error instanceof ApiError && save.error.kind === "conflict" && org.revision !== base.revision;
+  const saved = org.photo_day;
+  const submit = (over: Organisation) => {
     const date = parseTypedDate(v.date);
     const expected = v.expected.trim() ? Number(v.expected) : null;
     const wrong = !v.label.trim() ? "Add a name for the photo day."
@@ -228,7 +235,8 @@ function PhotoDayForm({ org, onDone }: { org: Organisation; onDone: () => void }
       : expected !== null && !(Number.isInteger(expected) && expected >= 1 && expected <= 10000) ? "Enter the number of children as a whole number." : "";
     setProblem(wrong);
     if (wrong || !date) return;
-    save.mutate({ label: v.label.trim(), date, status: v.status, stage: day?.stage ?? "booked", expected_children: expected }, { onSuccess: onDone });
+    setBase(over);
+    save.mutate({ over, next: { label: v.label.trim(), date, status: v.status, stage: over.photo_day?.stage ?? "booked", expected_children: expected } }, { onSuccess: onDone });
   };
   return (
     <Card gold style={{ padding: 18, gap: 14 }}>
@@ -236,11 +244,19 @@ function PhotoDayForm({ org, onDone }: { org: Organisation; onDone: () => void }
       <Field label="Date" value={v.date} placeholder="Day/month/year" numeric onChange={(date) => setV((s) => ({ ...s, date }))} />
       <Choice label="Status" options={PHOTO_DAY_STATUSES} value={v.status} onChange={(status) => setV((s) => ({ ...s, status }))} />
       <Field label="Children expected (optional)" value={v.expected} numeric onChange={(expected) => setV((s) => ({ ...s, expected }))} />
-      {problem ? <Alert text={problem} /> : save.isError ? <Alert text={kidsErrorMessage(save.error, SAVE_FAILED)} /> : null}
-      <FormButtons label="Save photo day" busy={save.isPending} onSave={submit} onCancel={onDone} />
-      {day ? (
+      {problem ? <Alert text={problem} /> : save.isError && !conflict ? <Alert text={kidsErrorMessage(save.error, SAVE_FAILED)} /> : null}
+      {conflict ? (
+        <>
+          <Alert text={`${org.name} was changed while you were editing. ${saved ? `The saved photo day is now ${saved.label}, ${calendarLabel(saved.date)}, ${saved.status}${saved.expected_children ? `, ${saved.expected_children} children expected` : ""}.` : "It has no photo day saved now."}`} />
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            <Button label="Keep what is saved" onPress={onDone} />
+            <Button label="Save mine instead" variant="ghost" onPress={() => submit(org)} />
+          </View>
+        </>
+      ) : <FormButtons label="Save photo day" busy={save.isPending} onSave={() => submit(base)} onCancel={onDone} />}
+      {day && !conflict ? (
         <View style={{ alignItems: "flex-start" }}>
-          <Button label="Remove photo day" variant="ghost" disabled={save.isPending} onPress={() => { setProblem(""); save.mutate(null, { onSuccess: onDone }); }} />
+          <Button label="Remove photo day" variant="ghost" disabled={save.isPending} onPress={() => { setProblem(""); save.mutate({ over: base, next: null }, { onSuccess: onDone }); }} />
         </View>
       ) : null}
     </Card>
