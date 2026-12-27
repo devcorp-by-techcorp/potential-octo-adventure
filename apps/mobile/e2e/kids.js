@@ -184,7 +184,13 @@ const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' :
         await shotOf(staff, 'staff' + path.replace(/\W+/g, '-'));
       }
       await staffGo('/illuminate-kids?seg=bookings'); await staff.getByRole('button', { name: `Change photo day for ${school}` }).click();
-      await staff.getByRole('button', { name: 'Remove photo day' }).click(); await staff.getByRole('button', { name: `Add photo day for ${school}` }).waitFor();
+      // someone else changes it first: the refused removal shows their change, and confirming it still removes
+      const third = watch(await staff.context().newPage()); third.setDefaultTimeout(8000); third.on('pageerror', (e) => errs.push('third ' + String(e).slice(0, 200)));
+      await third.goto(base + '/illuminate-kids?seg=bookings'); await quiet(third);
+      await change(third).click(); await expectedBox(third).fill('57'); await saveDay(third); await change(third).waitFor(); await quiet(third); await third.close();
+      await staff.getByRole('button', { name: 'Remove photo day' }).click(); await staff.getByRole('button', { name: 'Remove it anyway' }).waitFor(); await quiet(staff);
+      ok(T('a refused removal shows what was saved and never offers to save the old edit'), /The saved photo day is now Photo day, .*57 children expected/.test(await staffText()) && (await staff.getByRole('button', { name: 'Save mine instead' }).count()) === 0, (await staffText()).slice(0, 900));
+      await staff.getByRole('button', { name: 'Remove it anyway' }).click(); await staff.getByRole('button', { name: `Add photo day for ${school}` }).waitFor();
       ok(T('a photo day can be removed'), true);
       await staff.context().close();
       // 4 org portal
