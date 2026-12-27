@@ -159,6 +159,21 @@ const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' :
       await staff.getByLabel('Date', { exact: true }).fill('14/6/2098'); await staff.getByRole('radio', { name: 'Confirmed' }).click(); await staff.getByLabel('Children expected (optional)').fill('40');
       await staff.getByRole('button', { name: 'Save photo day' }).click(); await staff.getByRole('button', { name: `Change photo day for ${school}` }).waitFor(); await quiet(staff);
       ok(T('the photo day is booked'), /14 Jun 2098 · 2 of 40 registered/.test(await staffText())); await shotOf(staff, 'admin-kids-bookings');
+      // two people edit the same photo day: the second save never replaces the first unseen
+      const other = watch(await staff.context().newPage()); other.setDefaultTimeout(8000); other.on('pageerror', (e) => errs.push('other ' + String(e).slice(0, 200)));
+      const expectedBox = (page) => page.getByLabel('Children expected (optional)'), saveDay = (page) => page.getByRole('button', { name: 'Save photo day' }).click(), change = (page) => page.getByRole('button', { name: `Change photo day for ${school}` });
+      const theirs = async (count) => { await change(other).click(); await expectedBox(other).fill(count); await saveDay(other); await change(other).waitFor(); await quiet(other); };
+      await other.goto(base + '/illuminate-kids?seg=bookings'); await quiet(other);
+      await change(staff).click(); await expectedBox(staff).fill('60'); await theirs('55');
+      await staff.evaluate(() => { const now = Date.now; Date.now = () => now() + 3600000; window.dispatchEvent(new Event('visibilitychange')); }); await quiet(staff); // the list refreshes behind the open form
+      await saveDay(staff); await staff.getByRole('button', { name: 'Save mine instead' }).waitFor(); await quiet(staff);
+      ok(T('a second editor sees what was saved, and nothing is replaced'), /The saved photo day is now Photo day, 14 Jun 2098, Confirmed, 55 children expected/.test(await staffText()) && (await expectedBox(staff).inputValue()) === '60', (await staffText()).slice(0, 900));
+      await staff.getByRole('button', { name: 'Keep what is saved' }).click(); await quiet(staff);
+      ok(T('keeping the saved photo day drops the edit'), /2 of 55 registered/.test(await staffText()));
+      await change(staff).click(); await expectedBox(staff).fill('60'); await theirs('56'); await saveDay(staff);
+      await staff.getByRole('button', { name: 'Save mine instead' }).click(); await change(staff).waitFor(); await quiet(staff);
+      ok(T('choosing to replace it saves the edit'), /2 of 60 registered/.test(await staffText()));
+      await change(staff).click(); await expectedBox(staff).fill('40'); await saveDay(staff); await change(staff).waitFor(); await quiet(staff); await other.close();
       await staff.getByRole('tab', { name: 'Shoot Tracker' }).first().click(); await quiet(staff);
       await staff.getByRole('button', { name: `${school}: set stage Shoot day` }).click(); await quiet(staff);
       await staff.reload(); await quiet(staff); await staffGo('/illuminate-kids?seg=tracker');
