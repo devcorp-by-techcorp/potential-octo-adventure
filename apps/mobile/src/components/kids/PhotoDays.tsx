@@ -226,7 +226,13 @@ function PhotoDayForm({ org, onDone }: { org: Organisation; onDone: () => void }
   const save = useStudioMutation(({ over, next }: { over: Organisation; next: PhotoDay | null }) => savePhotoDay(api, over, next), changed, { refreshOnError: changed });
   // Refused because the organisation changed, and its latest version has arrived to compare with.
   const conflict = save.error instanceof ApiError && save.error.kind === "conflict" && org.revision !== base.revision;
+  const removing = save.variables?.next === null;
   const saved = org.photo_day;
+  const remove = (over: Organisation) => {
+    setProblem("");
+    setBase(over);
+    save.mutate({ over, next: null }, { onSuccess: onDone });
+  };
   const submit = (over: Organisation) => {
     const date = parseTypedDate(v.date);
     const expected = v.expected.trim() ? Number(v.expected) : null;
@@ -250,13 +256,14 @@ function PhotoDayForm({ org, onDone }: { org: Organisation; onDone: () => void }
           <Alert text={`${org.name} was changed while you were editing. ${saved ? `The saved photo day is now ${saved.label}, ${calendarLabel(saved.date)}, ${saved.status}${saved.expected_children ? `, ${saved.expected_children} children expected` : ""}.` : "It has no photo day saved now."}`} />
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             <Button label="Keep what is saved" onPress={onDone} />
-            <Button label="Save mine instead" variant="ghost" onPress={() => submit(org)} />
+            {!removing ? <Button label="Save mine instead" variant="ghost" onPress={() => submit(org)} />
+              : saved ? <Button label="Remove it anyway" variant="ghost" onPress={() => remove(org)} /> : null}
           </View>
         </>
       ) : <FormButtons label="Save photo day" busy={save.isPending} onSave={() => submit(base)} onCancel={onDone} />}
       {day && !conflict ? (
         <View style={{ alignItems: "flex-start" }}>
-          <Button label="Remove photo day" variant="ghost" disabled={save.isPending} onPress={() => { setProblem(""); save.mutate({ over: base, next: null }, { onSuccess: onDone }); }} />
+          <Button label="Remove photo day" variant="ghost" disabled={save.isPending} onPress={() => remove(base)} />
         </View>
       ) : null}
     </Card>
