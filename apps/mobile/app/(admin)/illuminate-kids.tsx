@@ -40,10 +40,11 @@ export default function AdminKids() {
   const [finSeg, setFinSeg] = React.useState<"invoices" | "expenses">("invoices");
 
   const [orgId, setOrgId] = React.useState<string | null>(null);
+  const [groupId, setGroupId] = React.useState<string | null>(null);
   const [record, setRecord] = React.useState<OpenRecord | null>(null);
   const scroller = React.useRef<ScrollView>(null);
   // Opening something from further down a page starts at its top.
-  const go = (next: Seg, org: string | null = null) => { setSeg(next); setOrgId(org); scroller.current?.scrollTo({ y: 0, animated: false }); };
+  const go = (next: Seg, org: string | null = null, group: string | null = null) => { setSeg(next); setOrgId(org); setGroupId(group); scroller.current?.scrollTo({ y: 0, animated: false }); };
   const openOrg = (id: string) => go("orgs", id);
 
   // Deep links from the main dashboard, bookings, inquiries and tracker.
@@ -106,7 +107,7 @@ export default function AdminKids() {
       {seg === "bookings" ? <KidsBookings onOpen={openOrg} /> : null}
       {seg === "tracker" ? <KidsTracker onOpen={openOrg} /> : null}
       {seg === "inquiries" ? <KidsInquiries /> : null}
-      {seg === "orgs" ? <Organisations selected={orgId} onSelect={(id) => go("orgs", id)} /> : null}
+      {seg === "orgs" ? <Organisations selected={orgId} group={groupId} onSelect={(id, group) => go("orgs", id, group)} /> : null}
 
       {seg === "finance" ? (() => {
         const invoiced = invoices.reduce((n, i) => n + i.amount, 0);

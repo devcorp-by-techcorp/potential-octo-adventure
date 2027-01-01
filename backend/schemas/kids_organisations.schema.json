@@ -54,6 +54,20 @@
             },
             "lead_role": {
               "bsonType": "string"
+            },
+            "expected": {
+              "bsonType": [
+                "int",
+                "null"
+              ],
+              "description": "Children expected in this group."
+            },
+            "photo_slot": {
+              "bsonType": [
+                "object",
+                "null"
+              ],
+              "description": "When it is photographed on the photo day: time (HH:MM, Melbourne) and minutes."
             }
           },
           "required": [

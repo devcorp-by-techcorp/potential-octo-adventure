@@ -82,12 +82,15 @@ const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' :
       await staff.getByRole('button', { name: 'Save school or club' }).click(); await staff.getByText(/Registrations are closed/).waitFor(); await quiet(staff);
       const schoolCode = ((await staffText()).match(/ILK-[2-9A-Z]{6}/) || [])[0];
       ok(T('a new school is closed, and cannot open without a class'), !!schoolCode && await staff.getByRole('button', { name: 'Open registrations' }).isDisabled(), (await staffText()).slice(0, 400));
-      for (const [group, lead] of [['Prep A', 'Ms Hannah Lee'], ['3B', 'Mr James Carter']]) {
+      const tile = (name) => staff.getByRole('button', { name: new RegExp(`^Open ${name}, M`) }), backToSchool = async () => { await staff.getByRole('button', { name: `Back to ${school}` }).click(); await quiet(staff); };
+      for (const [group, lead, expected] of [['Prep A', 'Ms Hannah Lee', ''], ['3B', 'Mr James Carter', '24']]) {
         await staff.getByRole('button', { name: 'Add a class, group or team' }).click();
-        await staff.getByLabel('Class, group or team name').fill(group); await staff.getByLabel('Teacher, coach or leader').fill(lead);
-        await staff.getByRole('button', { name: 'Save group' }).click(); await staff.getByRole('button', { name: `Edit ${group}` }).waitFor(); await quiet(staff);
+        await staff.getByLabel('Class, group or team name').fill(group); await staff.getByLabel('Teacher, coach or leader').fill(lead); await staff.getByLabel('Number of children expected (optional)').fill(expected);
+        await staff.getByRole('button', { name: 'Save group' }).click(); await tile(group).waitFor(); await quiet(staff);
       }
-      ok(T('nobody has registered yet'), /No one has registered yet/.test(await staffText()));
+      ok(T('the school shows its totals and a tile for each class'), /CLASSES\s+2\s+REGISTERED\s+0/i.test(await staffText()) && /3B\s+Mr James Carter\s+0\/24/.test(await staffText()), (await staffText()).slice(0, 900));
+      await tile('3B').click(); await quiet(staff);
+      ok(T('nobody has registered yet'), /No one has registered yet/.test(await staffText())); await backToSchool();
 
       await nav('/kids/register');
       ok(T('no demo codes are shown'), !/Demo codes|ILK-\d{4}\b/.test(await text()));
@@ -138,11 +141,16 @@ const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' :
       await staff.reload(); await quiet(staff);
       await staff.getByRole('button', { name: school, exact: true }).click(); await quiet(staff);
       t = await staffText();
-      ok(T('staff see who registered and what they agreed to'), t.includes(uid1) && /sam@example\.com/.test(t) && /2 registered/.test(t) && /Individual portrait\s+AGREED/i.test(t) && /Excluded from all photos/.test(t), t.slice(0, 900));
+      ok(T('the school counts everyone, and names no child until a class is opened'), /REGISTERED\s+2/i.test(t) && /1\/24/.test(t) && !/Thompson/.test(t), t.slice(0, 900)); await shotOf(staff, 'admin-kids-classes');
+      await tile('Prep A').click(); await quiet(staff); t = await staffText();
+      ok(T('a class lists only its own children'), /Mia Thompson/.test(t) && !t.includes(`Photo consent for Oliver`) && !/PHOTO CONSENT FOR OLIVER/i.test(t) && /Excluded from all photos/.test(t), t.slice(0, 900)); await backToSchool();
+      await tile('3B').click(); await quiet(staff); t = await staffText();
+      ok(T('staff see who registered and what they agreed to'), t.includes(uid1) && /sam@example\.com/.test(t) && /1\/24/.test(t) && /Individual portrait\s+AGREED/i.test(t) && !/PHOTO CONSENT FOR MIA/i.test(t), t.slice(0, 900));
       const card = (t.match(/CHILD\s+Oliver Thompson[\s\S]*/i) || [''])[0];
       ok(T('a registration names every detail and links the child to school, class, teacher and sibling'), [/Child's number\s+IK-\d{6}/, /School or club\s+QA Primary/, /Class\s+3B/, /Teacher\s+Mr James Carter/, /Year level or age\s+Year 3/, /Linked siblings\s+Mia Thompson \(IK-\d{6}\)/, /Photo consent for Oliver/i, /Illuminate marketing\s+NOT AGREED/i, /Registered by \(parent or guardian\)\s+Name\s+Sam Thompson/i, /Phone\s+Not given/].every((r) => r.test(card)), card.slice(0, 900));
       await shotOf(staff, 'admin-kids-registrations');
       await staff.getByRole('button', { name: 'Remove 3B' }).click(); await staff.getByText(/Children are registered in this group/).waitFor();
+      ok(T('a class page does not overflow'), (await staff.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0); await backToSchool();
       await staff.getByRole('button', { name: 'Close registrations' }).click(); await staff.getByText(/Registrations are closed/).waitFor(); await quiet(staff);
       ok(T('staff organisations no overflow'), (await staff.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
       await pg.getByRole('button', { name: 'Enter another linking code' }).click(); await enterCode(schoolCode);
@@ -182,10 +190,33 @@ const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' :
       const openSchool = async (from, name) => {
         await staff.getByRole('tab', { name: from }).first().click(); await quiet(staff);
         await staff.getByRole('button', { name }).first().click(); await quiet(staff); t = await staffText();
-        ok(T(`a school opens from ${from}`), (await staff.getByRole('tab', { name: 'Organisations' }).getAttribute('aria-selected')) === 'true' && t.includes(schoolCode) && /Mia Thompson/.test(t), t.slice(0, 500));
+        ok(T(`a school opens from ${from}`), (await staff.getByRole('tab', { name: 'Organisations' }).getAttribute('aria-selected')) === 'true' && t.includes(schoolCode) && /Prep A/.test(t), t.slice(0, 500));
       };
       await openSchool('Dashboard', new RegExp(`^Open ${school}, photo day`)); await openSchool('Dashboard', new RegExp(`^Open ${school}, Registrations`));
-      await openSchool('Shoot Tracker', `Open ${school}`); await openSchool('Bookings', `Open ${school}`); await shotOf(staff, 'admin-kids-school-open');
+      await openSchool('Shoot Tracker', `Open ${school}`); await openSchool('Bookings', `Open ${school}`);
+      // the running order for the photo day
+      const setTime = async (name, time, minutes, verb = 'Set') => {
+        await tile(name).click(); await quiet(staff); await staff.getByRole('button', { name: `${verb} photo time for ${name}` }).click();
+        if (time !== null) { await staff.getByLabel('Start time').fill(time); await staff.getByLabel('Minutes needed').fill(minutes); }
+        const offered = await staff.getByLabel('Start time').inputValue();
+        await staff.getByRole('button', { name: 'Save time' }).click(); await staff.getByRole('button', { name: `Change photo time for ${name}` }).waitFor(); await quiet(staff); await backToSchool(); return offered;
+      };
+      await tile('3B').click(); await quiet(staff); await staff.getByRole('button', { name: 'Set photo time for 3B' }).click(); await staff.getByLabel('Start time').fill('25:00'); await staff.getByRole('button', { name: 'Save time' }).click();
+      ok(T('a photo time must be a real time'), /Enter the start time/.test(await staffText())); await staff.getByRole('button', { name: 'Cancel' }).click(); await backToSchool();
+      await setTime('3B', '9.30am', '20'); ok(T('the next class is offered the time after'), (await setTime('Prep A', null)) === '9:50 am');
+      t = await staffText(); ok(T('the running order is in time order'), /9:30 am\s+20 min\s+3B\s+Mr James Carter · 1\/24\s+9:50 am\s+20 min\s+Prep A/.test(t) && !/Overlaps|No time yet/.test(t), t.slice(0, 1200));
+      await shotOf(staff, 'admin-kids-school-open');
+      await setTime('Prep A', '9:40', '20', 'Change'); ok(T('overlapping times are pointed out'), /Overlaps with 3B/.test(await staffText()));
+      // someone else moves it while the form is open
+      await tile('Prep A').click(); await quiet(staff); await staff.getByRole('button', { name: 'Change photo time for Prep A' }).click();
+      const fourth = watch(await staff.context().newPage()); fourth.setDefaultTimeout(8000); await fourth.goto(base + '/illuminate-kids?seg=orgs'); await quiet(fourth);
+      if (sn === 'phone') await fourth.getByRole('button', { name: school, exact: true }).click(); else await fourth.getByRole('button', { name: school, exact: true }).first().click();
+      await fourth.getByRole('button', { name: /^Open Prep A, M/ }).click(); await quiet(fourth); await fourth.getByRole('button', { name: 'Change photo time for Prep A' }).click();
+      await fourth.getByLabel('Start time').fill('11:00'); await fourth.getByRole('button', { name: 'Save time' }).click(); await fourth.getByRole('button', { name: 'Change photo time for Prep A' }).waitFor(); await quiet(fourth); await fourth.close();
+      await staff.getByLabel('Start time').fill('1:15'); await staff.getByRole('button', { name: 'Save time' }).click(); await staff.getByText(/The saved time is now 11:00 am to 11:20 am/).waitFor(); await quiet(staff);
+      ok(T('a time changed by someone else is shown before it is replaced'), /Someone else changed this photo time/.test(await staffText()) && (await staff.getByLabel('Start time').inputValue()) === '1:15');
+      await staff.getByRole('button', { name: 'Save time' }).click(); await staff.getByText('1:15 pm to 1:35 pm').waitFor(); await quiet(staff); ok(T('saving again replaces it'), true);
+      await shotOf(staff, 'admin-kids-class-open'); await backToSchool();
       if (sn === 'phone') {
         await staff.getByRole('button', { name: 'All schools and clubs' }).click(); await quiet(staff);
         ok(T('a phone shows the list, then one school'), !(await staffText()).includes(schoolCode) && (await staff.getByRole('button', { name: school, exact: true }).count()) === 1);

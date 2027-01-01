@@ -21,15 +21,25 @@ import { calendarLabel, melbourneDate, melbourneToday, parseTypedDate, typedDate
 import { enquiriesLoadMessage, listKidsEnquiries, statusLabel, type EnquirySummary } from "~/api/studio/enquiries";
 import {
   PHOTO_DAY_STAGES, PHOTO_DAY_STATUSES, kidsErrorMessage, listOrganisations, savePhotoDay,
-  type Organisation, type PhotoDay,
+  type OrgGroup, type Organisation, type PhotoDay,
 } from "~/api/kidsRegistration";
 
 const SAVE_FAILED = "This could not be saved. Please try again.";
 const changed = () => ({ kind: "kidsOrganisation" }) as const;
 export const stageLabel = (day: PhotoDay) => PHOTO_DAY_STAGES.find(([k]) => k === day.stage)?.[1] ?? "";
 export const registrationsLabel = (o: Organisation) => (o.registration_open ? "Registrations open" : "Registrations closed");
-export const registeredLabel = (o: Organisation) =>
-  o.photo_day?.expected_children ? `${o.registered} of ${o.photo_day.expected_children} registered` : `${o.registered} registered`;
+/** How many children are expected: every group's number added up, or the photo day's while a group has none. */
+export const expectedChildren = (o: Organisation) =>
+  o.groups.length && o.groups.every((g) => g.expected) ? o.groups.reduce((n, g) => n + (g.expected ?? 0), 0) : o.photo_day?.expected_children ?? null;
+export const registeredLabel = (o: Organisation) => {
+  const expected = expectedChildren(o);
+  return expected ? `${o.registered} of ${expected} registered` : `${o.registered} registered`;
+};
+/** `"20/24"`, or `"20 registered"` while no number is expected. */
+export const groupCount = (o: Organisation, g: OrgGroup) => {
+  const n = o.registered_by_group[g.id] ?? 0;
+  return g.expected ? `${n}/${g.expected}` : `${n} registered`;
+};
 
 // ── What every Kids list reads ────────────────────────────────────────────
 export function useOrganisations() {
@@ -153,7 +163,7 @@ function UpcomingRow({ org, day, first, onOpen }: { org: Organisation; day: Phot
 function Progress({ org, onOpen }: { org: Organisation; onOpen: OpenOrganisation }) {
   const { theme } = useTokens();
   const styles = useStyles();
-  const expected = org.photo_day?.expected_children;
+  const expected = expectedChildren(org);
   return (
     <Pressable onPress={() => onOpen(org.id)} accessibilityRole="button" accessibilityLabel={`Open ${org.name}, ${registrationsLabel(org)}, ${registeredLabel(org)}`}>
     <Card style={{ padding: 16, gap: 8 }}>
@@ -167,7 +177,7 @@ function Progress({ org, onOpen }: { org: Organisation; onOpen: OpenOrganisation
       {org.groups.map((g) => (
         <View key={g.id} style={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}>
           <Text style={[styles.small, { flex: 1, minWidth: 0, color: theme.ink.secondary }]}>{`${g.name} · ${g.lead}`}</Text>
-          <Text style={styles.small}>{`${org.registered_by_group[g.id] ?? 0} registered`}</Text>
+          <Text style={styles.small}>{groupCount(org, g)}</Text>
         </View>
       ))}
     </Card>
