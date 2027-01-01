@@ -178,6 +178,24 @@ const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' :
       await staff.getByRole('button', { name: `${school}: set stage Shoot day` }).click(); await quiet(staff);
       await staff.reload(); await quiet(staff); await staffGo('/illuminate-kids?seg=tracker');
       ok(T('the stage is saved'), (await staff.getByRole('button', { name: `${school}: set stage Shoot day` }).getAttribute('aria-selected')) === 'true'); await shotOf(staff, 'admin-kids-tracker');
+      // every school tile opens that school, and the numbers open the tab they count
+      const openSchool = async (from, name) => {
+        await staff.getByRole('tab', { name: from }).first().click(); await quiet(staff);
+        await staff.getByRole('button', { name }).first().click(); await quiet(staff); t = await staffText();
+        ok(T(`a school opens from ${from}`), (await staff.getByRole('tab', { name: 'Organisations' }).getAttribute('aria-selected')) === 'true' && t.includes(schoolCode) && /Mia Thompson/.test(t), t.slice(0, 500));
+      };
+      await openSchool('Dashboard', new RegExp(`^Open ${school}, photo day`)); await openSchool('Dashboard', new RegExp(`^Open ${school}, Registrations`));
+      await openSchool('Shoot Tracker', `Open ${school}`); await openSchool('Bookings', `Open ${school}`); await shotOf(staff, 'admin-kids-school-open');
+      if (sn === 'phone') {
+        await staff.getByRole('button', { name: 'All schools and clubs' }).click(); await quiet(staff);
+        ok(T('a phone shows the list, then one school'), !(await staffText()).includes(schoolCode) && (await staff.getByRole('button', { name: school, exact: true }).count()) === 1);
+        await staff.getByRole('button', { name: school, exact: true }).click(); await quiet(staff); ok(T('tapping a school in the list opens it'), (await staffText()).includes(schoolCode));
+      }
+      for (const [tile, tab] of [['Upcoming photo days', /^Bookings/], ['New inquiries', /^Inquiries/], ['Children registered', /^Organisations/], ['Organisations', /^Organisations/]]) {
+        await staff.getByRole('tab', { name: 'Dashboard' }).first().click(); await quiet(staff); await staff.getByRole('button', { name: new RegExp(`^${tile}: `) }).click(); await quiet(staff);
+        // The menu has a Bookings tab too, so look only among the tabs beside Shoot Tracker's own.
+        ok(T(`the ${tile} tile opens its tab`), await staff.getByRole('tab', { name: 'Finance', exact: true }).last().evaluate((el, re) => [...el.parentElement.children].some((x) => x.getAttribute('aria-selected') === 'true' && new RegExp(re, 'i').test(x.textContent)), tab.source));
+      }
       for (const [path, expected] of [['/illuminate-kids?seg=dash', '2 of 40 registered'], ['/bookings', '14 Jun 2098 · Confirmed'], ['/tracker', '14 Jun 2098 · Shoot day']]) {
         await staffGo(path); t = await staffText();
         ok(T(`${path} lists the real school, and no made-up one`), t.includes(school) && t.includes(expected) && !/Northcote|Merri Creek|Little Wattle|Sample data/.test(t), t.slice(-500)); ok(T(`${path} no overflow`), (await staffWide()) <= 0);
@@ -238,8 +256,21 @@ const res = []; const ok = (name, cond, extra='') => res.push(`${cond ? 'PASS' :
       await pg.getByRole('button', { name: /Mark paid/i }).first().click(); await quiet(pg);
       ok(T('mark paid updates received'), /\$6,100/.test(await text()));
       await shot('admin-kids-finance');
+      // sample tiles open their record, and say they are samples
+      const sheet = async (button, wanted, n) => {
+        await pg.getByRole('button', { name: button }).first().click(); await pg.getByRole('button', { name: 'Close', exact: true }).waitFor(); await quiet(pg);
+        t = await text(); ok(T(`${n} opens`), wanted.test(t), t.slice(-700)); ok(T(`${n} no overflow`), (await ov()) <= 0); await shot('open-' + n.replace(/\W+/g, '-'));
+        await pg.getByRole('button', { name: 'Close', exact: true }).click(); await pg.getByRole('button', { name: 'Close', exact: true }).waitFor({ state: 'detached' }); await quiet(pg);
+      };
+      await sheet(/^Received: /, /RECEIVED[\s\S]*\$6,100[\s\S]*made up[\s\S]*KI-1004/i, 'kids received');
+      await sheet(/^Open invoice KI-1006/, /INVOICE KI-1006[\s\S]*\$900/i, 'kids invoice');
+      await pg.getByRole('tab', { name: 'Expenses' }).click(); await sheet(/^Open expense, Momento Pro/, /EXPENSE[\s\S]*Class photo prints/i, 'kids expense');
       await nav('/finance'); t = await text();
       ok(T('studio Finance shows no Kids data'), !/KI-100\d|Northcote|Little Wattle|Merri Creek/.test(t));
+      await sheet(/^Outstanding: /, /OUTSTANDING[\s\S]*made up/i, 'studio outstanding'); await sheet(/^Open invoice /, /INVOICE [\s\S]*ISSUED[\s\S]*TOTAL/i, 'studio invoice');
+      await nav('/documents');
+      await sheet(/^Open template 05/, /TEMPLATE 05[\s\S]*WHAT IT COVERS[\s\S]*outline only/i, 'template'); await sheet(/^Open template 01/, /TEMPLATE 01[\s\S]*wording for this document has not been added/i, 'template without an outline');
+      await pg.getByText('Filed', { exact: true }).first().click(); await sheet(/^Open Atelier Photography Agreement/, /FILED DOCUMENT[\s\S]*made up[\s\S]*awaiting signature/i, 'filed document');
       await nav('/kids/org'); await pg.getByRole('button', { name: 'Shoot tracker' }).click(); await quiet(pg);
       ok(T('org tracker shows the current phase'), (await pg.getByLabel('Registrations open, current phase').count()) === 1);
       await shot('org-tracker');

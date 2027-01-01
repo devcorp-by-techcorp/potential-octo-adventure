@@ -11,6 +11,7 @@ import { useResponsive } from "~/hooks/useResponsive";
 import { useSession } from "~/state/session";
 import { ApiError } from "~/api/client";
 import { Eyebrow, Display, Body, Card, Badge, Button } from "~/components/ui";
+import { Icon } from "~/components/Icon";
 import { Alert } from "~/components/BookingDetail";
 import { LoadFailed } from "~/components/LoadFailed";
 import { Choice, Field, FormButtons } from "~/components/kids/form";
@@ -75,8 +76,11 @@ const useStyles = () => {
   };
 };
 
+/** Opens one school or club under Organisations. */
+type OpenOrganisation = (id: string) => void;
+
 // ── Dashboard ─────────────────────────────────────────────────────────────
-export function KidsDashboard() {
+export function KidsDashboard({ onTab, onOpen }: { onTab: (tab: "bookings" | "inquiries" | "orgs") => void; onOpen: OpenOrganisation }) {
   const { theme, space } = useTokens();
   const { fs, width } = useResponsive();
   const styles = useStyles();
@@ -85,21 +89,23 @@ export function KidsDashboard() {
   const items = organisations.isSuccess ? organisations.data.items : null;
   const upcoming = items ? upcomingPhotoDays(items) : [];
   const twoPane = width >= 900;
-  const kpis = [
-    { label: "Upcoming photo days", value: items ? String(upcoming.length) : "—", hint: "booked with a date" },
-    { label: "New inquiries", value: enquiries.isSuccess ? newCount(enquiries.data) : "—", hint: "awaiting studio review", accent: true },
-    { label: "Children registered", value: items ? String(items.reduce((n, o) => n + o.registered, 0)) : "—", hint: "across every school and club" },
-    { label: "Organisations", value: items ? String(items.length) : "—", hint: items ? `${items.filter((o) => o.registration_open).length} open for registration` : "linked by code" },
+  const kpis: { label: string; value: string; hint: string; accent?: boolean; tab: "bookings" | "inquiries" | "orgs" }[] = [
+    { label: "Upcoming photo days", value: items ? String(upcoming.length) : "—", hint: "booked with a date", tab: "bookings" },
+    { label: "New inquiries", value: enquiries.isSuccess ? newCount(enquiries.data) : "—", hint: "awaiting studio review", accent: true, tab: "inquiries" },
+    { label: "Children registered", value: items ? String(items.reduce((n, o) => n + o.registered, 0)) : "—", hint: "across every school and club", tab: "orgs" },
+    { label: "Organisations", value: items ? String(items.length) : "—", hint: items ? `${items.filter((o) => o.registration_open).length} open for registration` : "linked by code", tab: "orgs" },
   ];
   return (
     <>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
         {kpis.map((k) => (
-          <Card key={k.label} gold={k.accent} style={{ flexGrow: 1, flexBasis: width >= 420 ? 150 : "100%", padding: fs(18) }}>
+          <Pressable key={k.label} onPress={() => onTab(k.tab)} accessibilityRole="button" accessibilityLabel={`${k.label}: ${k.value}, ${k.hint}`} style={{ flexGrow: 1, flexBasis: width >= 420 ? 150 : "100%" }}>
+          <Card gold={k.accent} style={{ flexGrow: 1, padding: fs(18) }}>
             <Text style={{ fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 1.5, fontSize: 9, color: k.accent ? theme.brand.gold : theme.ink.tertiary }}>{k.label}</Text>
             <Display size={38} style={{ marginTop: 10, color: k.accent ? theme.brand.gold : theme.ink.primary }}>{k.value}</Display>
             <Text style={[styles.italic, { marginTop: 4 }]}>{k.hint}</Text>
           </Card>
+          </Pressable>
         ))}
       </View>
       {enquiries.isError ? <LoadFailed text={enquiriesLoadMessage(enquiries.error)} busy={enquiries.isFetching} onRetry={() => { enquiries.refetch(); }} /> : null}
@@ -110,13 +116,13 @@ export function KidsDashboard() {
               <Eyebrow>Upcoming photo days</Eyebrow>
               {upcoming.length ? (
                 <Card style={{ overflow: "hidden" }}>
-                  {upcoming.map(({ org, day }, i) => <UpcomingRow key={org.id} org={org} day={day} first={i === 0} />)}
+                  {upcoming.map(({ org, day }, i) => <UpcomingRow key={org.id} org={org} day={day} first={i === 0} onOpen={onOpen} />)}
                 </Card>
               ) : <Body muted size={13}>No photo days booked yet. Add one under Bookings.</Body>}
             </View>
             <View style={{ flex: twoPane ? 1 : undefined, alignSelf: "stretch", minWidth: 0, gap: 12 }}>
               <Eyebrow>Registration progress</Eyebrow>
-              {all.map((o) => <Progress key={o.id} org={o} />)}
+              {all.map((o) => <Progress key={o.id} org={o} onOpen={onOpen} />)}
             </View>
           </View>
         )}
@@ -125,12 +131,12 @@ export function KidsDashboard() {
   );
 }
 
-function UpcomingRow({ org, day, first }: { org: Organisation; day: PhotoDay; first: boolean }) {
+function UpcomingRow({ org, day, first, onOpen }: { org: Organisation; day: PhotoDay; first: boolean; onOpen: OpenOrganisation }) {
   const { theme } = useTokens();
   const styles = useStyles();
   const [date, month] = calendarLabel(day.date).split(" ");
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 14, minHeight: 56, borderTopWidth: first ? 0 : 1, borderTopColor: theme.border.subtle }}>
+    <Pressable onPress={() => onOpen(org.id)} accessibilityRole="button" accessibilityLabel={`Open ${org.name}, photo day ${calendarLabel(day.date)}`} style={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 14, minHeight: 56, borderTopWidth: first ? 0 : 1, borderTopColor: theme.border.subtle }}>
       <View style={{ width: 46, alignItems: "center", borderRightWidth: 1, borderRightColor: theme.border.subtle, paddingRight: 12 }}>
         <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: 22, lineHeight: 24, color: theme.brand.gold }}>{date}</Text>
         <Text style={{ fontFamily: "Inter_500Medium", fontSize: 9, letterSpacing: 0.9, textTransform: "uppercase", color: theme.ink.tertiary }}>{month}</Text>
@@ -140,17 +146,18 @@ function UpcomingRow({ org, day, first }: { org: Organisation; day: PhotoDay; fi
         <Text style={[styles.italic, { marginTop: 2 }]}>{`${day.label} · ${registeredLabel(org)}`}</Text>
       </View>
       <Badge label={day.status} tone={day.status === "Confirmed" ? "success" : "muted"} />
-    </View>
+    </Pressable>
   );
 }
 
-function Progress({ org }: { org: Organisation }) {
+function Progress({ org, onOpen }: { org: Organisation; onOpen: OpenOrganisation }) {
   const { theme } = useTokens();
   const styles = useStyles();
   const expected = org.photo_day?.expected_children;
   return (
+    <Pressable onPress={() => onOpen(org.id)} accessibilityRole="button" accessibilityLabel={`Open ${org.name}, ${registrationsLabel(org)}, ${registeredLabel(org)}`}>
     <Card style={{ padding: 16, gap: 8 }}>
-      <Text style={styles.title}>{org.name}</Text>
+      <TitleRow org={org} />
       <Text style={styles.small}>{`${registrationsLabel(org)} · ${registeredLabel(org)}`}</Text>
       {expected ? (
         <View style={{ height: 4, borderRadius: 2, backgroundColor: theme.border.default, overflow: "hidden" }}>
@@ -164,12 +171,24 @@ function Progress({ org }: { org: Organisation }) {
         </View>
       ))}
     </Card>
+    </Pressable>
+  );
+}
+
+/** A school's name with the mark that says it opens. */
+function TitleRow({ org }: { org: Organisation }) {
+  const { theme } = useTokens();
+  const styles = useStyles();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+      <Text style={[styles.title, { flex: 1, minWidth: 0 }]}>{org.name}</Text>
+      <Icon name="chevronR" size={16} color={theme.ink.tertiary} />
+    </View>
   );
 }
 
 // ── Bookings ──────────────────────────────────────────────────────────────
-export function KidsBookings() {
-  const styles = useStyles();
+export function KidsBookings({ onOpen }: { onOpen: OpenOrganisation }) {
   const organisations = useOrganisations();
   return (
     <OrganisationsState list={organisations}>
@@ -178,7 +197,7 @@ export function KidsBookings() {
           <Body muted size={13}>One photo day for each school or club.</Body>
           {byPhotoDay(items).map((o) => (
             <View key={o.id} style={{ gap: 8 }}>
-              <Text style={styles.title}>{o.name}</Text>
+              <Pressable onPress={() => onOpen(o.id)} accessibilityRole="button" accessibilityLabel={`Open ${o.name}`} style={{ minHeight: 44, justifyContent: "center" }}><TitleRow org={o} /></Pressable>
               <PhotoDayCard org={o} />
             </View>
           ))}
@@ -271,21 +290,21 @@ function PhotoDayForm({ org, onDone }: { org: Organisation; onDone: () => void }
 }
 
 // ── Shoot tracker ─────────────────────────────────────────────────────────
-export function KidsTracker() {
+export function KidsTracker({ onOpen }: { onOpen: OpenOrganisation }) {
   const organisations = useOrganisations();
   return (
     <OrganisationsState list={organisations}>
       {(items) => (
         <View style={{ gap: 12 }}>
-          <Body muted size={13}>Tap a stage to move a photo day along.</Body>
-          {byPhotoDay(items).map((o) => <TrackerCard key={o.id} org={o} />)}
+          <Body muted size={13}>Tap a school to open it, or a stage to move its photo day along.</Body>
+          {byPhotoDay(items).map((o) => <TrackerCard key={o.id} org={o} onOpen={onOpen} />)}
         </View>
       )}
     </OrganisationsState>
   );
 }
 
-function TrackerCard({ org }: { org: Organisation }) {
+function TrackerCard({ org, onOpen }: { org: Organisation; onOpen: OpenOrganisation }) {
   const { theme } = useTokens();
   const { fs } = useResponsive();
   const styles = useStyles();
@@ -295,13 +314,11 @@ function TrackerCard({ org }: { org: Organisation }) {
   const at = PHOTO_DAY_STAGES.findIndex(([k]) => k === day?.stage);
   return (
     <Card style={{ padding: fs(18), gap: 12 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: 10 }}>
-        <View style={{ flexGrow: 1, flexBasis: 180, minWidth: 0 }}>
-          <Text style={styles.title}>{org.name}</Text>
-          <Text style={[styles.italic, { marginTop: 2 }]}>{day ? `${day.label} · ${calendarLabel(day.date)} · ${day.status}` : "No photo day booked yet. Add one under Bookings."}</Text>
-        </View>
+      <Pressable onPress={() => onOpen(org.id)} accessibilityRole="button" accessibilityLabel={`Open ${org.name}`} style={{ minHeight: 44, gap: 4 }}>
+        <TitleRow org={org} />
+        <Text style={styles.italic}>{day ? `${day.label} · ${calendarLabel(day.date)} · ${day.status}` : "No photo day booked yet. Open the school to add one."}</Text>
         <Text style={styles.small}>{`${registrationsLabel(org)} · ${registeredLabel(org)}`}</Text>
-      </View>
+      </Pressable>
       {day ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
           {PHOTO_DAY_STAGES.map(([stage, label], i) => {

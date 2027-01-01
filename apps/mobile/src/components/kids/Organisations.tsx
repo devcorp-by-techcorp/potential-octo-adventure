@@ -11,7 +11,7 @@ import { Eyebrow, Display, Body, Card, Badge, Button } from "~/components/ui";
 import { Alert } from "~/components/BookingDetail";
 import { LoadFailed } from "~/components/LoadFailed";
 import { Choice, Field, FormButtons, Label } from "~/components/kids/form";
-import { PhotoDayCard } from "~/components/kids/PhotoDays";
+import { PhotoDayCard, registeredLabel } from "~/components/kids/PhotoDays";
 import { keys } from "~/query/keys";
 import { useStudioMutation, useStudioQuery } from "~/query/QueryProvider";
 import { newRequestId } from "~/api/publicEnquiry";
@@ -26,36 +26,40 @@ const LOAD_FAILED = "This could not be loaded. Please try again.";
 const SAVE_FAILED = "This could not be saved. Please try again.";
 const changed = () => ({ kind: "kidsOrganisation" }) as const;
 
-export function Organisations() {
+/** On a phone it shows the list, then one school at a time; wider screens show both side by side. */
+export function Organisations({ selected, onSelect }: { selected: string | null; onSelect: (id: string | null) => void }) {
   const { space } = useTokens();
   const { width } = useResponsive();
   const { api } = useSession();
   const list = useStudioQuery(keys.kidsOrganisations(), () => listOrganisations(api));
-  const [selected, setSelected] = React.useState<string | null>(null);
   const [adding, setAdding] = React.useState(false);
   const twoPane = width >= 900;
 
   if (list.isPending) return <ActivityIndicator accessibilityLabel="Loading organisations" />;
   if (list.isError) return <LoadFailed text={kidsErrorMessage(list.error, LOAD_FAILED)} busy={list.isFetching} onRetry={() => list.refetch()} />;
   const items = list.data.items;
-  const org = items.find((o) => o.id === selected) ?? items[0];
+  const org = items.find((o) => o.id === selected) ?? (twoPane ? items[0] : undefined);
+  const alone = !twoPane && !!org;
 
   return (
     <View style={{ gap: space.s4 }}>
-      {adding
-        ? <NewOrganisation onCancel={() => setAdding(false)} onSaved={(o) => { setAdding(false); setSelected(o.id); }} />
+      {alone ? <View style={{ alignItems: "flex-start" }}><Button label="All schools and clubs" icon="arrowL" variant="ghost" onPress={() => onSelect(null)} /></View> : adding
+        ? <NewOrganisation onCancel={() => setAdding(false)} onSaved={(o) => { setAdding(false); onSelect(o.id); }} />
         : <Button label="Add a school or club" onPress={() => setAdding(true)} />}
       {!items.length && !adding ? <Body muted>No schools, centres or clubs yet.</Body> : null}
-      {org ? (
+      {items.length && !alone ? (
         <View style={{ flexDirection: twoPane ? "row" : "column", gap: space.s5, alignItems: "flex-start" }}>
           <View style={{ flex: twoPane ? 1 : undefined, alignSelf: "stretch", gap: 8, minWidth: 0 }}>
-            {items.map((o) => <OrganisationRow key={o.id} org={o} on={o.id === org.id} onPress={() => setSelected(o.id)} />)}
+            {items.map((o) => <OrganisationRow key={o.id} org={o} on={o.id === org?.id} onPress={() => onSelect(o.id)} />)}
           </View>
-          <View style={{ flex: twoPane ? 1.4 : undefined, alignSelf: "stretch", minWidth: 0 }}>
-            <OrganisationDetail key={org.id} org={org} />
-          </View>
+          {org ? (
+            <View style={{ flex: 1.4, alignSelf: "stretch", minWidth: 0 }}>
+              <OrganisationDetail key={org.id} org={org} />
+            </View>
+          ) : null}
         </View>
       ) : null}
+      {alone ? <OrganisationDetail key={org.id} org={org} /> : null}
     </View>
   );
 }
@@ -134,6 +138,7 @@ function OrganisationDetail({ org }: { org: Organisation }) {
         : <Button label="Add a class, group or team" variant="ghost" onPress={() => setEditing("new")} />}
 
       <Eyebrow>Registrations</Eyebrow>
+      <Body size={13}>{`${registeredLabel(org)} in total`}</Body>
       <Registrations org={org} />
     </View>
   );
