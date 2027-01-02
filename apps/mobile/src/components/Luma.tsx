@@ -23,7 +23,7 @@ import { useIdentityRoot } from "~/query/QueryProvider";
 const STUDIO_EMAIL = "enquiries@illuminatestudios.com.au";
 const PUBLIC_OPENER = "I’m Luma, the studio’s booking assistant. I can help you explore collections and prepare an enquiry. What are you planning?";
 const CLIENT_OPENER = "I’m Luma, the studio’s assistant. I can help you prepare for a session or plan a new enquiry. What can I help with?";
-const LumaContext = createContext<{ open: () => void }>({ open: () => {} });
+const LumaContext = createContext<{ open: () => void; isOpen: boolean }>({ open: () => {}, isOpen: false });
 export const useLuma = () => useContext(LumaContext);
 
 export const LumaProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -36,7 +36,7 @@ export const LumaProvider: React.FC<{ children: React.ReactNode }> = ({ children
   if (drawer.who !== who) setDrawer({ who, visible: false });
   const visible = drawer.who === who && drawer.visible;
   const setVisible = useCallback((next: boolean) => setDrawer((d) => ({ ...d, visible: next })), []);
-  const value = useMemo(() => ({ open: () => setVisible(true) }), [setVisible]);
+  const value = useMemo(() => ({ open: () => setVisible(true), isOpen: visible }), [setVisible, visible]);
   return (
     <LumaContext.Provider value={value}>
       {children}
