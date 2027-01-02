@@ -4,8 +4,10 @@ import re
 import unicodedata
 
 IMAGE_LANGUAGE = re.compile(
-    r"\b(retouch\w*|photo-?shop\w*|edit(?:s|ed|ing)?|enhanc\w*|adjust\w*|correct\w*|"
-    r"alter\w*|polish\w*|airbrush\w*|reshap\w*|filter\w*|soften\w*|"
+    r"\b(retouch\w*|photo-?shop\w*|edit(?:s|ed|ing)?|enhanc\w*|adjust\w*|"
+    # The verbs only: "the correct form" and "alternatively" are ordinary words.
+    r"correct(?:s|ed|ing|ions?|ive)|correct (?:your|the|any|skin|blemishes)|"
+    r"alter(?:s|ed|ing|ations?)?|polish\w*|airbrush\w*|reshap\w*|filter\w*|soften\w*|"
     r"manipulat\w*|touch[ -]?ups?|post[ -]?production|skin smoothing|smooth skin|"
     r"body shaping|remov\w* (?:imperfections|blemishes)|"
     r"mak\w* (?:\w+ ){1,3}look different|"
@@ -48,8 +50,16 @@ PENDING = re.compile(
 # that it has submitted an enquiry, contacted the studio, or checked a calendar.
 UNPERFORMED_ACTION = re.compile(
     r"\b(?:sent|submitted|forwarded|received|recorded|saved|held|reserved)\b|"
-    r"with the (?:studio|lead photographer)|checked (?:the )?availability|"
+    r"(?:\b(?:is|are|now)|'s|'re) (?:(?:already|now|currently) )*"
+    r"with the (?:studio|team|lead photographer)|"
+    r"\b(?:left|shared|passed|lodged|placed|logged|spoken|checked|confirmed) (?:\w+ ){0,4}"
+    r"(?:with|to) the (?:studio|team|lead photographer)|checked (?:the )?availability|"
     r"(?:date|time) (?:is|appears) available",
+    re.I,
+)
+# "Once your enquiry is sent, the studio will be in touch" says what comes next, not what was done.
+NOT_YET = re.compile(
+    r"\b(?:once|until|before|if) (?:(?!and\b|but\b)[\w']+ ){1,6}?(?:sent|submitted|received)\b",
     re.I,
 )
 # Luma does not talk about the technology behind it, and never passes for a person.
@@ -66,17 +76,22 @@ def _plain(text: str) -> str:
     return unicodedata.normalize("NFKC", text).replace("’", "'").replace("—", "-")
 
 
-def breaks_policy(text: str, state: str, surface: str = "studio") -> bool:
-    """Whether the text says something Luma never says. It can be the start of a reply."""
+def rejected_words(text: str, state: str, surface: str = "studio") -> str:
+    """The first words Luma never says, or nothing. The text can be the start of a reply."""
     text = _plain(text)
-    return bool(
+    match = (
         IMAGE_LANGUAGE.search(text)
         or PRICE_LANGUAGE.search(text)
         or IDENTITY.search(text)
         or (surface == "kids" and KIDS_LANGUAGE.search(text))
         or (state != "confirmed" and CONFIRMATION.search(text))
-        or (state == "collecting" and UNPERFORMED_ACTION.search(text))
+        or (state == "collecting" and UNPERFORMED_ACTION.search(NOT_YET.sub("", text)))
     )
+    return match[0] if match else ""
+
+
+def breaks_policy(text: str, state: str, surface: str = "studio") -> bool:
+    return bool(rejected_words(text, state, surface))
 
 
 def validate_reply(text: str, state: str, surface: str = "studio") -> bool:

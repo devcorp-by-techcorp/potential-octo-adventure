@@ -181,7 +181,8 @@ async def test_openai_adapter_and_server_history(client, monkeypatch):
     assert response.json()["draft"] == {"name": "Alex"}
     assert response.json()["booking_state"] == "collecting"
     sent = json.loads(calls[0].content)
-    assert sent["model"] == "gpt-4.1-mini"
+    assert sent["model"] == "gpt-6.2-sol"
+    assert sent["reasoning_effort"] == "low"
     assert sent["messages"][1]["content"] == "I am Alex"
     assert calls[0].headers["authorization"] == "Bearer test-key"
     assert "test-key" not in response.text
@@ -219,6 +220,7 @@ async def test_bad_reply_regenerated_and_falls_back(client, monkeypatch):
     response = await client.post("/api/luma/chat", json={"message": "Book me now"})
     assert response.status_code == 200
     assert len(calls) == 2
+    assert 'It used "retouched"' in calls[1][-1]["content"]
     assert validate_reply(response.json()["reply"], "collecting")
     assert response.json()["booking_state"] == "collecting"
 
@@ -488,6 +490,55 @@ def test_money_is_never_discussed_in_any_state(text):
 )
 def test_ordinary_answers_pass_the_money_rule(text):
     assert validate_reply(text, "collecting")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Alternatively, we could look at a sheltered spot.",
+        "Your centre can tell you about alternative dates.",
+        "Only children with the correct consent are photographed.",
+        "You can get in touch with the studio directly.",
+        "You can talk with the studio about another day.",
+        "Once your enquiry is sent, the studio will be in touch.",
+        "If you haven't received the details, ask your school.",
+    ],
+)
+def test_everyday_words_do_not_cost_a_good_answer(text):
+    assert validate_reply(text, "collecting")
+    assert validate_reply(text, "collecting", "kids")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "We can correct your skin",
+        "Colour corrections are included",
+        "We never alter anyone",
+        "Your enquiry is with the studio",
+        "It's already with the team",
+        "I've shared your details with the studio",
+        "I've passed that on to the studio",
+        "Once you are ready tell me, and I have sent your request",
+        "Your enquiry was received",
+    ],
+)
+def test_narrower_rules_still_catch_the_real_thing(text):
+    assert not validate_reply(text, "collecting")
+
+
+def test_luma_is_told_every_session_the_studio_offers():
+    # Left out of the instructions, boudoir was turned away as something the studio does not do.
+    for session in ("boudoir", "maternity", "newborn", "birth", "headshots", "engagements"):
+        assert session in entry.SYSTEM_PROMPT.lower()
+
+
+@pytest.mark.asyncio
+async def test_an_older_model_is_not_sent_the_thinking_setting(monkeypatch):
+    monkeypatch.setenv("OPENAI_MODEL", "gpt-4.1")
+    get_settings.cache_clear()
+    assert "reasoning_effort" not in entry.provider_request([])["json"]
+    get_settings.cache_clear()
 
 
 def test_safe_replies_pass_their_own_rules():
