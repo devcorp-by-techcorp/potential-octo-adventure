@@ -40,7 +40,7 @@ class Settings(BaseSettings):
 
     # ---- Luma (server only; never exposed through Vite) ----
     openai_api_key: str | None = None
-    openai_model: str = "gpt-4.1-mini"
+    openai_model: str = "gpt-6.2-sol"
 
     # ---- Optional booking email notifications (Resend) ----
     resend_api_key: str | None = None

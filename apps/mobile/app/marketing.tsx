@@ -1,7 +1,7 @@
 /**
  * Public marketing — the first surface a visitor lands on (mobile-first).
- * Mirrors the web Marketing & pricing module: editorial hero, Selected Frames
- * reel, process, collection pricing, print-collection preview.
+ * Mirrors the web Marketing & pricing module: editorial hero that turns through
+ * the kinds of session, Selected Frames reel, process, collection pricing, print-collection preview.
  *
  * Layout comes from measured geometry (useResponsive): the hero splits to two
  * columns when there is landscape width to spare, the reel is a horizontal
@@ -20,12 +20,13 @@ import { useLuma } from "~/components/Luma";
 import { Eyebrow, Display, Body, Card, Button, Badge } from "~/components/ui";
 import { Icon } from "~/components/Icon";
 import { LogoBanner, LogoMark } from "~/components/Logo";
+import { HERO_SLIDES } from "~/data/heroSlides";
+import { useHeroSlides } from "~/hooks/useHeroSlides";
+import { HeroControls, HeroPhotos } from "~/components/HeroSlides";
 import { MARKETING, PROCESS, PACKAGES, PROOFS, proofUri } from "~/data/seed";
 import { K } from "~/data/kids";
 import { EnquirySheet } from "~/components/EnquirySheet";
 import { KidsTag } from "~/components/kids/parts";
-
-const HERO = proofUri(PROOFS[2].pid, 1400);
 
 export default function Marketing() {
   const { theme, radius, space } = useTokens();
@@ -44,17 +45,31 @@ export default function Marketing() {
   // "Begin an enquiry" sheet; a collection card opens it with that collection preselected.
   const [enquiry, setEnquiry] = React.useState<{ open: boolean; pkg: string | null }>({ open: false, pkg: null });
   const beginEnquiry = (pkg: string | null = null) => setEnquiry({ open: true, pkg });
+  const hero = useHeroSlides(HERO_SLIDES.length, enquiry.open || luma.isOpen);
+  const slide = HERO_SLIDES[hero.index];
+  // The most the headline and text need on any slide at this width.
+  const slideMin = heroSplit ? 202 : width < 340 || width > 720 ? 164 : 136;
+  // A session name that only sometimes fits beside the place gets its own line on every slide.
+  const kickerBelow = width < 390;
+  const headline = Math.round(Math.max(30, Math.min(50, width * 0.052)));
 
   const heroCopy = (
-    <View style={{ flex: heroSplit ? 1 : undefined, justifyContent: "flex-end", padding: fs(26), paddingTop: heroSplit ? fs(26) : insets.top + fs(70), gap: 10 }}>
+    <View style={{ flex: heroSplit ? 1 : undefined, justifyContent: "flex-end", padding: fs(26), paddingTop: insets.top + 84, gap: 10 }}>
       <LogoBanner height={24} variant="onDark" />
-      <Eyebrow color="#c9a96e">{MARKETING.place}</Eyebrow>
-      <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: fs(heroSplit ? 46 : 40), lineHeight: fs(heroSplit ? 48 : 42), letterSpacing: -0.4, color: "#f4ebd9", maxWidth: 520 }}>
-        {MARKETING.headline}
-      </Text>
-      <Text style={{ fontFamily: "Inter_400Regular", fontSize: fs(13.5), lineHeight: fs(13.5) * 1.6, color: "rgba(244,235,217,0.78)", maxWidth: 460 }}>
-        {MARKETING.lede}
-      </Text>
+      <View style={{ flexDirection: kickerBelow ? "column" : "row", alignItems: kickerBelow ? "flex-start" : "center", gap: kickerBelow ? 6 : 10 }}>
+        <Eyebrow color="#c9a96e">{MARKETING.place}</Eyebrow>
+        {kickerBelow ? null : <View style={{ width: 16, height: 1, backgroundColor: "rgba(201,169,110,0.55)" }} />}
+        <Text style={{ fontFamily: "JetBrainsMono_400Regular", textTransform: "uppercase", fontSize: fs(10), letterSpacing: 1.6, color: "rgba(244,235,217,0.7)" }}>{slide.kicker}</Text>
+      </View>
+      {/* Room for the longest slide, so the buttons below stay where they are. */}
+      <View style={{ gap: 10, minHeight: slideMin }}>
+        <Text accessibilityRole="header" style={{ fontFamily: "CormorantGaramond_600SemiBold", fontSize: headline, lineHeight: Math.round(headline * 1.06), letterSpacing: -0.4, color: "#f4ebd9", maxWidth: 520 }}>
+          {slide.headline}
+        </Text>
+        <Text style={{ fontFamily: "Inter_400Regular", fontSize: fs(13.5), lineHeight: fs(13.5) * 1.6, color: "rgba(244,235,217,0.78)", maxWidth: 460 }}>
+          {slide.lede}
+        </Text>
+      </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 8 }}>
         <Button label="Begin an enquiry" icon="calendar" onPress={() => beginEnquiry()} />
         <Pressable onPress={luma.open} accessibilityRole="button"
@@ -71,6 +86,7 @@ export default function Marketing() {
           <Text style={{ fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 1.2, fontSize: fs(11), color: "#c9a96e" }}>Client sign-in</Text>
         </Pressable>
       </View>
+      <HeroControls index={hero.index} go={hero.go} wide={(heroSplit ? width / 2 : width) >= 560} />
     </View>
   );
 
@@ -101,10 +117,10 @@ export default function Marketing() {
 
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + space.s6 }}>
         {/* Hero */}
-        <View style={{ height: heroSplit ? heroH : undefined, minHeight: heroSplit ? undefined : heroH, flexDirection: heroSplit ? "row" : "column", backgroundColor: "#0a0a0a" }}>
+        <View {...hero.swipe} testID="hero" style={{ minHeight: heroH, flexDirection: heroSplit ? "row" : "column", backgroundColor: "#0a0a0a" }}>
           {!heroSplit ? (
             <>
-              <Image source={{ uri: HERO }} style={{ position: "absolute", width: "100%", height: "100%", opacity: 0.62 }} contentFit="cover" />
+              <View style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, opacity: 0.62 }}><HeroPhotos index={hero.index} still={hero.reduced} /></View>
               {/* Scrim keeps the cream headline legible over any frame. */}
               <LinearGradient
                 colors={["rgba(10,10,10,0.35)", "rgba(10,10,10,0.7)", "rgba(10,10,10,0.92)"]}
@@ -115,7 +131,7 @@ export default function Marketing() {
           {heroCopy}
           {heroSplit ? (
             <View style={{ flex: 1 }}>
-              <Image source={{ uri: HERO }} style={{ width: "100%", height: "100%" }} contentFit="cover" />
+              <HeroPhotos index={hero.index} still={hero.reduced} />
             </View>
           ) : null}
         </View>

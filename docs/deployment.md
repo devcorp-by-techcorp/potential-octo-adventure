@@ -80,7 +80,7 @@ overwrite working values by importing the empty environment templates.
 | backend | `CORS_ORIGINS` | Same exact web HTTPS origin |
 | backend | `PUBLIC_WEB_ORIGIN` | Same exact web HTTPS origin; needed to issue client invitations from the native app |
 | backend | `OPENAI_API_KEY` | Required for Luma; server only |
-| backend | `OPENAI_MODEL` | Optional; default `gpt-4.1-mini` |
+| backend | `OPENAI_MODEL` | Optional; default `gpt-6.2-sol` |
 | web | `PORT` | `8080` |
 | web | `API_UPSTREAM` | `http://${{backend.RAILWAY_PRIVATE_DOMAIN}}:${{backend.PORT}}` |
 | web | `VITE_BACKEND_URL` | Unset/empty for same-origin routing |

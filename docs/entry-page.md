@@ -40,7 +40,7 @@ hosting reverse proxy for `/api`.
 | `MONGODB_URI` | Backend | Persistent enquiry and conversation storage |
 | `MONGODB_DB_NAME` | Backend | Application database |
 | `OPENAI_API_KEY` | Backend | Luma's OpenAI access |
-| `OPENAI_MODEL` | Backend | Defaults to `gpt-4.1-mini`; use a model supporting Chat Completions JSON mode |
+| `OPENAI_MODEL` | Backend | Defaults to `gpt-6.2-sol`. OpenAI switches off `gpt-4.1` and `gpt-4.1-mini` on 14 January 2027; use a model supporting Chat Completions JSON mode |
 | `CORS_ORIGINS` | Backend | Comma-separated allowed frontend origins |
 | `VITE_BACKEND_URL` | Web build | Backend origin; `/api` is appended |
 | `RESEND_API_KEY` | Backend, optional | Studio email notification provider |
@@ -115,7 +115,7 @@ form before an enquiry is saved.
 
 Responses pass the image-representation and booking-state checks derived from
 `docs/luma-response-audit-fix/`. Invalid output is regenerated once, then replaced
-with a safe response if it still fails. Provider failures show a recoverable
+with a safe response if it still fails. The second attempt is told which words were refused. Provider failures show a recoverable
 error and leave the enquiry form available. Successful form submission updates
 the attached conversation to pending studio confirmation. Optimistic revisions
 reject replies generated against a conversation changed during the API call.
@@ -143,6 +143,11 @@ availability calendar; all dates require review.
 Luma never discusses prices or image editing, on any surface. No instructions given to it contain
 a price, and `backend/luma_policy.py` rejects a reply that mentions money. The collection
 inclusions in `web/src/data/studio.js` and `backend/entry.py` must be updated together.
+
+The sessions Luma may offer (weddings, engagements, editorial, portraits, headshots, families,
+maternity, newborn, birth, boudoir and brand work) are listed in `SYSTEM_PROMPT`. Without that list it
+turned boudoir enquiries away. The form has no type for some of them, so the draft uses the nearest
+one and names the real session in the message.
 
 ## UI and content
 
