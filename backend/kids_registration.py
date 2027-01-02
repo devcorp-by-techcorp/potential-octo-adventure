@@ -18,7 +18,14 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from pymongo import ReturnDocument
 
 from auth import database_errors, fence_staff_write, require_staff, require_staff_write
@@ -108,8 +115,40 @@ class GroupInput(Input):
     lead_role: OptionalText = ""
 
 
-class Group(GroupInput):
+class PublicGroup(GroupInput):
+    """What a parent with the code sees: never how many are expected, nor the schedule."""
+
     id: UUID
+
+
+class GroupDetails(GroupInput):
+    expected: Annotated[int, Field(ge=1, le=1_000, strict=True)] | None = None
+
+
+class PhotoSlot(Input):
+    """When a group is photographed, on its organisation's photo day. Melbourne clock time."""
+
+    time: Annotated[str, StringConstraints(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")]
+    minutes: int = Field(ge=1, le=600, strict=True)
+
+    @model_validator(mode="after")
+    def ends_the_same_day(self):
+        hours, minutes = map(int, self.time.split(":"))
+        if hours * 60 + minutes + self.minutes > 24 * 60:
+            raise ValueError("The session must end on the same day")
+        return self
+
+
+class PhotoSlotUpdate(Input):
+    # What the person saving last saw, so nobody's change is replaced without being noticed.
+    previous: PhotoSlot | None
+    # Null takes the time away.
+    slot: PhotoSlot | None
+
+
+class Group(GroupDetails):
+    id: UUID
+    photo_slot: PhotoSlot | None = None
 
 
 class OrganisationInput(Input):
@@ -161,7 +200,7 @@ class PublicOrganisation(BaseModel):
     name: str
     type: str
     code: str
-    groups: list[Group]
+    groups: list[PublicGroup]
 
 
 class RegisteredChild(BaseModel):
@@ -276,7 +315,10 @@ async def open_organisation(database, code, session=None):
 async def check_code(body: CodeInput, request: Request):
     limit(request, "kids-code", 10)
     with database_errors():
-        return await open_organisation(get_database(), body.code)
+        item = await open_organisation(get_database(), body.code)
+    shown = PublicGroup.model_fields
+    groups = [{key: group[key] for key in shown} for group in item["groups"]]
+    return {**item, "groups": groups}
 
 
 @public_router.post("", response_model=Receipt)
@@ -420,6 +462,10 @@ async def create_organisation(
         return await transaction(database, write)
 
 
+def replaced(groups, group):
+    return [group if item["id"] == group["id"] else item for item in groups]
+
+
 async def change(request, identity, organisation_id, action, plan):
     """Apply plan(current, session) -> $set fields to one organisation, recording who did it."""
     database = get_database()
@@ -495,23 +541,52 @@ async def save_photo_day(
 async def save_group(
     organisation_id: UUID,
     group_id: UUID,
-    body: GroupInput,
+    body: GroupDetails,
     request: Request,
     identity: Annotated[dict, Depends(require_staff_write)],
 ):
-    group = {"id": str(group_id), **body.model_dump()}
+    key = str(group_id)
 
     async def plan(database, current, session):
         groups = current["groups"]
-        if group in groups:
-            return None
-        if any(item["id"] == group["id"] for item in groups):
-            return {"groups": [group if item["id"] == group["id"] else item for item in groups]}
+        existing = next((item for item in groups if item["id"] == key), None)
+        if existing:
+            # The photo time is saved on its own, and details left out of the request stay.
+            group = existing | body.model_dump(exclude_unset=True)
+            return None if group == existing else {"groups": replaced(groups, group)}
         if len(groups) >= MAX_GROUPS:
             raise HTTPException(409, f"An organisation can have up to {MAX_GROUPS} groups.")
-        return {"groups": [*groups, group]}
+        return {"groups": [*groups, {"id": key, **body.model_dump(), "photo_slot": None}]}
 
     return await change(request, identity, organisation_id, "group_saved", plan)
+
+
+@staff_router.put("/{organisation_id}/groups/{group_id}/photo-slot", response_model=Organisation)
+async def save_photo_slot(
+    organisation_id: UUID,
+    group_id: UUID,
+    body: PhotoSlotUpdate,
+    request: Request,
+    identity: Annotated[dict, Depends(require_staff_write)],
+):
+    previous, slot = body.model_dump()["previous"], body.model_dump()["slot"]
+
+    async def plan(database, current, session):
+        groups = current["groups"]
+        group = next((item for item in groups if item["id"] == str(group_id)), None)
+        if not group:
+            raise HTTPException(404, "Class, group or team not found.")
+        saved = group.get("photo_slot")
+        if saved == slot:
+            return None
+        if saved != previous:
+            raise HTTPException(409, "Someone else changed this photo time. Review it, then save.")
+        if slot and not current.get("photo_day"):
+            raise HTTPException(409, "Book the photo day before setting times.")
+        return {"groups": replaced(groups, group | {"photo_slot": slot})}
+
+    action = "photo_slot_saved" if slot else "photo_slot_removed"
+    return await change(request, identity, organisation_id, action, plan)
 
 
 @staff_router.delete("/{organisation_id}/groups/{group_id}", response_model=Organisation)
@@ -543,10 +618,16 @@ async def list_registrations(
     organisation_id: UUID,
     identity: Annotated[dict, Depends(require_staff)],
     after: UUID | None = None,
+    group_id: UUID | None = None,
     page_size: Annotated[int, Query(alias="limit", ge=1, le=100)] = 25,
 ):
-    """Newest first. `after` is the last registration of the page before."""
+    """Newest first. `after` is the last registration of the page before.
+
+    With `group_id`, only forms with a child in that group. Each form is returned whole.
+    """
     query = {"organisation_id": str(organisation_id)}
+    if group_id:
+        query["children.group_id"] = str(group_id)
     with database_errors():
         database = get_database()
         if after:

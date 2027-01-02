@@ -9,7 +9,8 @@ on the website links to it. Staff manage it in the app under Illuminate Kids →
    same answer as one that does not exist.
 3. A parent enters the code, their details and each child, and turns on the consent they want. Every
    option starts off, and a child with none is excluded from all photos.
-4. Each child gets a permanent number (`IK-123456`). Staff see each family's form with every detail
+4. Each child gets a permanent number (`IK-123456`). Staff open a class, group or team to see who has
+   registered in it. They see each family's form with every detail
    named: the child, their school, class, teacher and linked siblings, a yes or no for each consent
    option, then the parent or guardian who registered them.
 
@@ -17,6 +18,12 @@ Each organisation can have one photo day: a name, date, status (Pencilled or Con
 the number of children expected. It is stored on the organisation (`photo_day`). The Kids Dashboard,
 Bookings and Shoot Tracker, and the Kids panels on the main studio screens, list these organisations;
 Inquiries lists the enquiries sent from the Kids forms, which staff answer in the main inbox.
+
+Each group can have a number of children expected (`expected`) and a photo time (`photo_slot`: a start
+time and a length in minutes) on its organisation's photo day. The organisation shows its groups with
+registered out of expected, and a running order that points out overlapping times. Parents never see
+either. Changing the photo day's date keeps the times; removing the photo day hides them until another
+is booked.
 
 ## Rules the backend enforces
 
@@ -31,6 +38,7 @@ Inquiries lists the enquiries sent from the Kids forms, which staff answer in th
 - Submitted details are never repeated in an error.
 - A class with registered children cannot be removed, even while a registration is being saved: each one
   updates the organisation's `registration_checks`, which conflicts with staff changes.
+- A photo time is refused if someone else changed it after it was last read, or without a photo day.
 
 ## Not built yet
 

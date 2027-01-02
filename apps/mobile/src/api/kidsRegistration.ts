@@ -6,12 +6,16 @@ import { ApiError } from "~/api/client";
 import type { ApiClient } from "~/api/client";
 import { RATE_LIMITED_MESSAGE } from "~/api/publicEnquiry";
 import type { Consent, ConsentKey, GroupKind } from "~/data/kids";
+import type { PhotoSlot } from "~/data/photoSchedule";
 
-export interface OrgGroup { id: string; name: string; kind: GroupKind; lead: string; lead_role: string; }
-export type GroupDetails = Omit<OrgGroup, "id">;
+/** What a parent sees of a group. */
+export interface PublicGroup { id: string; name: string; kind: GroupKind; lead: string; lead_role: string; }
+/** What staff see: also how many children are expected, and when it is photographed on the photo day. */
+export interface OrgGroup extends PublicGroup { expected: number | null; photo_slot: PhotoSlot | null; }
+export type GroupDetails = Omit<OrgGroup, "id" | "photo_slot">;
 
 /** What a linking code shows a parent. */
-export interface OpenOrganisation { name: string; type: string; code: string; groups: OrgGroup[]; }
+export interface OpenOrganisation { name: string; type: string; code: string; groups: PublicGroup[]; }
 
 export interface RegisteredChild {
   uid: string; group_id: string; first: string; last: string; year: string; consent: Record<ConsentKey, boolean>;
@@ -76,10 +80,14 @@ export const savePhotoDay = (api: ApiClient, org: Organisation, photoDay: PhotoD
 /** Adds the group, or replaces the one with this id. */
 export const saveGroup = (api: ApiClient, orgId: string, groupId: string, group: GroupDetails) =>
   api.request<Organisation>("PUT", `${STAFF}/${orgId}/groups/${groupId}`, group);
+/** Sets, moves or (with null) clears a group's photo time. `previous` is the one last seen: if someone changed it since, this is refused. */
+export const savePhotoSlot = (api: ApiClient, orgId: string, groupId: string, previous: PhotoSlot | null, slot: PhotoSlot | null) =>
+  api.request<Organisation>("PUT", `${STAFF}/${orgId}/groups/${groupId}/photo-slot`, { previous, slot });
 export const removeGroup = (api: ApiClient, orgId: string, groupId: string) =>
   api.request<Organisation>("DELETE", `${STAFF}/${orgId}/groups/${groupId}`);
-export const listRegistrations = (api: ApiClient, orgId: string, after?: string) =>
-  api.request<RegistrationPage>("GET", `${STAFF}/${orgId}/registrations${after ? `?after=${encodeURIComponent(after)}` : ""}`);
+/** The forms with a child in this group, whole: a form can also hold children in other groups. */
+export const listRegistrations = (api: ApiClient, orgId: string, groupId: string, after?: string) =>
+  api.request<RegistrationPage>("GET", `${STAFF}/${orgId}/registrations?group_id=${encodeURIComponent(groupId)}${after ? `&after=${encodeURIComponent(after)}` : ""}`);
 
 /** The backend's own words where it explains itself; never a raw status. */
 export function kidsErrorMessage(error: unknown, unavailable: string): string {

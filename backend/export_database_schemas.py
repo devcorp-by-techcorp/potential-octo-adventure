@@ -444,7 +444,14 @@ SCHEMAS = {
                         "kind": choice("Class", "Team", "Group"),
                         "lead": S,
                         "lead_role": S,
-                    }
+                        "expected": field(["int", "null"], "Children expected in this group."),
+                        "photo_slot": field(
+                            ["object", "null"],
+                            "When it is photographed on the photo day: time (HH:MM, Melbourne) "
+                            "and minutes.",
+                        ),
+                    },
+                    ("expected", "photo_slot"),
                 )
             ),
             "revision": INTEGER,

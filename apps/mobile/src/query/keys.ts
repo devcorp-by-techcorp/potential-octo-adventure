@@ -29,7 +29,7 @@ export const keys = {
   contactList: ({ after }: { after?: string }) => ["contacts", "list", { after }] as const,
   contactDetail: (id: string, { after }: { after?: string }) => ["contacts", "detail", id, { after }] as const,
   kidsOrganisations: () => ["kids", "organisations"] as const,
-  kidsRegistrations: (id: string, { after }: { after?: string }) => ["kids", "registrations", id, { after }] as const,
+  kidsRegistrations: (id: string, groupId: string, { after }: { after?: string }) => ["kids", "registrations", id, groupId, { after }] as const,
   reporting: () => ["reporting"] as const,
   dashboard: () => ["dashboard"] as const,
   // The signed-in client's own records.

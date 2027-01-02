@@ -220,7 +220,9 @@ async def test_groups_can_be_corrected_and_removed_only_while_unused(client, hea
     used, unused = school["groups"]
     await client.post(PUBLIC, json=registration(school))
     path = f"{STAFF}/{school['id']}/groups/"
-    renamed = {**{k: v for k, v in used.items() if k != "id"}, "name": "Prep Red"}
+    # A group's photo time is saved on its own, so it is not part of the details.
+    details = {k: v for k, v in used.items() if k not in ("id", "photo_slot")}
+    renamed = details | {"name": "Prep Red"}
     edited = (await client.put(path + used["id"], headers=headers, json=renamed)).json()
     assert [g["name"] for g in edited["groups"]] == ["Prep Red", "Prep B"]
     assert edited["registered"] == 1
@@ -229,6 +231,81 @@ async def test_groups_can_be_corrected_and_removed_only_while_unused(client, hea
     assert [g["id"] for g in after.json()["groups"]] == [used["id"]]
     # Opening from a stale screen is refused.
     assert (await set_open(client, headers, school, False)).status_code == 409
+
+
+async def test_expected_numbers_and_photo_times_stay_with_the_group(client, headers):
+    school = await make_school(client, headers, "3B")
+    group = school["groups"][0]
+    assert (group["expected"], group["photo_slot"]) == (None, None)
+    path = f"{STAFF}/{school['id']}/groups/{group['id']}"
+    details = {"name": "3B", "kind": "Class", "lead": "Test Teacher", "lead_role": "Teacher"}
+    nine = {"time": "09:00", "minutes": 20}
+    ten = {"time": "10:00", "minutes": 20}
+
+    async def slot(previous, value):
+        body = {"previous": previous, "slot": value}
+        return await client.put(path + "/photo-slot", headers=headers, json=body)
+
+    assert (await slot(None, nine)).status_code == 409  # no photo day yet
+    day = {"label": "Photo day", "date": "2027-03-04", "status": "Confirmed"}
+    await save_photo_day(client, headers, school, day)
+    assert (await slot(None, nine)).json()["groups"][0]["photo_slot"] == nine
+    # A second person who never saw 9:00 does not replace it; sending the same time again is fine.
+    assert (await slot(None, ten)).status_code == 409
+    assert (await slot(None, nine)).status_code == 200
+    # Changing the details keeps the time, and an older app that sends no number keeps the number.
+    saved = await client.put(path, headers=headers, json=details | {"expected": 24})
+    assert saved.json()["groups"][0]["photo_slot"] == nine
+    saved = (await client.put(path, headers=headers, json=details | {"lead": "New Teacher"})).json()
+    assert (saved["groups"][0]["expected"], saved["groups"][0]["lead"]) == (24, "New Teacher")
+    cleared = await client.put(path, headers=headers, json=details | {"expected": None})
+    assert cleared.json()["groups"][0]["expected"] is None
+    # Parents never see the number expected or the schedule.
+    shown = (await client.post(PUBLIC + "/code", json={"code": school["code"]})).json()
+    assert set(shown["groups"][0]) == {"id", "name", "kind", "lead", "lead_role"}
+    assert (await slot(nine, None)).json()["groups"][0]["photo_slot"] is None
+    missing = path.replace(group["id"], str(uuid4())) + "/photo-slot"
+    body = {"previous": None, "slot": nine}
+    assert (await client.put(missing, headers=headers, json=body)).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "slot",
+    [
+        {"time": "24:00", "minutes": 20},
+        {"time": "9:00", "minutes": 20},
+        {"time": "09:00", "minutes": 0},
+        {"time": "23:50", "minutes": 20},
+    ],
+)
+async def test_an_invalid_photo_time_is_refused(client, headers, slot):
+    school = await make_school(client, headers)
+    path = f"{STAFF}/{school['id']}/groups/{school['groups'][0]['id']}/photo-slot"
+    body = {"previous": None, "slot": slot}
+    assert (await client.put(path, headers=headers, json=body)).status_code == 422
+
+
+async def test_a_group_saved_before_numbers_and_times_still_loads(client, headers):
+    school = await make_school(client, headers)
+    await get_database().kids_organisations.update_one(
+        {"_id": school["id"]},
+        {"$unset": {"groups.0.expected": "", "groups.0.photo_slot": ""}},
+    )
+    group = (await client.get(STAFF)).json()["items"][0]["groups"][0]
+    assert (group["expected"], group["photo_slot"]) == (None, None)
+
+
+async def test_registrations_of_one_group(client, headers):
+    school = await make_school(client, headers, "Prep A", "Prep B")
+    for first, group in (("One", 0), ("Two", 1), ("Three", 0)):
+        body = registration(school, child(school, first, group))
+        assert (await client.post(PUBLIC, json=body)).status_code == 200
+    path = f"{STAFF}/{school['id']}/registrations"
+    params = {"group_id": school["groups"][0]["id"], "limit": 1}
+    page = (await client.get(path, params=params)).json()
+    rest = (await client.get(path, params=params | {"after": page["next_cursor"]})).json()
+    names = [item["children"][0]["first"] for item in page["items"] + rest["items"]]
+    assert names == ["Three", "One"] and rest["next_cursor"] is None
 
 
 async def test_registrations_page_newest_first(client, headers):

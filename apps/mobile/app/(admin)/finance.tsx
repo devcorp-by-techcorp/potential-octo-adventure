@@ -13,7 +13,8 @@ import { Eyebrow, Display, Body, Card, Badge } from "~/components/ui";
 import { dateLabel, dateShort, STUDIO_TODAY } from "~/data/seed";
 import { useRecords } from "~/state/records";
 import { useLocalSearchParams } from "expo-router";
-import { FIN_PERIODS, finAUD, finInvoices, type Period } from "~/data/finance";
+import { RecordSheet, type RecordLine } from "~/components/RecordSheet";
+import { FIN_PERIODS, finAUD, finInvoices, type FinInvoice, type Period } from "~/data/finance";
 import { useFinance } from "~/state/finance";
 import { Seg, SegBar, PeriodBar, Note, Mono } from "~/components/finance/parts";
 import { ExpenseRegister } from "~/components/finance/ExpenseRegister";
@@ -24,6 +25,10 @@ import { Accounts } from "~/components/finance/Accounts";
 import { Suppliers } from "~/components/finance/Suppliers";
 
 type Tab = "overview" | "invoices" | "expenses" | "suppliers" | "bas" | "reports" | "accounts";
+
+const SAMPLE = "Sample data until Finance is connected. These clients and amounts are made up.";
+const statusTone = (s: string) => (s === "paid" ? "success" : s === "overdue" ? "warning" : "muted") as "success" | "warning" | "muted";
+interface OpenRecord { eyebrow: string; title: string; status?: string; facts?: [string, string][]; lines?: RecordLine[] }
 
 export default function Finance() {
   const { theme, space } = useTokens();
@@ -50,11 +55,24 @@ export default function Finance() {
   const rows = invoices.filter((i) => (filter === "all" ? true : i.status === filter));
   const kpiCols = width >= 760 ? 4 : width >= 420 ? 2 : 1;
 
+  const [record, setRecord] = React.useState<OpenRecord | null>(null);
+  const openInvoice = (i: FinInvoice) => setRecord({
+    eyebrow: `Invoice ${i.number}`, title: i.client, status: i.status,
+    facts: [
+      ["For", i.desc], ["Issued", dateLabel(i.issue)], ["Due", dateLabel(i.due)], ...(i.paid ? [["Paid", dateLabel(i.paid)] as [string, string]] : []),
+      ...(settings.gstRegistered ? [["Before GST", finAUD(i.net)], ["GST", finAUD(i.gst)]] as [string, string][] : []), ["Total", finAUD(i.gross)],
+    ],
+  });
+  // A figure opens the invoices it is added up from.
+  const openFigure = (label: string, value: string, items: FinInvoice[]) => () => setRecord({
+    eyebrow: label, title: value, lines: items.map((i) => ({ key: i.id, title: i.client, sub: `${i.number} · ${i.status} · due ${dateShort(i.due)}`, value: money(i.gross) })),
+  });
+
   const kpis = [
-    { label: "Invoiced · FY 25–26", value: money(invoiced), hint: settings.gstRegistered ? "gross · GST inclusive" : "gross · no GST registration" },
-    { label: "Received", value: money(received), hint: "settled invoices" },
-    { label: "Outstanding", value: money(invoiced - received), hint: "awaiting payment", accent: true },
-    { label: "Overdue", value: String(overdue.length), hint: overdue.length ? money(overdue.reduce((s, i) => s + i.gross, 0)) + " past due" : "nothing past due" },
+    { label: "Invoiced · FY 25–26", value: money(invoiced), hint: settings.gstRegistered ? "gross · GST inclusive" : "gross · no GST registration", items: fy },
+    { label: "Received", value: money(received), hint: "settled invoices", items: fy.filter((i) => i.paid) },
+    { label: "Outstanding", value: money(invoiced - received), hint: "awaiting payment", accent: true, items: fy.filter((i) => !i.paid) },
+    { label: "Overdue", value: String(overdue.length), hint: overdue.length ? money(overdue.reduce((s, i) => s + i.gross, 0)) + " past due" : "nothing past due", items: overdue },
   ];
 
   const needsPeriod = tab === "expenses" || tab === "reports" || tab === "accounts";
@@ -84,11 +102,13 @@ export default function Finance() {
         <View style={{ gap: space.s5 }}>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
             {kpis.map((k) => (
-              <Card key={k.label} gold={k.accent} style={{ width: kpiCols === 1 ? "100%" : undefined, flexGrow: 1, flexBasis: kpiCols === 1 ? "100%" : 150, padding: fs(18) }}>
+              <Pressable key={k.label} onPress={openFigure(k.label, k.value, k.items)} accessibilityRole="button" accessibilityLabel={`${k.label}: ${k.value}, ${k.hint}`} style={{ width: kpiCols === 1 ? "100%" : undefined, flexGrow: 1, flexBasis: kpiCols === 1 ? "100%" : 150 }}>
+              <Card gold={k.accent} style={{ flexGrow: 1, padding: fs(18) }}>
                 <Text style={{ fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 1.4, fontSize: 9, color: k.accent ? theme.brand.gold : theme.ink.tertiary }}>{k.label}</Text>
                 <Display size={32} style={{ marginTop: 10, color: k.accent ? theme.brand.gold : theme.ink.primary }}>{k.value}</Display>
                 <Text style={{ fontFamily: "CormorantGaramond_600SemiBold", fontStyle: "italic", fontSize: 13, color: theme.ink.tertiary, marginTop: 4 }}>{k.hint}</Text>
               </Card>
+              </Pressable>
             ))}
           </View>
 
@@ -96,16 +116,18 @@ export default function Finance() {
             <Eyebrow>Receivables</Eyebrow>
             <View style={{ marginTop: 12, gap: 8 }}>
               {receivables.map((i) => (
-                <Card key={i.id} style={{ padding: 14, flexDirection: "row", alignItems: "center", gap: 14 }}>
+                <Pressable key={i.id} onPress={() => openInvoice(i)} accessibilityRole="button" accessibilityLabel={`Open invoice ${i.number}, ${i.client}`}>
+                <Card style={{ padding: 14, flexDirection: "row", alignItems: "center", gap: 14 }}>
                   <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                     <Text style={{ fontFamily: "Inter_600SemiBold", fontSize: fs(13), color: theme.ink.primary }}>{i.client}</Text>
                     <Mono>{i.number} · due {dateShort(i.due)}</Mono>
                   </View>
                   <View style={{ alignItems: "flex-end", gap: 6 }}>
                     <Display size={17}>{money(i.gross)}</Display>
-                    <Badge label={i.status} tone={i.status === "overdue" ? "warning" : "muted"} />
+                    <Badge label={i.status} tone={statusTone(i.status)} />
                   </View>
                 </Card>
+                </Pressable>
               ))}
               {receivables.length === 0 ? (
                 <Card style={{ padding: 36, alignItems: "center" }}><Display size={19}>Every invoice is settled</Display></Card>
@@ -156,7 +178,8 @@ export default function Finance() {
           </SegBar>
           <View style={{ gap: 8 }}>
             {rows.map((i) => (
-              <Card key={i.id} style={{ padding: 14, flexDirection: "row", alignItems: "flex-start", gap: 14 }}>
+              <Pressable key={i.id} onPress={() => openInvoice(i)} accessibilityRole="button" accessibilityLabel={`Open invoice ${i.number}, ${i.client}`}>
+              <Card style={{ padding: 14, flexDirection: "row", alignItems: "flex-start", gap: 14 }}>
                 <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
                   <Text style={{ fontFamily: "Inter_600SemiBold", fontSize: fs(13), color: theme.ink.primary }}>{i.client}</Text>
                   <Note>{i.desc}</Note>
@@ -164,9 +187,10 @@ export default function Finance() {
                 </View>
                 <View style={{ alignItems: "flex-end", gap: 6 }}>
                   <Display size={17}>{money(i.gross)}</Display>
-                  <Badge label={i.status} tone={i.status === "paid" ? "success" : i.status === "overdue" ? "warning" : "muted"} />
+                  <Badge label={i.status} tone={statusTone(i.status)} />
                 </View>
               </Card>
+              </Pressable>
             ))}
           </View>
         </View>
@@ -186,6 +210,10 @@ export default function Finance() {
       {tab === "bas" ? <Bas settings={settings} invoices={invoices} expenses={expenses} /> : null}
       {tab === "reports" ? <Reports settings={settings} period={period} invoices={invoices} expenses={expenses} /> : null}
       {tab === "accounts" ? <Accounts settings={settings} period={period} invoices={invoices} expenses={expenses} /> : null}
+      {record ? (
+        <RecordSheet eyebrow={record.eyebrow} title={record.title} badge={record.status ? <Badge label={record.status} tone={statusTone(record.status)} /> : null}
+          note={SAMPLE} facts={record.facts} lines={record.lines} empty="No invoices here." onClose={() => setRecord(null)} />
+      ) : null}
     </ScrollView>
   );
 }
