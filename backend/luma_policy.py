@@ -6,7 +6,9 @@ import unicodedata
 IMAGE_LANGUAGE = re.compile(
     r"\b(retouch\w*|photo-?shop\w*|edit(?:s|ed|ing)?|enhanc\w*|adjust\w*|"
     # The verbs only: "the correct form" and "alternatively" are ordinary words.
-    r"correct(?:s|ed|ing|ions?|ive)|correct (?:your|the|any|skin|blemishes)|"
+    r"correct(?:s|ed|ing|ions?|ive)|"
+    r"(?:can|could|will|would|may|might|to|we|they|i|never|not|always|also|studio|photographer|"
+    r"'ll|'d|n't) correct|"
     r"alter(?:s|ed|ing|ations?)?|polish\w*|airbrush\w*|reshap\w*|filter\w*|soften\w*|"
     r"manipulat\w*|touch[ -]?ups?|post[ -]?production|skin smoothing|smooth skin|"
     r"body shaping|remov\w* (?:imperfections|blemishes)|"
@@ -59,7 +61,8 @@ UNPERFORMED_ACTION = re.compile(
 )
 # "Once your enquiry is sent, the studio will be in touch" says what comes next, not what was done.
 NOT_YET = re.compile(
-    r"\b(?:once|until|before|if) (?:(?!and\b|but\b)[\w']+ ){1,6}?(?:sent|submitted|received)\b",
+    r"\b(?:once|until|before|if) (?=(?:you|your|it|the|they|that|this)\b)"
+    r"(?:(?!and\b|but\b)[\w']+ ){1,6}?(?:sent|submitted|received)\b",
     re.I,
 )
 # Luma does not talk about the technology behind it, and never passes for a person.

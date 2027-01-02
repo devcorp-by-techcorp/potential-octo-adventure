@@ -502,6 +502,8 @@ def test_ordinary_answers_pass_the_money_rule(text):
         "You can talk with the studio about another day.",
         "Once your enquiry is sent, the studio will be in touch.",
         "If you haven't received the details, ask your school.",
+        "That's correct, we photograph births.",
+        "Before your enquiry is sent, you can check it.",
     ],
 )
 def test_everyday_words_do_not_cost_a_good_answer(text):
@@ -521,6 +523,11 @@ def test_everyday_words_do_not_cost_a_good_answer(text):
         "I've passed that on to the studio",
         "Once you are ready tell me, and I have sent your request",
         "Your enquiry was received",
+        "We can correct colour in the selected images.",
+        "We'll correct exposure for you",
+        "Your photographer will correct it",
+        "Once again your enquiry has been submitted to the studio.",
+        "Before long your enquiry was sent",
     ],
 )
 def test_narrower_rules_still_catch_the_real_thing(text):
@@ -529,7 +536,8 @@ def test_narrower_rules_still_catch_the_real_thing(text):
 
 def test_luma_is_told_every_session_the_studio_offers():
     # Left out of the instructions, boudoir was turned away as something the studio does not do.
-    for session in ("boudoir", "maternity", "newborn", "birth", "headshots", "engagements"):
+    offered = "boudoir maternity newborn birth headshots engagements events pets"
+    for session in offered.split():
         assert session in entry.SYSTEM_PROMPT.lower()
 
 
